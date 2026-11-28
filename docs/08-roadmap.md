@@ -6,6 +6,17 @@
 > **Приоритет источника:** текущая сводка ниже и актуальная матрица F имеют приоритет над датированными историческими статусами и гейтами в этом файле. История сохраняется, но не используется как задание на повторную реализацию. Source-only, CPU PASS, WARP, hardware runtime и независимая приёмка — разные статусы.
 > **Параллельные треки:** V (clouds), P (PhysX), DX11 и другие направления сохранены с их последними документированными статусами; их отдельные рабочие ветки в этой сверке не проверялись. Не считать их состояния актуальными на 2026-11-27 без отдельной сверки.
 
+## Latest checkpoint — 2026-11-29: F4.3-Q-R4 Hydrogen recovery (source review)
+
+**Scope:** quality-recovery feature branches, not prypiat. R3 `0dfdcdc7dabfdbd8dca43279c680cd37efab8e5a` owner-tested Jupiter (two clean exits, Q-Balanced; detail sun shadows off); full parity remains open. R4 WIP `f15d063e02c8fb327be297ad3fe43f4ea7c28e19` on `gemini/f43-quality-r4` preserved after quota interruption. **HOLD for runtime acceptance**. [Independent architecture review and execution handoff](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/f20d1d83c3a5050c76ad64af0bce09baff9d3473/docs/dx12-f43-q-r4-hydrogen-wip-review.md). No final-WIP Windows/GPU validation or speedup evidence. R3 and R4 refs unchanged by this documentation review.
+
+- R4-A: source review of 16 modified files completed; AUD-R4-01–10 documented. P0: post-TTAPI live dependency boundary (#38/#50), model string lifetime and first-frame publication (#35/#47), independent detail registration and conservative culling (#46), telemetry validity (#48/#39), dependency/build isolation (#51 H4).
+- R4-B: close P0 with serial oracle/overlap opt-out; retain one native owner and one GR pool. No new H1 integration, DXR, PhysX or cloud scope.
+- R4-C: matched attribution and worker-scaling benchmark, then owner-controlled runtime validation (#38/#39/#49/#19). R3 previously measured ~15–18 ms frame / ~4 ms GPU; residual ~8–9 ms unassigned. Normal native path has no R4 swapchain; double Present hypothesis rejected. Measure remaining R4, TTAPI and full engine timeline. No numerical improvement claim.
+- R4-D/E/F: measured startup/runtime stutter recovery, Q-Details actual caster/coverage and quality/performance A/B (#41/#46/#47/#48); preserve R4/DX11 parity and actual scene membership. No issue closure or automatic merge.
+
+This checkpoint supersedes the older immediate-next status for the quality-recovery branch only. Historical matrix and parallel tracks retained. H1, PhysX and clouds not re-reviewed here. Detailed acceptance gates are in the linked report.
+
 ## Текущий статус и ближайшая работа — 2026-11-27
 
 **Цель:** полноценный игровой native DX12 renderer с сохранением оригинальной логики, ресурсов и модификаций, затем hybrid raster + DXR. Не отдельная техническая демонстрация.
