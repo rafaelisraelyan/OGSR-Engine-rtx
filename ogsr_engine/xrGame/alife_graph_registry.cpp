@@ -64,6 +64,8 @@ void CALifeGraphRegistry::update(CSE_ALifeDynamicObject* object)
 
 void CALifeGraphRegistry::setup_current_level()
 {
+    if (!actor() || !ai().game_graph().valid_vertex_id(actor()->m_tGraphID))
+        h1_graph_fatal("invalid ALife actor game vertex id");
     m_level = xr_new<CALifeLevelRegistry>(ai().game_graph().vertex(actor()->m_tGraphID)->level_id());
     level().set_process_time(m_process_time);
     for (int i = 0, n = ai().game_graph().header().vertex_count(); i < n; ++i)

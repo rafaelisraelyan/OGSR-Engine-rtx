@@ -11,6 +11,8 @@
 #include "profiler.h"
 
 #include <cstdlib>
+#include <cmath>
+#include <limits>
 
 [[noreturn]] static void h1_graph_fatal(const char* message)
 {
@@ -34,23 +36,50 @@ CLevelGraph::CLevelGraph()
     // m_header & data
     m_header = (CHeader*)m_reader->pointer();
 
-    size_t node_size = sizeof(NodeCompressedSKYLOADER);
+    size_t node_size = 0;
+    u32 invalidLink = 0;
     switch (header().version())
     {
     case XRAI_VERSION_SOC:
-    case XRAI_VERSION_PRIQUEL: node_size = sizeof(NodeCompressedSOC); break;
-    case XRAI_VERSION_CS_COP: node_size = sizeof(NodeCompressedCS_COP); break;
-    case XRAI_VERSION_BORSHT: node_size = sizeof(NodeCompressedBORSHT); break;
-    case XRAI_VERSION_BORSHT_BIG: node_size = sizeof(NodeCompressedBORSHT_BIG); break;
-    default: break;
+    case XRAI_VERSION_PRIQUEL: node_size = sizeof(NodeCompressedSOC); invalidLink = NodeCompressedSOC::LINK_MASK; break;
+    case XRAI_VERSION_CS_COP: node_size = sizeof(NodeCompressedCS_COP); invalidLink = NodeCompressedCS_COP::LINK_MASK; break;
+    case XRAI_VERSION_BORSHT: node_size = sizeof(NodeCompressedBORSHT); invalidLink = NodeCompressedBORSHT::LINK_MASK; break;
+    case XRAI_VERSION_BORSHT_BIG: node_size = sizeof(NodeCompressedBORSHT_BIG); invalidLink = NodeCompressedBORSHT_BIG::LINK_MASK; break;
+    case XRAI_VERSION_SKYLOADER: node_size = sizeof(NodeCompressedSKYLOADER); invalidLink = NodeCompressedSKYLOADER::LINK_MASK; break;
+    default: h1_graph_fatal("unsupported level.ai version");
     }
-    if (node_size == 0 || header().vertex_count() > (m_reader->length() - sizeof(CHeader)) / node_size)
-        h1_graph_fatal("level.ai payload is truncated");
-    ASSERT_XRAI_VERSION_MATCH(header().version(), "Level graph");
+    if (!header().vertex_count() || header().vertex_count() > invalidLink ||
+        header().vertex_count() > (m_reader->length() - sizeof(CHeader)) / node_size)
+        h1_graph_fatal("level.ai payload or vertex count is invalid");
+
+    const auto& box = header().box();
+    const float cell = header().cell_size(), height = header().factor_y();
+    if (!std::isfinite(cell) || cell <= 0.f || !std::isfinite(height) || height <= 0.f ||
+        !std::isfinite(box.min.x) || !std::isfinite(box.min.y) || !std::isfinite(box.min.z) ||
+        !std::isfinite(box.max.x) || !std::isfinite(box.max.y) || !std::isfinite(box.max.z) ||
+        box.min.x > box.max.x || box.min.y > box.max.y || box.min.z > box.max.z)
+        h1_graph_fatal("invalid level.ai geometry header");
+    const double rows = (double(box.max.z) - box.min.z) / cell + EPS_L + 1.5;
+    const double columns = (double(box.max.x) - box.min.x) / cell + EPS_L + 1.5;
+    // vertex_position uses signed integer intermediates; keep the packed grid representable.
+    if (!std::isfinite(rows) || !std::isfinite(columns) || rows < 1.0 || columns < 1.0 ||
+        rows * columns >= double((std::numeric_limits<int>::max)()) ||
+        65535.0 * (double(box.max.y) - box.min.y) / height >= double((std::numeric_limits<int>::max)()))
+        h1_graph_fatal("level.ai grid dimensions out of range");
     m_reader->advance(sizeof(CHeader));
     m_nodes = xr_new<CVertexStorage>(m_reader, header().vertex_count(), static_cast<xrAI_Versions>(header().version()));
     m_row_length = iFloor((header().box().max.z - header().box().min.z) / header().cell_size() + EPS_L + 1.5f);
     m_column_length = iFloor((header().box().max.x - header().box().min.x) / header().cell_size() + EPS_L + 1.5f);
+    // Older formats retain their original all-ones no-link sentinel after conversion.
+    for (const CVertex* node = m_nodes->begin(); node != m_nodes->end(); ++node)
+    {
+        for (int direction = 0; direction < 4; ++direction)
+        {
+            const u32 link = node->link(direction);
+            if (link >= header().vertex_count() && link != invalidLink && link != NodeCompressed::LINK_MASK)
+                h1_graph_fatal("level.ai vertex link out of bounds");
+        }
+    }
     m_access_mask.assign(header().vertex_count(), true);
     unpack_xz(vertex_position(header().box().max), m_max_x, m_max_z);
 

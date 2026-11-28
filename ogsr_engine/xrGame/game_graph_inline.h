@@ -9,6 +9,9 @@
 #pragma once
 
 #include <cstdlib>
+#include <cstring>
+#include <cmath>
+#include <cstddef>
 
 [[noreturn]] inline void h1_graph_fatal(const char* message)
 {
@@ -16,75 +19,148 @@
     std::abort();
 }
 
+// Validate the serialized format, not the in-memory CHeader (which owns a map).
+// All offsets below are checked as integers before a pointer is formed.
 IC CGameGraph::CGameGraph(const IReader& _stream)
 {
     IReader& stream = const_cast<IReader&>(_stream);
-    if (stream.length() < sizeof(CHeader))
-        h1_graph_fatal("game graph is truncated");
+    constexpr size_t fixedHeader = sizeof(u8) + sizeof(_GRAPH_ID) +
+        2 * sizeof(u32) + sizeof(xrGUID) + sizeof(u8);
+    if (stream.tell() > stream.length() || stream.elapsed() < fixedHeader)
+        h1_graph_fatal("game graph header truncated");
 
-    const u8* data = (const u8*)stream.pointer();
-    const u8* end = data + stream.length();
-    const u8* p = data;
+    const auto* data = static_cast<const u8*>(stream.pointer());
+    const size_t length = stream.elapsed();
+    if (data[0] < XRAI_VERSION_ALLOWED || data[0] > XRAI_CURRENT_VERSION)
+        h1_graph_fatal("unsupported game graph version");
 
-    if (p + 3 > end) h1_graph_fatal("game graph header truncated");
-    p += 3; // version + vertex_count (read later from loaded header)
-    if (p + 25 > end) h1_graph_fatal("game graph header truncated");
-    u8 level_count = p[24];
-    p += 25; // edge_count + death_count + guid + level_count
-
-    for (u32 i = 0; i < level_count; ++i)
+    size_t pos = fixedHeader;
+    const u8 levelCount = data[fixedHeader - 1];
+    bool seenLevels[256]{};
+    auto skipString = [&]()
     {
-        if (p >= end) h1_graph_fatal("game graph level name truncated");
-        while (p < end && *p != 0) ++p;
-        if (p >= end) h1_graph_fatal("game graph level name truncated");
-        ++p; // skip null
-        if (p + 12 > end) h1_graph_fatal("game graph level offset truncated");
-        p += 12; // Fvector
-        if (p + 1 > end) h1_graph_fatal("game graph level id truncated");
-        ++p; // _LEVEL_ID
-        if (p >= end) h1_graph_fatal("game graph level section truncated");
-        while (p < end && *p != 0) ++p;
-        if (p >= end) h1_graph_fatal("game graph level section truncated");
-        ++p; // skip null
-        if (p + 16 > end) h1_graph_fatal("game graph level guid truncated");
-        p += 16; // xrGUID
+        if (pos >= length)
+            h1_graph_fatal("game graph level string truncated");
+        const auto* terminator = static_cast<const u8*>(std::memchr(data + pos, 0, length - pos));
+        if (!terminator)
+            h1_graph_fatal("game graph level string truncated");
+        pos = static_cast<size_t>(terminator - data) + 1;
+    };
+    auto take = [&](size_t bytes)
+    {
+        if (bytes > length - pos)
+            h1_graph_fatal("game graph level header truncated");
+        const size_t previous = pos;
+        pos += bytes;
+        return previous;
+    };
+    for (u32 i = 0; i < levelCount; ++i)
+    {
+        skipString();
+        take(sizeof(Fvector));
+        const u8 id = data[take(sizeof(_LEVEL_ID))];
+        if (seenLevels[id])
+            h1_graph_fatal("duplicate game graph level id");
+        seenLevels[id] = true;
+        skipString();
+        take(sizeof(xrGUID));
     }
 
-    if (p > end) h1_graph_fatal("game graph header overrun");
-
     m_header.load(&stream);
-    ASSERT_XRAI_VERSION_MATCH(header().version(), "Game graph");
-    Msg("CGameGraph load started...");
+    if (stream.elapsed() != length - pos)
+        h1_graph_fatal("game graph header length mismatch");
 
     const u64 vc = header().vertex_count();
     const u64 ec = header().edge_count();
     const u64 dc = header().death_point_count();
-    const u64 required = vc * sizeof(CVertex) + ec * sizeof(CEdge) + dc * sizeof(CLevelPoint) + vc * sizeof(u32);
-    if (vc > (stream.elapsed() / sizeof(CVertex)) ||
-        ec > (stream.elapsed() / sizeof(CEdge)) ||
-        dc > (stream.elapsed() / sizeof(CLevelPoint)) ||
-        required > stream.elapsed() ||
-        vc > (1u << 20))
-        h1_graph_fatal("game graph payload is truncated");
+    if (!vc || !levelCount)
+        h1_graph_fatal("empty game graph");
+    const u64 edgeBegin = vc * sizeof(CVertex);
+    const u64 deathBegin = edgeBegin + ec * sizeof(CEdge);
+    const u64 crossBegin = deathBegin + dc * sizeof(CLevelPoint);
+    const u64 payloadSize = stream.elapsed();
+    if (crossBegin > payloadSize)
+        h1_graph_fatal("game graph payload truncated");
+    const auto* payload = static_cast<const u8*>(stream.pointer());
+    const auto* nodes = reinterpret_cast<const CVertex*>(payload);
 
-    m_nodes = (CVertex*)stream.pointer();
+    auto validSection = [](u64 offset, u64 count, u64 stride, u64 first, u64 last)
+    {
+        // A zero-length list need not carry a meaningful serialized offset.
+        return !count || (offset >= first && offset <= last &&
+            (offset - first) % stride == 0 && count <= (last - offset) / stride);
+    };
+
+    for (u32 i = 0; i < vc; ++i)
+    {
+        const CVertex& v = nodes[i];
+        if (!seenLevels[v.level_id()])
+            h1_graph_fatal("invalid level id in game graph");
+        if (!validSection(v.edge_offset(), v.edge_count(), sizeof(CEdge), edgeBegin, deathBegin))
+            h1_graph_fatal("game graph edge section out of bounds");
+        if (!validSection(v.death_point_offset(), v.death_point_count(), sizeof(CLevelPoint), deathBegin, crossBegin))
+            h1_graph_fatal("game graph death point section out of bounds");
+        for (u32 j = 0; j < v.edge_count(); ++j)
+        {
+            CEdge edge;
+            std::memcpy(&edge, payload + v.edge_offset() + j * sizeof(CEdge), sizeof(edge));
+            if (edge.vertex_id() >= vc)
+                h1_graph_fatal("invalid game graph edge vertex id");
+        }
+    }
+
+    // set_current_level() walks one size-prefixed cross table per sorted LEVEL_MAP entry.
+    // The on-disk size includes its u32 prefix, as in the existing traversal.
+    u64 cursor = crossBegin;
+    u32 levelNodes[256]{};
+    for (const auto& level : header().levels())
+    {
+        u32 tableSize = 0;
+        if (payloadSize - cursor < sizeof(tableSize))
+            h1_graph_fatal("game graph cross table size truncated");
+        std::memcpy(&tableSize, payload + cursor, sizeof(tableSize));
+        constexpr size_t prefixAndHeader = sizeof(u32) + sizeof(CGameLevelCrossTable::CHeader);
+        if (tableSize < prefixAndHeader || tableSize > payloadSize - cursor)
+            h1_graph_fatal("game graph cross table out of bounds");
+        CGameLevelCrossTable::CHeader tableHeader;
+        std::memcpy(&tableHeader, payload + cursor + sizeof(u32), sizeof(tableHeader));
+        if (tableHeader.version() < XRAI_VERSION_ALLOWED || tableHeader.version() > XRAI_CURRENT_VERSION ||
+            tableHeader.game_vertex_count() != vc ||
+            tableHeader.level_vertex_count() > (tableSize - prefixAndHeader) / sizeof(CGameLevelCrossTable::CCell))
+            h1_graph_fatal("invalid game graph cross table header");
+        levelNodes[level.first] = tableHeader.level_vertex_count();
+        for (u32 j = 0; j < tableHeader.level_vertex_count(); ++j)
+        {
+            CGameLevelCrossTable::CCell cell;
+            std::memcpy(&cell, payload + cursor + prefixAndHeader + u64(j) * sizeof(cell), sizeof(cell));
+            // Preserve the existing invalid-vertex sentinel for disconnected cells.
+            if (cell.game_vertex_id() != _GRAPH_ID(-1) &&
+                (cell.game_vertex_id() >= vc || nodes[cell.game_vertex_id()].level_id() != level.first))
+                h1_graph_fatal("invalid cross table game vertex id");
+        }
+        cursor += tableSize;
+    }
+    for (u32 i = 0; i < vc; ++i)
+    {
+        const CVertex& v = nodes[i];
+        const u32 count = levelNodes[v.level_id()];
+        if (v.level_vertex_id() >= count)
+            h1_graph_fatal("game graph level vertex out of bounds");
+        for (u32 j = 0; j < v.death_point_count(); ++j)
+        {
+            CLevelPoint point;
+            std::memcpy(&point, payload + v.death_point_offset() + j * sizeof(point), sizeof(point));
+            if (point.level_vertex_id() >= count)
+                h1_graph_fatal("game graph death point vertex out of bounds");
+        }
+    }
+
+    Msg("CGameGraph load started...");
+    m_nodes = const_cast<CVertex*>(nodes);
     m_current_level_some_vertex_id = _GRAPH_ID(-1);
     m_enabled.assign(header().vertex_count(), true);
-    const u8* payload_end = (const u8*)m_nodes + stream.elapsed();
-    for (u32 i = 0; i < header().vertex_count(); ++i)
-    {
-        const CVertex& v = m_nodes[i];
-        if (v.level_id() >= header().level_count())
-            h1_graph_fatal("invalid level id in game graph");
-        if ((const u8*)m_nodes + v.edge_offset() + (u64)v.edge_count() * sizeof(CGameGraph::CEdge) > payload_end)
-            h1_graph_fatal("game graph edge section out of bounds");
-        if ((const u8*)m_nodes + v.death_point_offset() + (u64)v.death_point_count() * sizeof(CLevelPoint) > payload_end)
-            h1_graph_fatal("game graph death point section out of bounds");
-    }
-    u8* temp = (u8*)(m_nodes + header().vertex_count());
-    temp += header().edge_count() * sizeof(CGameGraph::CEdge);
-    m_cross_tables = (u32*)(((CLevelPoint*)temp) + header().death_point_count());
-    m_current_level_cross_table = 0;
+    m_cross_tables = reinterpret_cast<u32*>(const_cast<u8*>(payload + crossBegin));
+    m_current_level_cross_table = nullptr;
 }
 
 IC CGameGraph::~CGameGraph()
@@ -137,7 +213,14 @@ IC bool CGameGraph::valid_vertex_id(u32 const vertex_id) const { return (m_nodes
 
 IC void CGameGraph::begin(u32 const vertex_id, const_iterator& start, const_iterator& end) const
 {
-    end = (start = (const CEdge*)((BYTE*)m_nodes + vertex(_GRAPH_ID(vertex_id))->edge_offset())) + vertex(_GRAPH_ID(vertex_id))->edge_count();
+    const CVertex* object = vertex(vertex_id);
+    if (!object->edge_count())
+    {
+        start = end = nullptr;
+        return;
+    }
+    start = reinterpret_cast<const CEdge*>(reinterpret_cast<const u8*>(m_nodes) + object->edge_offset());
+    end = start + object->edge_count();
 }
 
 IC const CGameGraph::_GRAPH_ID& CGameGraph::value(u32 const vertex_id, const_iterator& i) const { return (i->vertex_id()); }
@@ -175,8 +258,7 @@ IC const GameGraph::SLevel& GameGraph::CHeader::level(const _LEVEL_ID& id) const
     LEVEL_MAP::const_iterator I = levels().find(id);
     if (I == levels().end())
     {
-        CHECK_OR_EXIT(false, make_string("there is no specified level in the game graph : %d", id));
-        std::abort();
+        h1_graph_fatal("there is no specified level id in the game graph");
     }
     return ((*I).second);
 }
@@ -189,14 +271,7 @@ IC const GameGraph::SLevel& GameGraph::CHeader::level(LPCSTR level_name) const
         if (!xr_strcmp((*I).second.name(), level_name))
             return ((*I).second);
 
-#ifdef DEBUG
-    Msg("! There is no specified level %s in the game graph!", level_name);
-    return (levels().begin()->second);
-#else
-    CHECK_OR_EXIT(false, "There is no specified level in the game graph!");
-std::abort();
-    NODEFAULT;
-#endif
+    h1_graph_fatal("there is no specified level name in the game graph");
 }
 
 IC const GameGraph::SLevel* GameGraph::CHeader::level(LPCSTR level_name, bool) const
@@ -237,6 +312,11 @@ IC const float& GameGraph::CEdge::distance() const { return (m_path_distance); }
 IC void CGameGraph::begin_spawn(u32 const vertex_id, const_spawn_iterator& start, const_spawn_iterator& end) const
 {
     const CVertex* object = vertex(vertex_id);
+    if (!object->death_point_count())
+    {
+        start = end = nullptr;
+        return;
+    }
     start = (const_spawn_iterator)((u8*)m_nodes + object->death_point_offset());
     end = start + object->death_point_count();
 }
@@ -316,22 +396,25 @@ IC void GameGraph::CHeader::save(IWriter* writer)
 IC void CGameGraph::set_current_level(u32 const level_id)
 {
     xr_delete(m_current_level_cross_table);
-    u32* current_cross_table = m_cross_tables;
+    const u8* current_cross_table = reinterpret_cast<const u8*>(m_cross_tables);
     GameGraph::LEVEL_MAP::const_iterator I = header().levels().begin();
     GameGraph::LEVEL_MAP::const_iterator E = header().levels().end();
     for (; I != E; ++I)
     {
+        u32 tableSize;
+        std::memcpy(&tableSize, current_cross_table, sizeof(tableSize));
         if (level_id != (*I).first)
         {
-            current_cross_table = (u32*)((u8*)current_cross_table + *current_cross_table);
+            current_cross_table += tableSize;
             continue;
         }
 
-        m_current_level_cross_table = xr_new<CGameLevelCrossTable>(current_cross_table + 1, *current_cross_table);
+        m_current_level_cross_table = xr_new<CGameLevelCrossTable>(current_cross_table + sizeof(u32), tableSize);
         break;
     }
 
-    VERIFY(m_current_level_cross_table);
+    if (!m_current_level_cross_table)
+        h1_graph_fatal("missing game graph cross table for level");
 
     m_current_level_some_vertex_id = _GRAPH_ID(-1);
     for (_GRAPH_ID i = 0, n = header().vertex_count(); i < n; ++i)
@@ -343,7 +426,8 @@ IC void CGameGraph::set_current_level(u32 const level_id)
         break;
     }
 
-    VERIFY(valid_vertex_id(m_current_level_some_vertex_id));
+    if (!valid_vertex_id(m_current_level_some_vertex_id))
+        h1_graph_fatal("game graph has no vertex for selected level");
 }
 
 IC const CGameLevelCrossTable& CGameGraph::cross_table() const

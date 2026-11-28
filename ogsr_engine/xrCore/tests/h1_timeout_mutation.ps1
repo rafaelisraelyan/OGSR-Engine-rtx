@@ -1,30 +1,21 @@
-param([ValidateSet('Debug','Release')][string]$Configuration = 'Debug',[int]$TimeoutSeconds = 2)
+param([ValidateSet('Debug','Release')][string]$Configuration = 'Debug',[ValidateRange(1,3600)][int]$TimeoutSeconds = 2)
 $ErrorActionPreference = 'Stop'
-$build = 'D:\OGSR_H1_Core_build_87e2aa6'
-$exe = Join-Path $build "$Configuration\lib\h1_vfs_probe.exe"
-if(-not (Test-Path -LiteralPath $exe -PathType Leaf)){throw "Missing executable: $exe"}
-$run = Join-Path $build ('runs\timeout-mutation-' + [Guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $run | Out-Null
-$fixture = Join-Path $run 'fixture'; New-Item -ItemType Directory -Path $fixture | Out-Null
-$stdout = Join-Path $run 'timeout.stdout.log'; $stderr = Join-Path $run 'timeout.stderr.log'
-$psi = New-Object System.Diagnostics.ProcessStartInfo
-$psi.FileName = $exe
-$psi.Arguments = "timeout `"$fixture`" reader off"
-$psi.RedirectStandardOutput = $true
-$psi.RedirectStandardError = $true
-$psi.UseShellExecute = $false
-$psi.CreateNoWindow = $true
-$proc = [System.Diagnostics.Process]::Start($psi)
-$outTask = $proc.StandardOutput.ReadToEndAsync()
-$errTask = $proc.StandardError.ReadToEndAsync()
-$completed = $proc.WaitForExit($TimeoutSeconds * 1000)
-if (-not $completed) { try { taskkill /PID $proc.Id /T /F | Out-Null } catch {}; $proc.WaitForExit() }
-Set-Content -LiteralPath $stdout -Value $outTask.Result -Encoding utf8
-Set-Content -LiteralPath $stderr -Value $errTask.Result -Encoding utf8
-$exit = if ($completed) { $proc.ExitCode } else { $null }
-$text = $outTask.Result
-$proc.Dispose()
-Write-Output "timeout-mutation completed=$completed exit=$exit"
-Write-Output "stdout:`n$text"
-if (-not $completed) { Write-Output "H1_TIMEOUT_MUTATION DETECTED" } else { Write-Output "H1_TIMEOUT_MUTATION NOT_DETECTED" }
-if (-not $completed) { exit 0 } else { exit 1 }
+# Exercise the actual regression runner in a separate PowerShell process.
+# Its expected failure (exit 1 + TIMEOUT) is a successful mutation detection here.
+$runner = Join-Path $PSScriptRoot 'h1_run.ps1'
+$output = & (Join-Path $PSHOME 'powershell.exe') -NoProfile -ExecutionPolicy Bypass -File $runner -Configuration $Configuration -TimeoutSeconds $TimeoutSeconds -Strict -TimeoutMutation
+$runnerExit = $LASTEXITCODE
+$output | Write-Output
+$reportLine = @($output | Where-Object { $_ -match '^H1_REPORT ' })
+if ($runnerExit -ne 1 -or $reportLine.Count -ne 1) { throw "Expected runner exit 1 and one report, got $runnerExit" }
+$reportPath = $reportLine[0].Substring('H1_REPORT '.Length)
+$report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
+if (-not $report.strict -or -not $report.timeout_mutation -or $report.timeout_seconds -ne $TimeoutSeconds -or
+    $report.binary_sha256 -ne $report.binary_sha256_after -or @($report.results).Count -ne 1 -or
+    $report.results[0].case -ne 'timeout' -or $report.results[0].status -ne 'TIMEOUT') {
+    throw 'Main runner did not report expected TIMEOUT'
+}
+$stdout = Get-Content -LiteralPath $report.results[0].stdout -Raw
+if ($stdout -notmatch 'H1_OPEN_BEGIN timeout reader off') { throw 'Intentional hang did not reach expected marker' }
+Write-Output "H1_TIMEOUT_MUTATION DETECTED runner_exit=$runnerExit report=$reportPath"
+exit 0
