@@ -66,6 +66,23 @@ struct eq_fname_check
 
 XRCORE_API xr_vector<_open_file> g_open_files;
 
+#ifdef OGSR_H1_VFS_TEST
+namespace h1_vfs_fault
+{
+static int failure_stage = 0;
+void SetFailure(int stage) noexcept { failure_stage = stage; }
+void MaybeFail(int stage)
+{
+    if (failure_stage == stage)
+    {
+        failure_stage = 0;
+        throw std::bad_alloc();
+    }
+}
+size_t SlotCount() noexcept { return g_open_files.size(); }
+}
+#endif
+
 void _check_open_file(const shared_str& _fname)
 {
     xr_vector<_open_file>::iterator it = std::find_if(g_open_files.begin(), g_open_files.end(), eq_fname_check(_fname));
@@ -78,9 +95,18 @@ _open_file& find_free_item(const shared_str& _fname)
     xr_vector<_open_file>::iterator it = std::find_if(g_open_files.begin(), g_open_files.end(), eq_fname_free(_fname));
     if (it == g_open_files.end())
     {
+#ifdef OGSR_H1_VFS_TEST
+        h1_vfs_fault::MaybeFail(1);
+#endif
         g_open_files.resize(g_open_files.size() + 1);
+#ifdef OGSR_H1_VFS_TEST
+        h1_vfs_fault::MaybeFail(2);
+#endif
         _open_file& _of = g_open_files.back();
         _of._fn = _fname;
+#ifdef OGSR_H1_VFS_TEST
+        h1_vfs_fault::MaybeFail(3);
+#endif
         _of._used = 0;
         return _of;
     }
@@ -120,6 +146,21 @@ void _unregister_open_file(T* _r)
     _lock.Leave();
 }
 
+#ifdef OGSR_H1_VFS_TEST
+namespace h1_vfs_fault
+{
+void Track(IReader* reader, const char* name) { _register_open_file(reader, name); }
+void Untrack(IReader* reader) { _unregister_open_file(reader); }
+void TrackStream(CStreamReader* reader, const char* name) { _register_open_file(reader, name); }
+void UntrackStream(CStreamReader* reader) { _unregister_open_file(reader); }
+size_t ActiveCount() noexcept
+{
+    size_t result = 0;
+    for (const auto& entry : g_open_files) if (entry._reader) ++result;
+    return result;
+}
+}
+#endif
 XRCORE_API void _dump_open_files(int mode)
 {
     xr_vector<_open_file>::iterator it = g_open_files.begin();

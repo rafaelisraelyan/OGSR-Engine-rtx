@@ -14,5 +14,10 @@
       <ImportLibrary>$(OutDir)$(TargetName).lib</ImportLibrary>
     </Link>
   </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(OGSR_H1_VFS_TEST)'=='true'">
+    <ClCompile><PreprocessorDefinitions>OGSR_H1_VFS_TEST;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup Condition="'$(OGSR_H1_VFS_TEST)'=='true'">
+    <ClCompile Update="LocatorAPI.cpp;h1_vfs_probe.cpp"><ExceptionHandling>Sync</ExceptionHandling><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+  </ItemGroup>
 </Project>
-

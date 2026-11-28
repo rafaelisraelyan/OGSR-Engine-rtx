@@ -4,12 +4,30 @@
 #include "FS.h"
 #include "LocatorAPI.h"
 #include "stream_reader.h"
+#include "h1_vfs_fault.h"
+#include <new>
+#include <atomic>
+#include <thread>
+#include <vector>
 #include <windows.h>
 #include <cstring>
 #include <fstream>
 #include <iostream>
 #include <string>
 
+void _dump_open_files(int mode);
+class DummyStream final : public CStreamReader
+{
+public:
+    size_t elapsed() const override { return 0; }
+    size_t length() const override { return 0; }
+    void seek(std::ptrdiff_t) override {}
+    size_t tell() const override { return 0; }
+    void close() override {}
+    void advance(std::ptrdiff_t) override {}
+    void r(void*, size_t) override {}
+    CStreamReader* open_chunk(u32) override { return nullptr; }
+};
 bool OnMainThread() { return true; }
 void LogD3D11DebugMessages() {}
 
@@ -20,7 +38,7 @@ int main(int argc, char** argv)
     const std::string directory = argv[2];
     const bool stream = std::strcmp(argv[3], "stream") == 0;
     const bool activity = std::strcmp(argv[4], "on") == 0;
-    if ((test != "indexed" && test != "fallback" && test != "missing" && test != "mutation" && test != "archive") ||
+    if ((test != "indexed" && test != "fallback" && test != "missing" && test != "mutation" && test != "archive" && test != "fault1" && test != "fault2" && test != "fault3" && test != "concurrent") ||
         (std::strcmp(argv[3], "reader") && std::strcmp(argv[3], "stream")) ||
         (std::strcmp(argv[4], "on") && std::strcmp(argv[4], "off"))) return 64;
     const std::string indexed = directory + "\\indexed.bin";
@@ -43,6 +61,54 @@ int main(int argc, char** argv)
     Core._initialize("h1_core_vfs", nullptr, FALSE, nullptr);
     FS.append_path("$h1$", directory.c_str(), nullptr, TRUE);
     FS.m_Flags.set(CLocatorAPI::flDumpFileActivity, activity ? TRUE : FALSE);
+    if (test == "concurrent")
+    {
+        std::atomic<bool> go{false};
+        std::vector<std::thread> workers;
+        for (int i = 0; i < 4; ++i)
+        {
+            workers.emplace_back([&, i] {
+                char byte = 0; IReader reader(&byte, 1); DummyStream dummy;
+                const std::string label = "h1-concurrent-" + std::to_string(i);
+                while (!go.load(std::memory_order_acquire)) std::this_thread::yield();
+                for (int n = 0; n < 300; ++n)
+                {
+                    if (stream) { h1_vfs_fault::TrackStream(&dummy, label.c_str()); h1_vfs_fault::UntrackStream(&dummy); }
+                    else { h1_vfs_fault::Track(&reader, label.c_str()); h1_vfs_fault::Untrack(&reader); }
+                }
+            });
+        }
+        std::thread dumper([&] { while (!go.load(std::memory_order_acquire)) std::this_thread::yield(); for (int i = 0; i < 50; ++i) _dump_open_files(i & 1); });
+        go.store(true, std::memory_order_release);
+        for (auto& worker : workers) worker.join();
+        dumper.join();
+        const bool ok = h1_vfs_fault::ActiveCount() == 0;
+        std::cout << "H1_OPEN_END " << (ok ? "PASS" : "FAIL") << std::endl;
+        Core._destroy();
+        return ok ? 0 : 1;
+    }
+    if (test == "fault1" || test == "fault2" || test == "fault3")
+    {
+        const size_t slotsBefore = h1_vfs_fault::SlotCount();
+        DWORD handlesBefore = 0, handlesAfter = 0;
+        if (!GetProcessHandleCount(GetCurrentProcess(), &handlesBefore)) return 66;
+        h1_vfs_fault::SetFailure(test.back() - '0');
+        bool caught = false, opened = false;
+        try
+        {
+            if (stream) { CStreamReader* r = FS.rs_open("$h1$", "indexed.bin"); opened = r != nullptr; if (r) FS.r_close(r); }
+            else { IReader* r = FS.r_open("$h1$", "indexed.bin"); opened = r != nullptr; if (r) FS.r_close(r); }
+        }
+        catch (const std::bad_alloc&) { caught = true; }
+        h1_vfs_fault::SetFailure(0);
+        if (!GetProcessHandleCount(GetCurrentProcess(), &handlesAfter)) return 66;
+        const size_t slotsAfter = h1_vfs_fault::SlotCount();
+        const bool ok = activity ? (caught && slotsAfter == slotsBefore && handlesAfter == handlesBefore) : (opened && !caught);
+        std::cout << "H1_FAULT " << test << " caught=" << caught << " slots=" << slotsBefore << ":" << slotsAfter
+                  << " handles=" << handlesBefore << ":" << handlesAfter << " " << (ok ? "PASS" : "FAIL") << std::endl;
+        Core._destroy();
+        return ok ? 0 : 1;
+    }
     if (test == "fallback") { std::ofstream file(late, std::ios::binary); file << "H1 fixture"; if (!file) return 65; }
     const char* alias = (test == "indexed" || test == "mutation" || test == "archive") ? "$h1$" : nullptr;
     const std::string name = (test == "indexed" || test == "mutation") ? "indexed.bin" : (test == "archive" ? "fixture\\archive.bin" : (test == "fallback" ? late : directory + "\\missing.bin"));
@@ -66,5 +132,3 @@ int main(int argc, char** argv)
     Core._destroy();
     return ok ? 0 : 1;
 }
-
-
