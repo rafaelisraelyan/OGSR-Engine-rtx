@@ -63,6 +63,13 @@
 - Debug report: `D:\OGSR_H1_Core_build_87e2aa6\runs\Debug-2a32b16ae29942a8867dd714e0afd374\results.json`
 - Release report: `D:\OGSR_H1_Core_build_87e2aa6\runs\Release-a26b469b803f4064a0148624f3ebe860\results.json`
 
+## H1-REV-05..08 corrections (final closure)
+
+- H1-REV-05: unified stream reader destruction; `_unregister_open_file(CStreamReader*)` wrapper; `CMapStreamReader::close()` unregisters before destroy; `default_delete<CStreamReader>` unregisters then closes.
+- H1-REV-06: fatal termination uses `CHECK_OR_EXIT` + `std::abort()` (non-zero) in AI graph paths.
+- H1-REV-07: complete payload validation for `CGameGraph` and `CLevelGraph`, including overflow checks.
+- H1-REV-08: restored configurable timeout in `h1_run.ps1` (default 10s, process tree kill, TIMEOUT status, non-zero exit); added hanging timeout mutation test.
+
 ## H1-REV corrections (independent review)
 
 - H1-REV-01: `r_close` now unregisters by pointer regardless of `flDumpFileActivity`; `_unregister_open_file` is null/miss-safe; stream `r_close` nulls pointer after `close()`.
