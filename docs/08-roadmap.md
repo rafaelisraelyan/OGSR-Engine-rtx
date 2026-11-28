@@ -41,6 +41,8 @@ Jupiter — вокзал с дверями, рельсы и вагоны, кар
 
 ### Ближайшая очередь
 
+**Сквозная очередь (сверка 28 ноября 2026):** [#51 ENGINE-HARDENING](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/51) H0 ACTIVE (remote baseline done, local inventory pending) + [#50 ARCH-0](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/50); существующий P0 #49 и R3 идут параллельно. После H0 review первый новый core package H1 VFS; дальнейшая последовательность H2–H6 в разделе 6. Таблица ниже сохраняет исторические F4 checkpoints и не заменяет свежую H0 сверку.
+
 | Очередь | Цель | Гейт завершения |
 |---|---|---|
 | **Сейчас — контроль опубликованного F4.2** | F4.2-A/B опубликован в GitHub, exact HEAD `7d5dc1858922ebbbdee845b0967b44b8d679a42f`; начато независимое source review по игровым snapshots, OGF, деталям и GPU lifecycle | Закрыть [направленные замечания source review](dx12-f42-independent-source-review.md), подтвердить бинарники/доказательства и performance; merge в `prypiat` только по отдельному решению |
@@ -202,6 +204,26 @@ Jupiter — вокзал с дверями, рельсы и вагоны, кар
 ## 6. Сохранённые архитектурные решения F/GR/PBR
 
 > **Инженерная спецификация из истории проекта — Один GR Job System и CPU preparation.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
+
+### ENGINE-HARDENING — Integration Architecture & Correctness (2026-11-28; H0 ACTIVE)
+
+**Единая координация:** [Issue #51](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/51) — сводный реестр 17 TD Hydrogen, 9 AUD-R3 и существующих задач, доказательства, coverage gaps и последовательность H0–H6. [#50](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/50) — архитектура рендерера; [#41](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/41) — quality, [#40](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/40) — GR, [#14](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/14) — parity. Не дублировать implementation issues; #51 координирует интеграцию и Core/engine correctness, #50 — границы графических подсистем. Аудит Hydrogen принят WITH NOTES, R3 source findings не равны доказанным runtime root causes.
+
+**Повторная удалённая сверка 28 ноября:** до этого документационного изменения prypiat `bb904905f58c8d8c8040afd1cb739a0264397c0a`, experiment/f43-csm-r2-c `29dce4080154a0b1873609f1ba42f63fb26fdaf9`; [Git comparison](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/compare/bb904905f58c8d8c8040afd1cb739a0264397c0a...29dce4080154a0b1873609f1ba42f63fb26fdaf9): diverged, 147 ahead / 73 behind, merge base `01bcc0b7ad4ec858b5f72987248e747309c9beda`. Старый показатель 199 относился к другому срезу. Не объединять все коммиты одним merge. [Утверждённый Modular Native DX12 Production ADR от 27 ноября](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/29dce4080154a0b1873609f1ba42f63fb26fdaf9/docs/dx12-modular-production-adr.md) присутствует в experiment, отсутствует по этому пути в prypiat; F4-ARCH развивает его, не заменяет. H0 планирует перенос согласованных документов и исправлений в интеграционный baseline, без автоматической интеграции кода.
+
+**Подтверждено чтением обоих refs:** VFS TD-14 — отдельный локальный mutex в register/unregister общего `g_open_files` и unsafe `*desc` в miss fallback присутствуют в обеих ветках. TD-05 — transactional insertion / DestroyOpenReader rollback существует в experiment, отсутствует в prypiat. CLevelGraph missing/truncated AI graph guard существует в experiment, отсутствует в prypiat; не писать повторно, проверить перенос и ресурсы. NativeFrame в experiment уже сигнализирует fence до Present и проверяет device removal/UINT64_MAX в Wait; TD-06/15 — исследовать failure states и callers, не объявлять release-before-ResizeBuffers нарушением lifetime. Точные source links и полный реестр — в #51. Сборок и GPU-тестов при этой сверке не было.
+
+| Этап | Работа | Гейт / связь |
+|---|---|---|
+| **H0 — Integration Provenance (ACTIVE)** | Remote baseline уже сверён; локальный git/worktree/build/evidence inventory, уникальная незакоммиченная работа, commit-to-feature matrix, exact refs, карта уже исправленного/открытого, ordered integration slices | Read-only plan, independent review, owner approval; без удаления worktrees и merge |
+| **H1 — Core/VFS Correctness** | TD-14 common locking всех readers/writers + safe null fallback; TD-05 reuse OOM rollback; перенос существующего CLevelGraph guard при необходимости | Изолированные slices, concurrent/absolute/missing/archive reads, fault injection, rollback, negative AI graph tests, R4 regression. Первый новый core code package после H0 |
+| **H2 — NativeFrame Safety** | TD-06/15 resize/create-target failure, Present, device removed/reset, known/unknown completion, quarantine, DRED | #19, #2/#3/#7 related; state table, fault injection, restart/reload/close, no unsafe reuse |
+| **H3 — F4.3 Hardware Acceptance** | Production PSO gate #49 (P0 уже сейчас), #41/#32, R3 findings #50; actual B/F modes, matched Jupiter | RTX production draw/readback, Debug Layer/GBV отдельно от perf, owner visual acceptance; не ждать H0/H1 для P0 |
+| **H4 — Reproducibility / Modular Enforcement** | TD-01/02/04/08–13/16: pinned deps, manifests/CI, warnings/ABI, docs/license, measured thread utilization, ADR enforcement | #50 ARCH-0/7, #40/#38/#39, #14. Без массового переноса файлов, объединения пулов по числу потоков или cleanup без инвентаризации |
+| **H5 — PhysX & Test Integrity** | G5.1-S3R-R2, story_id, disconnect/reload, save/load, acceptance logic, ODE fallback | ODE primary, PhysX opt-in; raw evidence, negative tests, separate visual/lifecycle acceptance; не расширять на живых NPC до ragdoll gates |
+| **H6 — Integration & Renderer Development** | Малые проверяемые интеграционные slices, ARCH-1–8, F4.4/F4.5/F5/DXR | R4 parity first, F4.2-SKY exception сохраняется; isolated DXR research only with separate approval, production enhancements after parity; merge отдельно |
+
+**Исполнение:** H0 и ARCH-0 координируются, не повторяют инвентаризацию. #49 P0 и уже начатое расследование R3 продолжаются параллельно; не останавливать ради общего рефакторинга. Следующая новая задача — H1 после H0 design/branch review. Raw Windows artifacts, local worktrees и исходные CSV Hydrogen требуют локального агента; source-only verification не заменяет runtime. Не менять production code в H0, не запускать игру без разрешения владельца, не закрывать issues автоматически. Для GPU safety использовать [официальные контракты DXGI/D3D12](https://learn.microsoft.com/en-us/windows/win32/direct3d12/directx-12-programming-guide) и [DRED](https://learn.microsoft.com/en-us/windows/win32/direct3d12/use-dred). Каждый этап — exact SHA, evidence, независимое ревью, affected builds/negative tests и аппаратная/визуальная приёмка по области.
 
 ### F4-ARCH — OGSR RTX Unified Rendering Architecture (решение 2026-11-28; PLANNED)
 
