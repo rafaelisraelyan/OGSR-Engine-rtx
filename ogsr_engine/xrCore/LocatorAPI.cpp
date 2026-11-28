@@ -1075,22 +1075,28 @@ T* CLocatorAPI::r_open_impl(LPCSTR path, LPCSTR _fname)
     string_path fname;
     const file* desc = nullptr;
 
-    if (!check_for_file(path, _fname, fname, desc))
-    {
-        if (is_file_exists(_fname))
-        {
-            T* R = nullptr;
-            file_from_cache(R, fname, *desc);
-            return (R);
-        }
-
-        return nullptr;
-    }
-
     T* R = nullptr;
 
+    // Физический fallback: файла нет в индексе VFS, но он существует на диске.
+    // Открываем его тем же жизненным циклом, что и индексированный файл, включая
+    // учёт активности и откат при исключении.
+    bool physical_fallback = false;
+    if (!check_for_file(path, _fname, fname, desc))
+    {
+        if (!is_file_exists(fname))
+            return nullptr;
+
+        physical_fallback = true;
+    }
+
     // OK, analyse
-    if (VFS_STANDARD_FILE == desc->vfs)
+    if (physical_fallback)
+    {
+        file physical_desc{};
+        physical_desc.vfs = VFS_STANDARD_FILE;
+        file_from_cache(R, fname, physical_desc);
+    }
+    else if (VFS_STANDARD_FILE == desc->vfs)
     {
         LPCSTR actual_name = desc->real_file_path.empty() ? fname : desc->real_file_path.c_str();
         file_from_cache(R, actual_name, *desc);
@@ -1108,6 +1114,7 @@ T* CLocatorAPI::r_open_impl(LPCSTR path, LPCSTR _fname)
         }
         catch (...)
         {
+            // Reader ещё не опубликован в реестре: освободить его ресурсы.
             if constexpr (std::is_same_v<T, IReader>)
                 xr_delete(R);
             else if (R)
