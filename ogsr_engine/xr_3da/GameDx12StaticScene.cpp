@@ -930,6 +930,9 @@ constexpr const char* kAuxVertexShader = R"(
 cbuffer DrawCB : register(b3)
 {
     uint MatrixBase;
+    float3 HemiPos;
+    float3 HemiNeg;
+    uint HemiValid;
 };
 
 cbuffer AuxGeometryCB : register(b4)
@@ -1005,7 +1008,21 @@ VSOutput main(float3 position : POSITION, float3 normal : NORMAL, float2 uv : TE
     }
     output.uv = uv;
     output.world = worldPosition;
-    output.hemi = ReservedGeometry != 0 ? Transforms[MatrixBase + instance].row3.w : ObjectSkyHemi;
+    if (ReservedGeometry != 0)
+    {
+        output.hemi = Transforms[MatrixBase + instance].row3.w;
+    }
+    else if (HemiValid != 0)
+    {
+        const float3 n = output.normal;
+        const float3 nSq = n * n;
+        const float3 hc = lerp(HemiNeg, HemiPos, step(0.0f, n));
+        output.hemi = dot(nSq, hc);
+    }
+    else
+    {
+        output.hemi = ObjectSkyHemi;
+    }
     output.lmapUv = 0.0f;
     return output;
 }
@@ -1600,8 +1617,11 @@ float3 IndirectHemi(float3 normal, float bakedHemi)
 {
     if (HemiColor.w <= 0.0f || (TextureMode & (512u | 1024u | 4096u | 8192u)) == 0)
         return 0.0f;
-    // R4 v_hemi: направленная полусфера модулируется одним запечённым каналом.
-    const float weight = saturate(bakedHemi) * saturate(0.5f + 0.5f * normal.y);
+    // R4 v_hemi: направленная полусфера модулируется одним запечённым каналом,
+    // а для объектного 6-компонентного hemi_cube направление уже учтено в вершине.
+    const float weight = (TextureMode & 8192u) != 0
+        ? saturate(bakedHemi)
+        : saturate(bakedHemi) * saturate(0.5f + 0.5f * normal.y);
     const float3 ambient = max(0.0f, Ambient.rgb);
     return pow(ambient + max(0.0f, HemiColor.rgb) * weight, 2.2f) - pow(ambient, 2.2f);
 }
@@ -4991,11 +5011,26 @@ bool GameDx12StaticScene12::RecordNativeFrame(
 
     const auto submitAuxGeometry = [&](const AuxMesh& mesh, uint32_t id, SurfaceMode surface,
                                        uint32_t offset, uint32_t count, bool twoSided,
-                                       float skyHemi = 0.0f)
+                                       float skyHemi = 0.0f, const float* hemiCube = nullptr,
+                                       uint32_t hemiValidity = 0)
     {
-        list->SetGraphicsRoot32BitConstant(3, offset, 0);
+        const bool hasHemiCube = !twoSided && hemiValidity != 0 && hemiCube != nullptr;
+        const uint32_t drawConstants[8] = {
+            offset,
+            std::bit_cast<uint32_t>(hasHemiCube ? hemiCube[0] : 0.0f),
+            std::bit_cast<uint32_t>(hasHemiCube ? hemiCube[1] : 0.0f),
+            std::bit_cast<uint32_t>(hasHemiCube ? hemiCube[2] : 0.0f),
+            std::bit_cast<uint32_t>(hasHemiCube ? hemiCube[3] : 0.0f),
+            std::bit_cast<uint32_t>(hasHemiCube ? hemiCube[4] : 0.0f),
+            std::bit_cast<uint32_t>(hasHemiCube ? hemiCube[5] : 0.0f),
+            hasHemiCube ? hemiValidity : 0u
+        };
+        list->SetGraphicsRoot32BitConstants(3, static_cast<UINT>(std::size(drawConstants)), drawConstants, 0);
+        const uint32_t hemiMode = twoSided
+            ? (kVertexHemi | kDetailMaterial)
+            : (hasHemiCube || skyHemi > 0.0f ? kObjectSkyHemi : 0u);
         bindMaterial(mesh.descriptor, id, surface, mesh.wallmarkClamp, mesh.transparency, false,
-            twoSided, twoSided ? kVertexHemi | kDetailMaterial : (skyHemi > 0.0f ? kObjectSkyHemi : 0u));
+            twoSided, hemiMode);
         const bool waves = waterPass && gamewater12::WaterEnabled() &&
             surface == SurfaceMode::Translucent && mesh.transparency == gameaux12::TransparentMaterial::Water;
         const uint32_t geometry[] = {twoSided ? 1u : 0u,
@@ -5784,15 +5819,18 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 gameaux12::SurfaceModeName(draw.surface));
     };
     const auto drawMesh = [&](const AuxMesh& mesh, uint32_t id, SurfaceMode surface,
-                              uint32_t offset, uint32_t count, ID3D12PipelineState* regular, float skyHemi = 0.0f)
+                              uint32_t offset, uint32_t count, ID3D12PipelineState* regular,
+                              float skyHemi = 0.0f, const float* hemiCube = nullptr, uint32_t hemiValidity = 0)
     {
         bindPipeline(surface, 2, regular, mesh.transparency);
-        submitAuxGeometry(mesh, id, surface, offset, count, regular == m_pipelineDetail.Get(), skyHemi);
+        submitAuxGeometry(mesh, id, surface, offset, count, regular == m_pipelineDetail.Get(),
+            skyHemi, hemiCube, hemiValidity);
         CountSurfaceDraw(auxStats.surfaces, surface);
     };
     const auto drawObjectPart = [&](const AuxMesh& mesh, const gameaux12::ObjectDraw& object)
     {
-        drawMesh(mesh, object.id, mesh.surface, object.poseOffset, 1, m_pipelineSkeletal.Get(), object.skyHemi);
+        drawMesh(mesh, object.id, mesh.surface, object.poseOffset, 1, m_pipelineSkeletal.Get(),
+            object.skyHemi, object.hemiCube, object.hemiValidity);
         if (traceAux && object.id == extras.traceId && m_auxTraceMessages < kMaxVisualTraceMessages)
         {
             const auto handle = static_cast<uint32_t>(&mesh - m_auxMeshes.data());

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "GameDx12AnimatedBounds.h"
 #include "GameDx12Surface.h"
 
 #include <DirectXMath.h>
@@ -27,6 +28,7 @@ struct Mesh
 {
     std::vector<Vertex> vertices;
     std::vector<uint16_t> indices;
+    std::vector<BoneLocalBounds> boneBounds;
     std::string texture;
     bool cutout = false;
     bool skinned = false;
@@ -51,6 +53,8 @@ struct ObjectDraw
     uint32_t boneCount = 0;
     float center[3]{};
     float radius = 0.0f;
+    float hemiCube[6]{};
+    uint32_t hemiValidity = 0;
     float skyHemi = 0.0f;
     DirectX::XMFLOAT4X4 world;
     bool skinned = false;

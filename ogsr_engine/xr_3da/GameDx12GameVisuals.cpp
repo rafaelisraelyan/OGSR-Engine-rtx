@@ -225,6 +225,22 @@ bool GameVisuals::LoadPending(IGame_Level& level, GameDx12StaticScene12& scene,
     std::vector<uint32_t> handles;
     if (!sources.empty() && !scene.RegisterMeshes(owner, sources, handles, reason))
         return false;
+    bool updatedBounds = false;
+    for (size_t i = 0; i < sources.size(); ++i)
+    {
+        if (handles[i] == kInvalidMesh)
+            continue;
+        if (handles[i] >= m_meshBoneBounds.size())
+            m_meshBoneBounds.resize(handles[i] + 1);
+        m_meshBoneBounds[handles[i]] = sources[i]->boneBounds;
+        updatedBounds = true;
+    }
+    if (updatedBounds)
+    {
+        m_meshBoneBoundSpans.resize(m_meshBoneBounds.size());
+        for (size_t i = 0; i < m_meshBoneBounds.size(); ++i)
+            m_meshBoneBoundSpans[i] = m_meshBoneBounds[i];
+    }
     for (size_t index = 0; index < detailCount; ++index)
         m_frame.details.push_back({handles[index], {}});
     if (detailCount != 0)
@@ -315,9 +331,10 @@ void GameVisuals::Capture(IGame_Level& level, const float eye[3])
         CObject* object = nullptr;
         Fvector position{};
         size_t snapshotIndex = 0;
-        uint32_t levelIndex = 0;
     };
-    HemiUpdate firstHemiUpdate, nextHemiUpdate;
+    std::vector<HemiUpdate> hemiUpdates;
+    std::vector<dx12_sky_hemi::SkyHemiCandidate> hemiCandidates;
+    std::vector<dx12_sky_hemi::SkyHemiScheduledItem> hemiPlan;
     for (uint32_t i = 0; i < m_objects; ++i)
     {
         CObject* object = level.Objects.o_get_by_iterator(i);
@@ -438,26 +455,70 @@ void GameVisuals::Capture(IGame_Level& level, const float eye[3])
             ++counts.childHidden;
             continue;
         }
+        float animCenter[3]{};
+        float animRadius = 0.0f;
+        constexpr float kAnimatedBoundsPadding = 0.05f;
+        const std::span<const uint32_t> partHandles(
+            m_frame.objectMeshes.data() + entry.firstMesh, entry.meshCount);
+        const std::span<const DirectX::XMFLOAT4X4> objectPoses(
+            m_frame.poses.data() + entry.poseOffset, entry.boneCount);
+        // Обновляем мировую сферу каждый кадр по реальной позе костей (R05-3),
+        // не дожидаясь редкого пересчёта vis.sphere в CKinematics::CalculateBones.
+        if (ComputeAnimatedWorldBounds(partHandles, m_meshBoneBoundSpans, objectPoses,
+                                       kAnimatedBoundsPadding, animCenter, animRadius))
+        {
+            entry.center[0] = animCenter[0];
+            entry.center[1] = animCenter[1];
+            entry.center[2] = animCenter[2];
+            entry.radius = animRadius;
+            center.set(animCenter[0], animCenter[1], animCenter[2]);
+        }
         const float distance = std::hypot(center.x - eye[0], center.y - eye[1], center.z - eye[2]);
         if (skyHemiEnabled)
         {
             auto* ros = dynamic_cast<CROS_impl*>(object->renderable.pROS);
             if (ros)
+            {
+                dx12_sky_hemi::Dx12HemiCube cube{};
+                ros->Dx12HemiCube(cube);
+                for (size_t face = 0; face < 6; ++face)
+                    entry.hemiCube[face] = cube.faces[face];
+                entry.hemiValidity = static_cast<uint32_t>(cube.validity);
                 entry.skyHemi = ros->Dx12SkyHemi();
+            }
             if (distance < 40.0f + entry.radius && object->renderable.pROS_Allowed)
             {
-                const Fvector position{center.x, center.y + 0.3f * entry.radius, center.z};
+                float tracePosArr[3]{};
+                const float centerArr[3]{entry.center[0], entry.center[1], entry.center[2]};
+                dx12_sky_hemi::ComputeDx12SkyTracePosition(
+                    centerArr, entry.radius, entry.world._42, tracePosArr);
+                const Fvector position{tracePosArr[0], tracePosArr[1], tracePosArr[2]};
                 if (!ros || ros->NeedsDx12SkyHemi(position))
                 {
-                    const HemiUpdate update{object, position, m_frame.objects.size(), i};
-                    if (!firstHemiUpdate.object)
-                        firstHemiUpdate = update;
-                    if (!nextHemiUpdate.object && i >= m_nextHemiObject)
-                        nextHemiUpdate = update;
+                    const uint32_t remaining = ros
+                        ? ros->Dx12SkyRemainingRays(position)
+                        : dx12_sky_hemi::kDefaultHemiSamples;
+                    if (remaining > 0)
+                    {
+                        const uint32_t candIdx = static_cast<uint32_t>(hemiUpdates.size());
+                        hemiUpdates.push_back({object, position, m_frame.objects.size()});
+                        dx12_sky_hemi::SkyHemiCandidate candidate{};
+                        candidate.candidateIndex = candIdx;
+                        candidate.levelIndex = i;
+                        candidate.distance = distance;
+                        candidate.remainingRays = remaining;
+                        candidate.skinned = skinned;
+                        candidate.hasCompleted = ros && ros->Dx12SkyHasCompleted();
+                        candidate.moved = ros && ros->HasDx12SkyMoved(position);
+                        candidate.validity = ros ? ros->Dx12Validity() : dx12_sky_hemi::Dx12HemiValidity::Unknown;
+                        hemiCandidates.push_back(candidate);
+                    }
                 }
             }
         }
-        if (!skinned && distance < CROW_RADIUS2 + entry.radius)
+        // Для видимых объектов в ближнем радиусе поддерживаем R4 crow-контракт без исключения skinned,
+        // чтобы UpdateCL и скелетные позы не замирали на 30..60 м при отсутствии R4 hom_frame.
+        if (distance < CROW_RADIUS2 + entry.radius)
             object->MakeMeCrow();
         auto& discoveryCount = skinned ? discoveredSkinned : discovered;
         if ((skinned ? discoverSkinned : discover) && discoveryCount < 80 && distance < 25.0f)
@@ -472,14 +533,29 @@ void GameVisuals::Capture(IGame_Level& level, const float eye[3])
         }
         m_frame.objects.push_back(entry);
     }
-    const auto& hemiUpdate = nextHemiUpdate.object ? nextHemiUpdate : firstHemiUpdate;
-    if (hemiUpdate.object)
+    if (skyHemiEnabled && !hemiCandidates.empty())
     {
-        m_nextHemiObject = hemiUpdate.levelIndex + 1;
-        if (auto* ros = dynamic_cast<CROS_impl*>(hemiUpdate.object->ROS()))
+        const uint32_t adaptiveBudget = dx12_sky_hemi::ComputeAdaptiveDx12HemiRayBudget(hemiCandidates);
+        dx12_sky_hemi::PlanDx12SkyHemiUpdates(
+            hemiCandidates,
+            m_nextHemiObject,
+            adaptiveBudget,
+            hemiPlan,
+            m_nextHemiObject);
+        for (const auto& item : hemiPlan)
         {
-            ros->SampleDx12SkyHemi(hemiUpdate.position, *hemiUpdate.object);
-            m_frame.objects[hemiUpdate.snapshotIndex].skyHemi = ros->Dx12SkyHemi();
+            const auto& hemiUpdate = hemiUpdates[item.candidateIndex];
+            if (auto* ros = dynamic_cast<CROS_impl*>(hemiUpdate.object->ROS()))
+            {
+                ros->SampleDx12SkyHemi(hemiUpdate.position, hemiUpdate.object, *hemiUpdate.object, item.raysBudget);
+                dx12_sky_hemi::Dx12HemiCube cube{};
+                ros->Dx12HemiCube(cube);
+                auto& dst = m_frame.objects[hemiUpdate.snapshotIndex];
+                for (size_t face = 0; face < 6; ++face)
+                    dst.hemiCube[face] = cube.faces[face];
+                dst.hemiValidity = static_cast<uint32_t>(cube.validity);
+                dst.skyHemi = ros->Dx12SkyHemi();
+            }
         }
     }
     if (discover)

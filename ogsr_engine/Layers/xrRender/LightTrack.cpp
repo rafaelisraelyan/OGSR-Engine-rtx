@@ -329,6 +329,8 @@ void CROS_impl::calc_sun_value(const Fvector& position, const CObject* _object)
 }
 
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+static_assert(dx12_sky_hemi::kDefaultHemiSamples == static_cast<uint32_t>(lt_hemisamples));
+
 namespace
 {
 bool LegacyDx12SkyHemi()
@@ -344,26 +346,74 @@ bool LegacyDx12SkyHemi()
 
 bool CROS_impl::NeedsDx12SkyHemi(const Fvector& position) const
 {
-    return (MODE & IRender_ObjectSpecific::TRACE_HEMI) &&
-        (dx12SkySamples < lt_hemisamples || !dx12SkyPosition.similar(position, 0.3f));
+    if (!(MODE & IRender_ObjectSpecific::TRACE_HEMI))
+        return false;
+    if (dx12Validity == dx12_sky_hemi::Dx12HemiValidity::Unknown)
+        return true;
+    return dx12DirtyRays > 0 || dx12RayCount < lt_hemisamples || !dx12SkyPosition.similar(position, 0.3f);
+}
+
+bool CROS_impl::HasDx12SkyMoved(const Fvector& position) const
+{
+    return dx12RayCount > 0 && !dx12SkyPosition.similar(position, 0.3f);
+}
+
+u32 CROS_impl::Dx12SkyRemainingRays(const Fvector& position) const
+{
+    if (!(MODE & IRender_ObjectSpecific::TRACE_HEMI))
+        return 0;
+    const bool legacy = LegacyDx12SkyHemi();
+    if (legacy)
+    {
+        if (!dx12SkyPosition.similar(position, 0.3f))
+            return static_cast<u32>(lt_hemisamples);
+        return dx12SkySamples < static_cast<u32>(lt_hemisamples)
+            ? static_cast<u32>(lt_hemisamples) - dx12SkySamples
+            : 0u;
+    }
+    if (!dx12SkyPosition.similar(position, 0.3f))
+        return static_cast<u32>(lt_hemisamples);
+    if (dx12RayCount < static_cast<u32>(lt_hemisamples))
+        return static_cast<u32>(lt_hemisamples) - dx12RayCount;
+    return dx12DirtyRays;
 }
 
 float CROS_impl::Dx12SkyHemi() const
 {
-    if (!LegacyDx12SkyHemi())
+    if (LegacyDx12SkyHemi())
     {
-        if (!(MODE & IRender_ObjectSpecific::TRACE_HEMI))
-            return 0.0f;
-        if (dx12SkyHasCompleted)
-            return static_cast<float>(dx12SkyCompletedOpen) / static_cast<float>(lt_hemisamples) *
-                ps_r2_dhemi_sky_scale;
+        return dx12_sky_hemi::EvaluateDx12SkyHemi(
+            true,
+            (MODE & IRender_ObjectSpecific::TRACE_HEMI) != 0,
+            dx12SkyHasCompleted,
+            dx12SkyCompletedOpen,
+            dx12SkySamples,
+            dx12SkyOpen,
+            static_cast<uint32_t>(lt_hemisamples),
+            ps_r2_dhemi_sky_scale);
     }
-    return dx12SkySamples != 0 ?
-        static_cast<float>(dx12SkyOpen) / static_cast<float>(dx12SkySamples) *
-            ps_r2_dhemi_sky_scale : 0.0f;
+    return dx12HemiSmooth[CUBE_FACE_POS_Y];
 }
 
-void CROS_impl::SampleDx12SkyHemi(const Fvector& position, const CObject& object)
+void CROS_impl::Dx12HemiCube(dx12_sky_hemi::Dx12HemiCube& outCube) const noexcept
+{
+    if (LegacyDx12SkyHemi())
+    {
+        const float scalar = Dx12SkyHemi();
+        for (float& face : outCube.faces)
+            face = scalar;
+        outCube.validity = dx12SkyHasCompleted
+            ? dx12_sky_hemi::Dx12HemiValidity::Valid
+            : (dx12SkySamples > 0 ? dx12_sky_hemi::Dx12HemiValidity::Partial
+                                  : dx12_sky_hemi::Dx12HemiValidity::Unknown);
+        return;
+    }
+    for (size_t i = 0; i < NUM_FACES; ++i)
+        outCube.faces[i] = dx12HemiSmooth[i];
+    outCube.validity = dx12Validity;
+}
+
+void CROS_impl::SampleDx12SkyHemi(const Fvector& position, IRenderable* renderable, const CObject& object, u32 raysBudget)
 {
     const bool legacy = LegacyDx12SkyHemi();
     if (legacy)
@@ -373,41 +423,120 @@ void CROS_impl::SampleDx12SkyHemi(const Fvector& position, const CObject& object
             dx12SkyPosition = position;
             dx12SkySamples = dx12SkyOpen = 0;
         }
-    }
-    else
-    {
-        if (!(MODE & IRender_ObjectSpecific::TRACE_HEMI))
+        if (raysBudget == 0)
             return;
-        // Сохраняем завершённую оценку, пока собираются лучи из нового центра.
+        const u32 clampedBudget = (std::min)(raysBudget, static_cast<u32>(lt_hemisamples));
+        const u32 end = (std::min)(dx12SkySamples + clampedBudget, static_cast<u32>(lt_hemisamples));
+        for (; dx12SkySamples < end; ++dx12SkySamples)
+        {
+            const auto& sample = hdir[dx12SkySamples];
+            Fvector direction;
+            direction.set(sample[0], sample[1], sample[2]).normalize();
+            dx12SkyOpen += !g_pGameLevel->ObjectSpace.RayTest(position, direction, 50.f,
+                collide::rqtStatic, nullptr, &object) ? 1u : 0u;
+        }
         if (dx12SkySamples == lt_hemisamples)
         {
-            if (dx12SkyPosition.similar(position, 0.3f))
-                return;
-            dx12SkySamples = dx12SkyOpen = 0;
+            dx12SkyCompletedOpen = dx12SkyOpen;
+            dx12SkyHasCompleted = true;
         }
-        if (dx12SkySamples == 0)
-            dx12SkyPosition = position;
+        return;
     }
 
-    // Same 26 sky-only directions, distributed across the early batches.
-    constexpr u32 raysPerUpdate = 4;
-    constexpr u32 sampleOrder[] = {0, 17, 15, 12, 10, 24, 6, 18, 2, 14, 21, 9, 4,
-        23, 7, 16, 1, 20, 11, 3, 25, 8, 19, 5, 13, 22};
-    static_assert(sizeof(sampleOrder) / sizeof(sampleOrder[0]) == lt_hemisamples);
-    const u32 end = (std::min)(dx12SkySamples + raysPerUpdate, static_cast<u32>(lt_hemisamples));
-    for (; dx12SkySamples < end; ++dx12SkySamples)
+    const bool traceHemi = (MODE & IRender_ObjectSpecific::TRACE_HEMI) != 0;
+    if (traceHemi && !dx12SkyPosition.similar(position, 0.3f))
     {
-        const auto& sample = hdir[legacy ? dx12SkySamples : sampleOrder[dx12SkySamples]];
-        Fvector direction;
-        direction.set(sample[0], sample[1], sample[2]).normalize();
-        dx12SkyOpen += !g_pGameLevel->ObjectSpace.RayTest(legacy ? position : dx12SkyPosition, direction, 50.f,
-            collide::rqtStatic, nullptr, &object) ? 1u : 0u;
+        dx12SkyPosition = position;
+        // При перемещении сохраняем накопленный dx12HemiSmooth для плавного перехода
+        // и помечаем все 26 направлений на постепенное обновление.
+        dx12DirtyRays = static_cast<u32>(lt_hemisamples);
     }
-    if (!legacy && dx12SkySamples == lt_hemisamples)
+
+    if (traceHemi && raysBudget > 0)
     {
-        dx12SkyCompletedOpen = dx12SkyOpen;
-        dx12SkyHasCompleted = true;
+        const u32 budget = (std::min)(raysBudget, static_cast<u32>(lt_hemisamples));
+        constexpr u32 sampleOrder[] = {0, 17, 15, 12, 10, 24, 6, 18, 2, 14, 21, 9, 4,
+            23, 7, 16, 1, 20, 11, 3, 25, 8, 19, 5, 13, 22};
+        static_assert(sizeof(sampleOrder) / sizeof(sampleOrder[0]) == lt_hemisamples);
+        for (u32 step = 0; step < budget; ++step)
+        {
+            const u32 slot = dx12RayCursor % static_cast<u32>(lt_hemisamples);
+            const auto& sample = hdir[sampleOrder[slot]];
+            float dir[3]{};
+            dx12_sky_hemi::ComputeDx12SkySampleDirection(sample[0], sample[1], sample[2], false, dir);
+            Fvector direction;
+            direction.set(dir[0], dir[1], dir[2]);
+            dx12RayDirs[slot][0] = dir[0];
+            dx12RayDirs[slot][1] = dir[1];
+            dx12RayDirs[slot][2] = dir[2];
+            dx12RayOpen[slot] = !g_pGameLevel->ObjectSpace.RayTest(dx12SkyPosition, direction, 50.f,
+                collide::rqtStatic, nullptr, &object);
+            dx12RayCursor = (slot + 1u) % static_cast<u32>(lt_hemisamples);
+            if (dx12RayCount < static_cast<u32>(lt_hemisamples))
+                ++dx12RayCount;
+            if (dx12DirtyRays > 0)
+                --dx12DirtyRays;
+        }
+        dx12SkySamples = dx12RayCount;
+        dx12SkyOpen = 0;
+        for (u32 i = 0; i < dx12RayCount; ++i)
+            dx12SkyOpen += dx12RayOpen[i] ? 1u : 0u;
+        if (dx12RayCount == static_cast<u32>(lt_hemisamples))
+        {
+            dx12SkyCompletedOpen = dx12SkyOpen;
+            dx12SkyHasCompleted = true;
+        }
     }
+
+    // Сохраняем R4-семантику локального hemi-освещения от источников вблизи объекта.
+    float localCube[NUM_FACES]{};
+    bool hasLocalLight = false;
+    if (renderable && renderable->renderable.visual && g_SpatialSpace && (MODE & IRender_ObjectSpecific::TRACE_LIGHTS))
+    {
+        prepare_lights(position, renderable);
+        for (const auto& lit : lights)
+        {
+            const light* L = lit.source;
+            if (!L)
+                continue;
+            const float d = L->position.distance_to(position);
+            float a = (1.0f / (L->attenuation0 + L->attenuation1 * d + L->attenuation2 * d * d) - d * L->falloff) *
+                (L->flags.bStatic ? 1.f : 2.f);
+            a = (a > 0.0f) ? a : 0.0f;
+            if (a <= 0.0f)
+                continue;
+            Fvector3 dir;
+            dir.sub(L->position, position);
+            dir.normalize_safe();
+            const float koef = (lit.color.r + lit.color.g + lit.color.b) / 3.0f * a * ps_r2_dhemi_light_scale;
+            if (koef > 0.0f)
+            {
+                accum_hemi(localCube, dir, koef);
+                hasLocalLight = true;
+            }
+        }
+    }
+
+    dx12_sky_hemi::Dx12HemiCube evaluated{};
+    dx12_sky_hemi::EvaluateDx12HemiCube(
+        traceHemi,
+        dx12RayCount,
+        static_cast<u32>(lt_hemisamples),
+        std::span<const bool>(dx12RayOpen, lt_hemisamples),
+        std::span<const float[3]>(dx12RayDirs, lt_hemisamples),
+        localCube,
+        hasLocalLight,
+        ps_r2_dhemi_sky_scale,
+        ps_r2_dhemi_light_flow,
+        evaluated);
+    for (size_t i = 0; i < NUM_FACES; ++i)
+        dx12HemiTarget[i] = evaluated.faces[i];
+    dx12Validity = evaluated.validity;
+
+    const bool snap = !dx12HasFirstSmooth && dx12Validity != dx12_sky_hemi::Dx12HemiValidity::Unknown;
+    dx12_sky_hemi::SmoothDx12HemiCube(dx12HemiTarget, dx12HemiSmooth, Device.fTimeDelta, ps_r2_lt_smooth, snap);
+    if (snap)
+        dx12HasFirstSmooth = true;
 }
 #endif
 
