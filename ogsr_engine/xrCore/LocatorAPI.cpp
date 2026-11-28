@@ -72,12 +72,13 @@ XRCORE_API xr_vector<_open_file> g_open_files;
 namespace h1_vfs_fault
 {
 static int failure_stage = 0;
-void SetFailure(int stage) noexcept { failure_stage = stage; }
+static bool persistent_failure = false;
+void SetFailure(int stage, bool persistent) noexcept { failure_stage = stage; persistent_failure = persistent; }
 void MaybeFail(int stage)
 {
     if (failure_stage == stage)
     {
-        failure_stage = 0;
+        if (!persistent_failure) failure_stage = 0;
         throw std::bad_alloc();
     }
 }
@@ -104,16 +105,25 @@ _open_file& find_free_item(const shared_str& _fname)
 #ifdef OGSR_H1_VFS_TEST
         h1_vfs_fault::MaybeFail(1);
 #endif
-        g_open_files.resize(g_open_files.size() + 1);
-#ifdef OGSR_H1_VFS_TEST
-        h1_vfs_fault::MaybeFail(2);
-#endif
+        g_open_files.push_back(_open_file{});
         _open_file& _of = g_open_files.back();
-        _of._fn = _fname;
+        try
+        {
 #ifdef OGSR_H1_VFS_TEST
-        h1_vfs_fault::MaybeFail(3);
+            h1_vfs_fault::MaybeFail(2);
 #endif
-        _of._used = 0;
+            _of._reader = nullptr;
+            _of._used = 0;
+            _of._fn = _fname;
+#ifdef OGSR_H1_VFS_TEST
+            h1_vfs_fault::MaybeFail(3);
+#endif
+        }
+        catch (...)
+        {
+            g_open_files.pop_back();
+            throw;
+        }
         return _of;
     }
     return *it;
@@ -1092,7 +1102,21 @@ T* CLocatorAPI::r_open_impl(LPCSTR path, LPCSTR _fname)
 
     if (m_Flags.test(flDumpFileActivity))
     {
-        _register_open_file(R, fname);
+        try
+        {
+            _register_open_file(R, fname);
+        }
+        catch (...)
+        {
+            if constexpr (std::is_same_v<T, IReader>)
+                xr_delete(R);
+            else if (R)
+            {
+                R->close();
+                R = nullptr;
+            }
+            throw;
+        }
     }
 
     return (R);

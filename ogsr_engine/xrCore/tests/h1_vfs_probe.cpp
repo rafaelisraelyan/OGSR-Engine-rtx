@@ -38,7 +38,7 @@ int main(int argc, char** argv)
     const std::string directory = argv[2];
     const bool stream = std::strcmp(argv[3], "stream") == 0;
     const bool activity = std::strcmp(argv[4], "on") == 0;
-    if ((test != "indexed" && test != "fallback" && test != "missing" && test != "mutation" && test != "archive" && test != "fault1" && test != "fault2" && test != "fault3" && test != "concurrent" && test != "reentrant") ||
+    if ((test != "indexed" && test != "fallback" && test != "missing" && test != "mutation" && test != "archive" && test != "fault1" && test != "fault2" && test != "fault3" && test != "fault1p" && test != "fault2p" && test != "fault3p" && test != "concurrent" && test != "reentrant") ||
         (std::strcmp(argv[3], "reader") && std::strcmp(argv[3], "stream")) ||
         (std::strcmp(argv[4], "on") && std::strcmp(argv[4], "off"))) return 64;
     const std::string indexed = directory + "\\indexed.bin";
@@ -114,24 +114,31 @@ int main(int argc, char** argv)
         Core._destroy();
         return ok ? 0 : 1;
     }
-    if (test == "fault1" || test == "fault2" || test == "fault3")
+    if (test == "fault1" || test == "fault2" || test == "fault3" || test == "fault1p" || test == "fault2p" || test == "fault3p")
     {
         const size_t slotsBefore = h1_vfs_fault::SlotCount();
         DWORD handlesBefore = 0, handlesAfter = 0;
         if (!GetProcessHandleCount(GetCurrentProcess(), &handlesBefore)) return 66;
-        h1_vfs_fault::SetFailure(test.back() - '0');
-        bool caught = false, opened = false;
-        try
+        const bool persistent = test.size() == 7;
+        h1_vfs_fault::SetFailure(test[5] - '0', persistent);
+        bool allCaught = true, allOpened = true;
+        for (int attempt = 0; attempt < (persistent ? 3 : 1); ++attempt)
         {
-            if (stream) { CStreamReader* r = FS.rs_open("$h1$", "indexed.bin"); opened = r != nullptr; if (r) FS.r_close(r); }
-            else { IReader* r = FS.r_open("$h1$", "indexed.bin"); opened = r != nullptr; if (r) FS.r_close(r); }
+            bool caught = false, opened = false;
+            try
+            {
+                if (stream) { CStreamReader* r = FS.rs_open("$h1$", "indexed.bin"); opened = r != nullptr; if (r) FS.r_close(r); }
+                else { IReader* r = FS.r_open("$h1$", "indexed.bin"); opened = r != nullptr; if (r) FS.r_close(r); }
+            }
+            catch (const std::bad_alloc&) { caught = true; }
+            allCaught &= caught;
+            allOpened &= opened;
         }
-        catch (const std::bad_alloc&) { caught = true; }
         h1_vfs_fault::SetFailure(0);
         if (!GetProcessHandleCount(GetCurrentProcess(), &handlesAfter)) return 66;
         const size_t slotsAfter = h1_vfs_fault::SlotCount();
-        const bool ok = activity ? (caught && slotsAfter == slotsBefore && handlesAfter == handlesBefore) : (opened && !caught);
-        std::cout << "H1_FAULT " << test << " caught=" << caught << " slots=" << slotsBefore << ":" << slotsAfter
+        const bool ok = activity ? (allCaught && slotsAfter == slotsBefore && handlesAfter == handlesBefore) : (allOpened && !allCaught);
+        std::cout << "H1_FAULT " << test << " caught=" << allCaught << " slots=" << slotsBefore << ":" << slotsAfter
                   << " handles=" << handlesBefore << ":" << handlesAfter << " " << (ok ? "PASS" : "FAIL") << std::endl;
         Core._destroy();
         return ok ? 0 : 1;
