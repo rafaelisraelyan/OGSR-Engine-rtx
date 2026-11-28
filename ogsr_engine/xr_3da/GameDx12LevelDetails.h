@@ -3,12 +3,15 @@
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 
 #include "GameDx12AuxGeometry.h"
+#include "GameDx12DetailGeometryPolicy.h"
 #include "GameDx12DetailShadowStreaming.h"
 
 #include <DirectXMath.h>
 
 #include <array>
 #include <cstdint>
+#include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -61,8 +64,23 @@ struct DetailShadowSnapshot
     uint64_t generation = 0;
     size_t pendingSlots = 0, deniedSlots = 0, retainedSlots = 0, cachedBytes = 0, outputBytes = 0;
     uint32_t cascadeCompleteMask = 0;
+    // Честная маска полной пространственной готовности (0 pending/denied и в бюджете)
+    // и маска готовности к отрисовке уже декодированных слотов каскада.
+    uint32_t spatialCompleteMask = 0;
+    uint32_t cascadeReadyMask = 0;
     std::array<DetailShadowCascadeEvidence, 4> cascadeEvidence{};
     bool complete = false;
+};
+
+struct DetailCacheDiagnostics
+{
+    size_t uniqueResidentSlots = 0;
+    size_t colorResidentSlots = 0;
+    size_t shadowResidentSlots = 0;
+    size_t sharedResidentSlots = 0;
+    size_t colorPlacements = 0;
+    size_t shadowCachedBytes = 0;
+    uint64_t decompressCount = 0;
 };
 
 // Один набор level.details на игровую сессию. Заполняется только на потоке
@@ -71,7 +89,14 @@ class LevelDetails
 {
 public:
     bool Load(std::string& reason);
+    bool LoadFromBytes(std::span<const uint8_t> bytes, std::string& reason);
     const std::vector<Mesh>& Models() const { return m_models; }
+    void SetShadowCasterPolicy(std::optional<DetailShadowCasterPolicy> policy) noexcept
+    {
+        m_shadowCasterPolicyOverride = policy;
+    }
+    DetailShadowCasterPolicy EffectiveShadowCasterPolicy() const noexcept;
+    DetailCacheDiagnostics CacheDiagnostics() const noexcept;
     void Collect(const float eye[3],
                  std::vector<std::vector<DetailInstance>>& instances,
                  DetailStats& stats);
@@ -87,6 +112,7 @@ private:
         float maxScale = 0.f;
         float radius = 0.f;
         float shadowRadius = 0.f;
+        float height = 0.f;
     };
 
     struct Slot
@@ -132,8 +158,17 @@ private:
         float distanceSquared;
     };
 
+    struct SharedSlotRecord
+    {
+        std::weak_ptr<const CachedSlot> data;
+        PlacementSettings settings{};
+    };
+
     bool Parse(std::span<const uint8_t> bytes, std::string& reason);
     CachedSlot Decompress(uint32_t index, const PlacementSettings& settings) const;
+    std::shared_ptr<const CachedSlot> AcquireSlot(uint32_t index, const PlacementSettings& settings);
+    void PruneSharedSlots();
+    float SlotDistanceSquared(uint32_t index, const float eye[3]) const noexcept;
 
     uint32_t m_width = 0;
     uint32_t m_height = 0;
@@ -144,14 +179,18 @@ private:
     std::vector<Mesh> m_models;
     std::vector<ModelParameters> m_modelParameters;
     std::vector<Slot> m_slots;
-    std::unordered_map<uint32_t, CachedSlot> m_cache;
+    // Единый пул неизменяемых данных слотов с независимым membership для color и shadow.
+    std::unordered_map<uint32_t, SharedSlotRecord> m_sharedSlots;
+    std::unordered_map<uint32_t, std::shared_ptr<const CachedSlot>> m_colorSlots;
     std::vector<PendingSlot> m_pending;
     std::vector<uint32_t> m_ready;
     size_t m_cachedPlacements = 0;
     PlacementSettings m_shadowSettings;
-    std::unordered_map<uint32_t, CachedSlot> m_shadowCache;
+    std::unordered_map<uint32_t, std::shared_ptr<const CachedSlot>> m_shadowSlots;
     size_t m_shadowCachedBytes = 0;
     uint64_t m_shadowGeneration = 0;
+    std::optional<DetailShadowCasterPolicy> m_shadowCasterPolicyOverride;
+    mutable uint64_t m_decompressCount = 0;
 };
 } // namespace gameaux12
 

@@ -57,32 +57,35 @@ inline bool MakeSunPlan(const DirectX::XMFLOAT4X4& cameraViewProjection, const f
     if (!FiniteVector(camera) || !FiniteVector(forward) || !FiniteVector(direction) ||
         XMVectorGetX(XMVector3LengthSq(forward)) < 0.5f || XMVectorGetX(XMVector3LengthSq(direction)) < 0.5f)
         return false;
+    // Переносим начало координат в eye до обращения матрицы: P_local * localVp == (P_local + eye) * VP.
+    // Это исключает потерю точности float32 при больших мировых координатах камеры.
+    const XMMATRIX localVp = XMMatrixTranslation(eye[0], eye[1], eye[2]) * XMLoadFloat4x4(&cameraViewProjection);
     XMVECTOR determinant;
-    const auto inverse = XMMatrixInverse(&determinant, XMLoadFloat4x4(&cameraViewProjection));
+    const auto inverse = XMMatrixInverse(&determinant, localVp);
     const float determinantValue = XMVectorGetX(determinant);
     if (!std::isfinite(determinantValue) || determinantValue == 0.0f)
         return false;
 
-    XMVECTOR rays[4];
     float nearDistance = 0.0f;
     float farDistance = distance;
+    float maxRadialSq = 0.0f;
     for (uint32_t i = 0; i < 4; ++i)
     {
         const float x = (i & 1) ? 1.0f : -1.0f;
         const float y = (i & 2) ? 1.0f : -1.0f;
-        const auto atNear = XMVectorSubtract(
-            XMVector3TransformCoord(XMVectorSet(x, y, 0, 1), inverse), camera);
-        const auto atFar = XMVectorSubtract(
-            XMVector3TransformCoord(XMVectorSet(x, y, 1, 1), inverse), camera);
+        const auto atNear = XMVector3TransformCoord(XMVectorSet(x, y, 0, 1), inverse);
+        const auto atFar = XMVector3TransformCoord(XMVectorSet(x, y, 1, 1), inverse);
         const float nearDepth = XMVectorGetX(XMVector3Dot(atNear, forward));
         const float farDepth = XMVectorGetX(XMVector3Dot(atFar, forward));
         if (!FiniteVector(atNear) || !FiniteVector(atFar) || nearDepth <= 0.0f || farDepth <= nearDepth)
             return false;
         nearDistance = (std::max)(nearDistance, nearDepth);
         farDistance = (std::min)(farDistance, farDepth);
-        rays[i] = XMVectorScale(atFar, 1.0f / farDepth);
+        const auto ray = XMVectorScale(atFar, 1.0f / farDepth);
+        const auto rayPerp = XMVectorSubtract(ray, forward);
+        maxRadialSq = (std::max)(maxRadialSq, XMVectorGetX(XMVector3LengthSq(rayPerp)));
     }
-    if (farDistance <= nearDistance + 0.01f)
+    if (farDistance <= nearDistance + 0.01f || !std::isfinite(maxRadialSq))
         return false;
 
     const XMVECTOR up = std::abs(XMVectorGetY(direction)) < 0.95f
@@ -96,6 +99,7 @@ inline bool MakeSunPlan(const DirectX::XMFLOAT4X4& cameraViewProjection, const f
     constexpr float transitionFraction = 0.10f;
     // Радиус 3 + билинейная опора 1 + максимум 0.5 текселя при привязке центра.
     const float guardTexels = continuousFilter ? 4.5f : 4.0f;
+    const float guardFactor = (1.0f + 1.0e-3f) / (1.0f - 2.0f * guardTexels / resolution);
     // Бюджет внекамерных кастеров в сторону источника. В плоскости карты
     // направление солнца сохраняет координаты X/Y у кастера и приёмника.
     constexpr float casterReach = 160.0f;
@@ -110,14 +114,15 @@ inline bool MakeSunPlan(const DirectX::XMFLOAT4X4& cameraViewProjection, const f
         const float sliceFar = nearDistance + (farDistance - nearDistance) * fractions[count - 1][index];
         const auto relativeCenter = XMVectorScale(forward, 0.5f * (fittedNear + sliceFar));
         const auto center = XMVectorAdd(camera, relativeCenter);
-        float radius = 0.0f;
-        for (const auto& ray : rays)
-        {
-            for (const float depth : {fittedNear, sliceFar})
-                radius = (std::max)(radius, XMVectorGetX(XMVector3Length(
-                    XMVectorSubtract(XMVectorScale(ray, depth), relativeCenter))));
-        }
-        radius = std::ceil(radius / (1.0f - 2.0f * guardTexels / resolution) * 4.0f) * 0.25f;
+        // Вычисляем точный аналитический радиус сферы каскада без ступенчатого
+        // квантования *4/0.25, чтобы исключить скачки texelWorld при вращении камеры.
+        const float halfDepthSpanSq = 0.25f * (sliceFar - fittedNear) * (sliceFar - fittedNear);
+        const float radiusSq = (std::max)(
+            halfDepthSpanSq + fittedNear * fittedNear * maxRadialSq,
+            halfDepthSpanSq + sliceFar * sliceFar * maxRadialSq);
+        const float radius = std::sqrt(radiusSq) * guardFactor;
+        if (!std::isfinite(radius) || radius <= 0.0f)
+            return false;
         const float texel = 2.0f * radius / resolution;
         if (!std::isfinite(texel) || texel <= 0.0f)
             return false;

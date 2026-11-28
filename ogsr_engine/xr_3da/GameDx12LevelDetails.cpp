@@ -132,7 +132,7 @@ bool SetTexture(std::string_view source, std::string& texture)
 }
 
 bool ParseModel(Bytes bytes, Mesh& mesh, float& minScale, float& maxScale, float& radius, float& shadowRadius,
-                uint64_t& geometryBytes)
+                float& height, uint64_t& geometryBytes)
 {
     std::string_view shader, texture;
     uint32_t flags = 0;
@@ -188,6 +188,8 @@ bool ParseModel(Bytes bytes, Mesh& mesh, float& minScale, float& maxScale, float
         return false;
     shadowRadius = radius + std::hypot(center.x, center.y, center.z);
     if (!std::isfinite(shadowRadius)) return false;
+    height = bounds.max.y - bounds.min.y;
+    if (!std::isfinite(height) || height < 0.f) return false;
     geometryBytes += outputBytes;
     mesh = std::move(model);
     return true;
@@ -299,13 +301,28 @@ bool LevelDetails::Load(std::string& reason)
         }
         auto close = dx12scope::MakeScopeGuard([&file]() noexcept { FS.r_close(file); });
         const size_t size = file->length();
-        if (size == 0 || size > kMaxFileBytes)
-        {
-            reason = "level.details file size rejected";
-            return false;
-        }
+        return LoadFromBytes(Bytes(static_cast<const uint8_t*>(file->begin()), size), reason);
+    }
+    catch (...)
+    {
+        reason = "level.details read or allocation failed";
+        return false;
+    }
+}
+
+bool LevelDetails::LoadFromBytes(Bytes bytes, std::string& reason)
+{
+    *this = LevelDetails{};
+    reason.clear();
+    if (bytes.empty() || bytes.size() > kMaxFileBytes)
+    {
+        reason = "level.details file size rejected";
+        return false;
+    }
+    try
+    {
         LevelDetails scene;
-        if (!scene.Parse(Bytes(static_cast<const uint8_t*>(file->begin()), size), reason))
+        if (!scene.Parse(bytes, reason))
             return false;
         *this = std::move(scene);
         return true;
@@ -354,7 +371,7 @@ bool LevelDetails::Parse(Bytes bytes, std::string& reason)
     {
         auto& p = m_modelParameters[model];
         if (!ParseModel(models[model], m_models[model], p.minScale, p.maxScale, p.radius, p.shadowRadius,
-                        m_loadStats.geometryBytes))
+                        p.height, m_loadStats.geometryBytes))
             ++m_loadStats.invalidModels;
     }
 
@@ -395,6 +412,7 @@ bool LevelDetails::Parse(Bytes bytes, std::string& reason)
 
 LevelDetails::CachedSlot LevelDetails::Decompress(uint32_t index, const PlacementSettings& settings) const
 {
+    ++m_decompressCount;
     CachedSlot output;
     const Slot& slot = m_slots[index];
     const int32_t sx = static_cast<int32_t>(index % m_width) - m_offsetX;
@@ -486,6 +504,59 @@ LevelDetails::CachedSlot LevelDetails::Decompress(uint32_t index, const Placemen
     return output;
 }
 
+DetailShadowCasterPolicy LevelDetails::EffectiveShadowCasterPolicy() const noexcept
+{
+    return m_shadowCasterPolicyOverride.value_or(ReadDetailShadowCasterPolicyFromEnv());
+}
+
+DetailCacheDiagnostics LevelDetails::CacheDiagnostics() const noexcept
+{
+    DetailCacheDiagnostics diag;
+    diag.colorResidentSlots = m_colorSlots.size();
+    diag.shadowResidentSlots = m_shadowSlots.size();
+    diag.colorPlacements = m_cachedPlacements;
+    diag.shadowCachedBytes = m_shadowCachedBytes;
+    diag.decompressCount = m_decompressCount;
+    for (const auto& [id, ptr] : m_colorSlots)
+    {
+        const auto shadow = m_shadowSlots.find(id);
+        if (shadow != m_shadowSlots.end() && shadow->second.get() == ptr.get())
+            ++diag.sharedResidentSlots;
+    }
+    diag.uniqueResidentSlots = diag.colorResidentSlots + diag.shadowResidentSlots - diag.sharedResidentSlots;
+    return diag;
+}
+
+std::shared_ptr<const LevelDetails::CachedSlot> LevelDetails::AcquireSlot(
+    uint32_t index, const PlacementSettings& settings)
+{
+    if (const auto it = m_sharedSlots.find(index); it != m_sharedSlots.end())
+    {
+        if (auto existing = it->second.data.lock(); existing && it->second.settings == settings)
+            return existing;
+    }
+    auto slot = std::make_shared<const CachedSlot>(Decompress(index, settings));
+    m_sharedSlots[index] = SharedSlotRecord{slot, settings};
+    return slot;
+}
+
+void LevelDetails::PruneSharedSlots()
+{
+    std::erase_if(m_sharedSlots, [](const auto& entry)
+    {
+        return entry.second.data.expired();
+    });
+}
+
+float LevelDetails::SlotDistanceSquared(uint32_t index, const float eye[3]) const noexcept
+{
+    const int32_t x = static_cast<int32_t>(index % m_width);
+    const int32_t z = static_cast<int32_t>(index / m_width);
+    const float dx = (static_cast<float>(x - m_offsetX) + 0.5f) * DETAIL_SLOT_SIZE - eye[0];
+    const float dz = (static_cast<float>(z - m_offsetZ) + 0.5f) * DETAIL_SLOT_SIZE - eye[2];
+    return dx * dx + dz * dz;
+}
+
 void LevelDetails::CollectShadow(std::span<const DetailShadowRegion> regions,
                                  const DetailShadowBudget& budget, const float eye[3], DetailShadowSnapshot& out)
 {
@@ -494,19 +565,40 @@ void LevelDetails::CollectShadow(std::span<const DetailShadowRegion> regions,
     {
         if (regions.size() > out.cascadeEvidence.size())
             return;
-        const uint32_t allMask = (1u << regions.size()) - 1u;
+        const uint32_t allMask = regions.empty() ? 0u : (1u << regions.size()) - 1u;
         if (m_slots.empty() || !psDeviceFlags.test(rsDetails))
         {
             out.complete = true;
+            out.spatialCompleteMask = allMask;
             out.cascadeCompleteMask = allMask;
+            out.cascadeReadyMask = allMask;
             for (size_t i = 0; i < regions.size(); ++i)
+            {
                 out.cascadeEvidence[i].reason = DetailShadowCoverageReason::Complete;
+                out.cascadeEvidence[i].renderable = true;
+            }
             return;
         }
         if (!g_pGameLevel || !eye || !std::isfinite(eye[0]) || !std::isfinite(eye[1]) ||
             !std::isfinite(eye[2]) || std::abs(eye[0]) > 2.f * kMaxSlotCoordinate ||
             std::abs(eye[2]) > 2.f * kMaxSlotCoordinate)
             return;
+        for (const auto& region : regions)
+        {
+            if (!std::isfinite(region.minX) || !std::isfinite(region.maxX) || !std::isfinite(region.minZ) ||
+                !std::isfinite(region.maxZ) || region.minX > region.maxX || region.minZ > region.maxZ)
+                return;
+        }
+        const DetailShadowCasterPolicy casterPolicy = EffectiveShadowCasterPolicy();
+        const size_t activeCascades = (std::min)(regions.size(), static_cast<size_t>(casterPolicy.maxCascades));
+        const uint32_t activeMask = activeCascades ? (1u << activeCascades) - 1u : 0u;
+        if (activeCascades == 0)
+        {
+            out.complete = true;
+            for (size_t i = 0; i < regions.size(); ++i)
+                out.cascadeEvidence[i].reason = DetailShadowCoverageReason::Complete;
+            return;
+        }
         const auto lod = ReadDetailLod();
         const PlacementSettings settings{
             ReadSetting(ps_current_detail_density, 0.2f, 0.9f, 0.6f),
@@ -516,16 +608,21 @@ void LevelDetails::CollectShadow(std::span<const DetailShadowRegion> regions,
         if (m_shadowGeneration == 0 || m_shadowSettings != settings)
         {
             m_shadowSettings = settings;
-            m_shadowCache.clear();
+            m_shadowSlots.clear();
             m_shadowCachedBytes = 0;
+            PruneSharedSlots();
             if (++m_shadowGeneration == 0)
                 ++m_shadowGeneration;
         }
         out.generation = m_shadowGeneration;
         double margin = settings.density / 1.7 + EPS_L;
         for (const auto& model : m_modelParameters)
+        {
+            if (!AllowDetailShadowCaster(model.height, model.maxScale * 0.9f * settings.scale, casterPolicy))
+                continue;
             margin = (std::max)(margin, double(settings.density / 1.7f + EPS_L) +
                 double(model.shadowRadius) * model.maxScale * 0.9 * settings.scale);
+        }
         // Дополнительные два слота заранее декодируются и удерживаются при
         // небольших перемещениях, но не входят в доказательство покрытия.
         constexpr double prefetch = 2.0 * DETAIL_SLOT_SIZE;
@@ -553,22 +650,20 @@ void LevelDetails::CollectShadow(std::span<const DetailShadowRegion> regions,
             return DetailSlotRect{xmin, xmax, zmin, zmax};
         };
         size_t expandedArea = 0;
-        for (size_t i = 0; i < regions.size(); ++i)
+        for (size_t i = 0; i < activeCascades; ++i)
         {
             const auto& region = regions[i];
-            if (!std::isfinite(region.minX) || !std::isfinite(region.maxX) || !std::isfinite(region.minZ) ||
-                !std::isfinite(region.maxZ) || region.minX > region.maxX || region.minZ > region.maxZ)
-                return;
             required[i] = makeRect(region, margin);
             const auto rect = expanded[i] = makeRect(region, margin + prefetch);
             if (rect.xmin <= rect.xmax && rect.zmin <= rect.zmax)
                 expandedArea += size_t(rect.xmax - rect.xmin + 1) * size_t(rect.zmax - rect.zmin + 1);
         }
-        const size_t capacity = (std::min)({budget.workingBytes / (3 * sizeof(uint32_t)), m_slots.size(), expandedArea});
+        constexpr size_t kWorkingBytesPerSlot = 3u * sizeof(uint32_t) + sizeof(DetailShadowSlotDistance);
+        const size_t capacity = (std::min)({budget.workingBytes / kWorkingBytesPerSlot, m_slots.size(), expandedArea});
         std::vector<uint32_t> requested, masks;
         requested.reserve(capacity);
         masks.reserve(capacity);
-        if (!VisitDetailShadowSlots(std::span(required).first(regions.size()), m_width, [&](uint32_t id, uint32_t mask)
+        if (!VisitDetailShadowSlots(std::span(required).first(activeCascades), m_width, [&](uint32_t id, uint32_t mask)
         {
             if (!m_slots[id].occupied)
                 return true;
@@ -579,13 +674,29 @@ void LevelDetails::CollectShadow(std::span<const DetailShadowRegion> regions,
             return true;
         }))
         {
-            for (size_t i = 0; i < regions.size(); ++i)
+            for (size_t i = 0; i < activeCascades; ++i)
                 out.cascadeEvidence[i].reason = DetailShadowCoverageReason::WorkingBudget;
+            for (size_t i = activeCascades; i < regions.size(); ++i)
+                out.cascadeEvidence[i].reason = DetailShadowCoverageReason::Complete;
             return;
         }
-        const auto cost = [](const CachedSlot& slot)
+        const auto buildDecodeOrder = [&](std::span<const uint32_t> ids)
         {
-            return sizeof(CachedSlot) + 128u + slot.placements.capacity() * sizeof(Placement);
+            std::vector<DetailShadowSlotDistance> candidates;
+            candidates.reserve(ids.size());
+            for (const uint32_t id : ids)
+                candidates.push_back({id, SlotDistanceSquared(id, eye)});
+            SortDetailShadowSlotsByDistance(candidates);
+            std::vector<uint32_t> order;
+            order.reserve(candidates.size());
+            for (const auto& candidate : candidates)
+                order.push_back(candidate.id);
+            return order;
+        };
+        const auto decodeOrder = buildDecodeOrder(requested);
+        const auto cost = [](const std::shared_ptr<const CachedSlot>& slot)
+        {
+            return sizeof(CachedSlot) + 128u + slot->placements.capacity() * sizeof(Placement);
         };
         // Оценка placement storage, включая одновременные старый и новый
         // backing arrays при росте vector. Память CDB учитывается отдельно
@@ -595,8 +706,10 @@ void LevelDetails::CollectShadow(std::span<const DetailShadowRegion> regions,
         if (transient < transientBound ||
             (!budget.peakBytes && transient > (std::numeric_limits<size_t>::max)() - budget.cacheBytes))
         {
-            for (size_t i = 0; i < regions.size(); ++i)
+            for (size_t i = 0; i < activeCascades; ++i)
                 out.cascadeEvidence[i].reason = DetailShadowCoverageReason::Denied;
+            for (size_t i = activeCascades; i < regions.size(); ++i)
+                out.cascadeEvidence[i].reason = DetailShadowCoverageReason::Complete;
             out.deniedSlots = requested.size();
             return;
         }
@@ -604,21 +717,18 @@ void LevelDetails::CollectShadow(std::span<const DetailShadowRegion> regions,
         const auto retain = [&](uint32_t id)
         {
             const auto x = static_cast<int32_t>(id % m_width), z = static_cast<int32_t>(id / m_width);
-            return std::any_of(expanded.begin(), expanded.end(), [&](const DetailSlotRect& rectangle)
+            return std::any_of(expanded.begin(), expanded.begin() + activeCascades, [&](const DetailSlotRect& rectangle)
             {
                 return x >= rectangle.xmin && x <= rectangle.xmax && z >= rectangle.zmin && z <= rectangle.zmax;
             });
         };
         const auto decode = [&](uint32_t id)
         {
-            const auto existing = m_cache.find(id);
-            if (m_settings == settings && existing != m_cache.end())
-                return existing->second;
-            return Decompress(id, settings);
+            return AcquireSlot(id, settings);
         };
-        const auto update = UpdateDetailShadowCache(requested,
+        const auto update = UpdateDetailShadowCache(requested, decodeOrder,
             DetailStreamingBudget{budget.cacheBytes, transient, peak, budget.decodeSlots},
-            m_shadowCache, m_shadowCachedBytes, cost, decode, retain);
+            m_shadowSlots, m_shadowCachedBytes, cost, decode, retain);
         out.pendingSlots = update.pending;
         out.deniedSlots = update.denied;
         out.retainedSlots = update.retained;
@@ -629,7 +739,7 @@ void LevelDetails::CollectShadow(std::span<const DetailShadowRegion> regions,
             // слоты в запросе, чтобы они оставались защищены при admission.
             std::vector<uint32_t> prefetchIds;
             prefetchIds.reserve(capacity);
-            const bool bounded = VisitDetailShadowSlots(std::span(expanded).first(regions.size()), m_width,
+            const bool bounded = VisitDetailShadowSlots(std::span(expanded).first(activeCascades), m_width,
                 [&](uint32_t id, uint32_t)
             {
                 if (!m_slots[id].occupied)
@@ -640,28 +750,46 @@ void LevelDetails::CollectShadow(std::span<const DetailShadowRegion> regions,
                 return true;
             });
             if (bounded)
-                UpdateDetailShadowCache(prefetchIds,
+            {
+                const auto prefetchOrder = buildDecodeOrder(prefetchIds);
+                UpdateDetailShadowCache(prefetchIds, prefetchOrder,
                     DetailStreamingBudget{budget.cacheBytes, transient, peak, budget.decodeSlots - update.attempts},
-                    m_shadowCache, m_shadowCachedBytes, cost, decode, retain);
+                    m_shadowSlots, m_shadowCachedBytes, cost, decode, retain);
+            }
         }
+        PruneSharedSlots();
         out.cachedBytes = m_shadowCachedBytes;
-        out.cascadeCompleteMask = MeasureDetailShadowCoverage(requested, masks, m_shadowCache, update.deniedFrom,
-            std::span(out.cascadeEvidence).first(regions.size()));
+        uint32_t readyMask = 0;
+        uint32_t spatialCompleteMask = MeasureDetailShadowCoverage(requested, masks, m_shadowSlots,
+            update.deniedFrom, update.deniedIds, std::span(out.cascadeEvidence).first(activeCascades), &readyMask);
+        for (size_t i = activeCascades; i < regions.size(); ++i)
+        {
+            out.cascadeEvidence[i].reason = DetailShadowCoverageReason::Complete;
+            out.cascadeEvidence[i].renderable = false;
+        }
         size_t count = 0;
-        uint32_t outputMask = 0;
+        uint32_t outputReadyMask = 0;
         const size_t maxPlacements = budget.outputBytes / sizeof(DetailShadowPlacement);
-        for (size_t c = 0; c < regions.size(); ++c)
+        for (size_t c = 0; c < activeCascades; ++c)
         {
             const uint32_t bit = 1u << c;
-            if (!(out.cascadeCompleteMask & bit))
+            if (!(readyMask & bit))
                 continue;
             size_t total = count;
             bool fits = true;
             for (size_t i = 0; i < requested.size(); ++i)
             {
-                if (!(masks[i] & bit) || (masks[i] & outputMask))
+                if (!(masks[i] & bit) || (masks[i] & outputReadyMask))
                     continue;
-                const size_t placements = m_shadowCache.at(requested[i]).placements.size();
+                const auto found = m_shadowSlots.find(requested[i]);
+                if (found == m_shadowSlots.end())
+                    continue;
+                size_t placements = 0;
+                for (const auto& item : found->second->placements)
+                {
+                    if (AllowDetailShadowCaster(m_modelParameters[item.model].height, item.scale, casterPolicy))
+                        ++placements;
+                }
                 if (placements > maxPlacements - total)
                 {
                     fits = false;
@@ -671,20 +799,29 @@ void LevelDetails::CollectShadow(std::span<const DetailShadowRegion> regions,
             }
             if (fits)
             {
-                outputMask |= bit;
+                outputReadyMask |= bit;
                 count = total;
             }
             else
+            {
                 out.cascadeEvidence[c].reason = DetailShadowCoverageReason::OutputBudget;
+                out.cascadeEvidence[c].renderable = false;
+                spatialCompleteMask &= ~bit;
+            }
         }
-        out.cascadeCompleteMask = outputMask;
+        out.cascadeReadyMask = outputReadyMask;
+        out.spatialCompleteMask = spatialCompleteMask & outputReadyMask;
+        out.cascadeCompleteMask = out.spatialCompleteMask;
         out.placements.reserve(count);
         for (size_t i = 0; i < requested.size(); ++i)
         {
-            if (!(masks[i] & outputMask))
+            if (!(masks[i] & outputReadyMask))
                 continue;
             const uint32_t index = requested[i];
-            const auto& placements = m_shadowCache.at(index).placements;
+            const auto found = m_shadowSlots.find(index);
+            if (found == m_shadowSlots.end())
+                continue;
+            const auto& placements = found->second->placements;
             for (size_t ordinal = 0; ordinal < placements.size(); ++ordinal)
             {
                 const auto& item = placements[ordinal];
@@ -692,13 +829,15 @@ void LevelDetails::CollectShadow(std::span<const DetailShadowRegion> regions,
                 const auto geometry = DetailGeometry(item.position, eye, item.scale, model.radius, lod);
                 if (!geometry.Eligible())
                     continue;
+                if (!AllowDetailShadowCaster(model.height, geometry.scale, casterPolicy))
+                    continue;
                 out.placements.push_back({index, static_cast<uint32_t>(ordinal), item.model,
                     DetailWorld(item.position, item.up, item.yaw, geometry.scale, settings.align),
                     model.shadowRadius * geometry.scale});
             }
         }
         out.outputBytes = out.placements.size() * sizeof(DetailShadowPlacement);
-        out.complete = out.cascadeCompleteMask == allMask;
+        out.complete = (out.cascadeCompleteMask & activeMask) == activeMask;
     }
     catch (const std::bad_alloc&)
     {
@@ -735,8 +874,9 @@ void LevelDetails::Collect(const float eye[3],
     if (m_settings != settings)
     {
         m_settings = settings;
-        m_cache.clear();
+        m_colorSlots.clear();
         m_cachedPlacements = 0;
+        PruneSharedSlots();
     }
 
     const auto lod = ReadDetailLod();
@@ -748,15 +888,16 @@ void LevelDetails::Collect(const float eye[3],
     const int32_t zMin = (std::max)(0, centerZ - radius);
     const int32_t zMax = (std::min)(static_cast<int32_t>(m_height) - 1, centerZ + radius);
 
-    std::erase_if(m_cache, [&](const auto& entry)
+    std::erase_if(m_colorSlots, [&](const auto& entry)
     {
         const int32_t x = static_cast<int32_t>(entry.first % m_width);
         const int32_t z = static_cast<int32_t>(entry.first / m_width);
         const bool outside = x < xMin || x > xMax || z < zMin || z > zMax;
         if (outside)
-            m_cachedPlacements -= entry.second.placements.size();
+            m_cachedPlacements -= entry.second->placements.size();
         return outside;
     });
+    PruneSharedSlots();
 
     m_ready.clear();
     m_pending.clear();
@@ -766,15 +907,13 @@ void LevelDetails::Collect(const float eye[3],
             const uint32_t index = static_cast<uint32_t>(z) * m_width + static_cast<uint32_t>(x);
             if (!m_slots[index].occupied)
                 continue;
-            if (m_cache.contains(index))
+            if (m_colorSlots.contains(index))
             {
                 m_ready.push_back(index);
                 continue;
             }
 
-            const float dx = (static_cast<float>(x - m_offsetX) + 0.5f) * DETAIL_SLOT_SIZE - eye[0];
-            const float dz = (static_cast<float>(z - m_offsetZ) + 0.5f) * DETAIL_SLOT_SIZE - eye[2];
-            m_pending.push_back({index, dx * dx + dz * dz});
+            m_pending.push_back({index, SlotDistanceSquared(index, eye)});
         }
 
     const size_t toLoad = (std::min)(m_pending.size(), size_t{kMaxSlotsPerFrame});
@@ -795,11 +934,9 @@ void LevelDetails::Collect(const float eye[3],
             break;
         }
         const uint32_t index = m_pending[loaded].index;
-        const auto shadow = m_shadowCache.find(index);
-        CachedSlot decoded = m_shadowGeneration != 0 && m_shadowSettings == m_settings && shadow != m_shadowCache.end()
-            ? shadow->second : Decompress(index, m_settings);
-        const auto& slot = m_cache.emplace(index, std::move(decoded)).first->second;
-        m_cachedPlacements += slot.placements.size();
+        auto slot = AcquireSlot(index, m_settings);
+        m_cachedPlacements += slot->placements.size();
+        m_colorSlots.emplace(index, slot);
         m_ready.push_back(index);
     }
     stats.pendingSlots = static_cast<uint32_t>(m_pending.size() - loaded);
@@ -807,7 +944,7 @@ void LevelDetails::Collect(const float eye[3],
     size_t emitted = 0;
     for (const uint32_t index : m_ready)
     {
-        const auto& slot = m_cache.at(index);
+        const auto& slot = *m_colorSlots.at(index);
         stats.noSurface += slot.noSurface;
         stats.slopeRejected += slot.slopeRejected;
         stats.eligible += static_cast<uint32_t>(slot.placements.size());

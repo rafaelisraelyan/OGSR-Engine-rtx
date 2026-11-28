@@ -117,7 +117,56 @@ int main()
         for (uint32_t i = 0; i < 3; ++i)
         {
             Require(original.cascades[i].lightCenter.x == shifted.cascades[i].lightCenter.x, "subtexel XY stabilization");
-            Require(original.cascades[i].radius == rotated.cascades[i].radius, "rotation-stable radius");
+            Require(std::abs(original.cascades[i].radius - rotated.cascades[i].radius) <= 1.0e-4f * original.cascades[i].radius,
+                "rotation-stable radius");
+        }
+        // Тест 360-градусной инвариантности при вращении камеры на больших координатах Jupiter.
+        {
+            const XMFLOAT3 jupiterEye{420.5f, 12.3f, -315.7f};
+            const float jupiterOrigin[]{jupiterEye.x, jupiterEye.y, jupiterEye.z};
+            SunPlan jupiterBase;
+            Require(MakeSunPlan(Camera(jupiterEye, fov, 0.2f, 800.0f, 0.0f), jupiterOrigin, sunlight, 4, 2048, 160.0f, jupiterBase, true),
+                "jupiter base plan");
+            float maxRadiusDelta = 0.0f;
+            float maxTexelDelta = 0.0f;
+            for (int deg = 1; deg < 360; ++deg)
+            {
+                const float yaw = static_cast<float>(deg) * (3.14159265358979323846f / 180.0f);
+                SunPlan jupiterRot;
+                Require(MakeSunPlan(Camera(jupiterEye, fov, 0.2f, 800.0f, yaw), jupiterOrigin, sunlight, 4, 2048, 160.0f, jupiterRot, true),
+                    "jupiter rotated plan");
+                for (uint32_t i = 0; i < 4; ++i)
+                {
+                    maxRadiusDelta = (std::max)(maxRadiusDelta,
+                        std::abs(jupiterRot.cascades[i].radius - jupiterBase.cascades[i].radius));
+                    maxTexelDelta = (std::max)(maxTexelDelta,
+                        std::abs(jupiterRot.cascades[i].texelWorld - jupiterBase.cascades[i].texelWorld));
+                    Require(std::abs(jupiterRot.cascades[i].radius - jupiterBase.cascades[i].radius) <=
+                        1.0e-4f * jupiterBase.cascades[i].radius, "jupiter 360 radius invariance");
+                    Require(std::abs(jupiterRot.cascades[i].texelWorld - jupiterBase.cascades[i].texelWorld) <=
+                        1.0e-4f * jupiterBase.cascades[i].texelWorld, "jupiter 360 texelWorld invariance");
+                }
+            }
+            // Проверка кратности lightCenter шагу texelWorld при сдвиге на больших координатах.
+            const float shiftedOrigin[]{
+                jupiterEye.x + 0.15f * jupiterBase.cascades[0].texelWorld,
+                jupiterEye.y - 0.1f * jupiterBase.cascades[0].texelWorld,
+                jupiterEye.z + 0.2f * jupiterBase.cascades[0].texelWorld};
+            SunPlan jupiterShifted;
+            Require(MakeSunPlan(Camera({shiftedOrigin[0], shiftedOrigin[1], shiftedOrigin[2]}, fov, 0.2f, 800.0f, 0.35f),
+                shiftedOrigin, sunlight, 4, 2048, 160.0f, jupiterShifted, true), "jupiter shifted plan");
+            for (uint32_t i = 0; i < 4; ++i)
+            {
+                const auto& c = jupiterShifted.cascades[i];
+                const float tw = c.texelWorld;
+                for (const float v : {c.lightCenter.x, c.lightCenter.y, c.lightCenter.z})
+                {
+                    const float snapped = std::round(v / tw) * tw;
+                    Require(std::abs(v - snapped) <= 1.0e-5f * (1.0f + std::abs(v)), "lightCenter multiple of texelWorld");
+                }
+            }
+            std::printf("PASS Jupiter 360 rotation invariance (maxRadiusDelta=%.6g, maxTexelDelta=%.6g)\n",
+                maxRadiusDelta, maxTexelDelta);
         }
         Require(MakeSunPlan(Camera({0, 0, 0}, 2.85f, 0.7f, 42.0f), center, {0.01f, -1, 0}, 4, 2048, 160, limited),
             "wide FOV/vertical sun");

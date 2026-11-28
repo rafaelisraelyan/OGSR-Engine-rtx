@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <string>
 
 namespace gameaux12
 {
@@ -39,5 +42,96 @@ inline DetailGeometryState EvaluateDetailGeometry(float baseScale, float distanc
     if (!std::isfinite(scale) || !std::isfinite(ssa)) return {};
     if (ssa < ssaDiscard) return {scale, DetailGeometryCull::Lod};
     return {scale, DetailGeometryCull::None};
+}
+
+// Политика отбора detail-моделей для солнечных теней.
+// По умолчанию minHeight = 0.0f и maxCascades = 4 для обратной совместимости;
+// профиль кустов (BushDetailShadowCasterPolicy) отсекает мелкую траву (< 0.35 м)
+// и ограничивает detail-тени первыми двумя ближними каскадами.
+struct DetailShadowCasterPolicy
+{
+    float minHeight = 0.0f;
+    uint32_t maxCascades = 4u;
+};
+
+inline constexpr DetailShadowCasterPolicy BushDetailShadowCasterPolicy() noexcept
+{
+    return {0.35f, 2u};
+}
+
+// Проверяет, может ли экземпляр с локальной высотой модели modelHeight и
+// итоговым масштабом instanceScale отбрасывать тень согласно policy.
+inline bool AllowDetailShadowCaster(float modelHeight, float instanceScale,
+    const DetailShadowCasterPolicy& policy) noexcept
+{
+    if (!std::isfinite(modelHeight) || modelHeight < 0.f ||
+        !std::isfinite(instanceScale) || instanceScale <= 0.f ||
+        !std::isfinite(policy.minHeight) || policy.minHeight < 0.f)
+        return false;
+    if (policy.minHeight == 0.f)
+        return true;
+    const float worldHeight = modelHeight * instanceScale;
+    return std::isfinite(worldHeight) && worldHeight >= policy.minHeight;
+}
+
+inline bool ReadDetailPolicyEnv(const char* name, std::string& out)
+{
+    out.clear();
+#ifdef _WIN32
+    char* buffer = nullptr;
+    size_t length = 0;
+    if (_dupenv_s(&buffer, &length, name) != 0 || !buffer)
+        return false;
+    out.assign(buffer);
+    std::free(buffer);
+    return !out.empty();
+#else
+    if (const char* value = std::getenv(name))
+    {
+        out.assign(value);
+        return !out.empty();
+    }
+    return false;
+#endif
+}
+
+// Считывает политику detail-теней из переменных окружения:
+// OGSR_DX12_GAME_DETAIL_SHADOW_PROFILE ("bushes" | "all"),
+// OGSR_DX12_GAME_DETAIL_SHADOW_MIN_HEIGHT (float >= 0),
+// OGSR_DX12_GAME_DETAIL_SHADOW_MAX_CASCADES (0..4).
+inline DetailShadowCasterPolicy ReadDetailShadowCasterPolicyFromEnv() noexcept
+{
+    DetailShadowCasterPolicy policy{};
+    try
+    {
+        std::string value;
+        if (ReadDetailPolicyEnv("OGSR_DX12_GAME_DETAIL_SHADOW_PROFILE", value))
+        {
+            if (value == "bushes" || value == "bush")
+                policy = BushDetailShadowCasterPolicy();
+            else if (value == "all" || value == "default")
+                policy = DetailShadowCasterPolicy{};
+        }
+        if (ReadDetailPolicyEnv("OGSR_DX12_GAME_DETAIL_SHADOW_MIN_HEIGHT", value))
+        {
+            char* end = nullptr;
+            const float parsed = std::strtof(value.c_str(), &end);
+            if (end != value.c_str() && *end == '\0' &&
+                std::isfinite(parsed) && parsed >= 0.f && parsed <= 100.f)
+                policy.minHeight = parsed;
+        }
+        if (ReadDetailPolicyEnv("OGSR_DX12_GAME_DETAIL_SHADOW_MAX_CASCADES", value))
+        {
+            char* end = nullptr;
+            const unsigned long parsed = std::strtoul(value.c_str(), &end, 10);
+            if (end != value.c_str() && *end == '\0' && parsed <= 4ul)
+                policy.maxCascades = static_cast<uint32_t>(parsed);
+        }
+    }
+    catch (...)
+    {
+        return DetailShadowCasterPolicy{};
+    }
+    return policy;
 }
 }
