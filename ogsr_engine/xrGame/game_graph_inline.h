@@ -216,7 +216,9 @@ IC void CGameGraph::begin(u32 const vertex_id, const_iterator& start, const_iter
     const CVertex* object = vertex(vertex_id);
     if (!object->edge_count())
     {
-        start = end = nullptr;
+        // Keep empty iterator ranges subtractable without forming an invalid pointer.
+        static const CEdge empty{};
+        start = end = &empty;
         return;
     }
     start = reinterpret_cast<const CEdge*>(reinterpret_cast<const u8*>(m_nodes) + object->edge_offset());
@@ -314,7 +316,8 @@ IC void CGameGraph::begin_spawn(u32 const vertex_id, const_spawn_iterator& start
     const CVertex* object = vertex(vertex_id);
     if (!object->death_point_count())
     {
-        start = end = nullptr;
+        static const CLevelPoint empty{};
+        start = end = &empty;
         return;
     }
     start = (const_spawn_iterator)((u8*)m_nodes + object->death_point_offset());

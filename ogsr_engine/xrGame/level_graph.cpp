@@ -14,7 +14,7 @@
 #include <cmath>
 #include <limits>
 
-[[noreturn]] static void h1_graph_fatal(const char* message)
+[[noreturn]] static void h1_level_graph_fatal(const char* message)
 {
     Msg("FATAL: %s", message);
     std::abort();
@@ -29,9 +29,9 @@ CLevelGraph::CLevelGraph()
     FS.update_path(file_name, "$level$", LEVEL_GRAPH_NAME);
     m_reader = FS.r_open(file_name);
     if (!m_reader)
-        h1_graph_fatal("level.ai is missing");
+        h1_level_graph_fatal("level.ai is missing");
     if (m_reader->length() < sizeof(CHeader))
-        h1_graph_fatal("level.ai is truncated");
+        h1_level_graph_fatal("level.ai is truncated");
 
     // m_header & data
     m_header = (CHeader*)m_reader->pointer();
@@ -46,11 +46,11 @@ CLevelGraph::CLevelGraph()
     case XRAI_VERSION_BORSHT: node_size = sizeof(NodeCompressedBORSHT); invalidLink = NodeCompressedBORSHT::LINK_MASK; break;
     case XRAI_VERSION_BORSHT_BIG: node_size = sizeof(NodeCompressedBORSHT_BIG); invalidLink = NodeCompressedBORSHT_BIG::LINK_MASK; break;
     case XRAI_VERSION_SKYLOADER: node_size = sizeof(NodeCompressedSKYLOADER); invalidLink = NodeCompressedSKYLOADER::LINK_MASK; break;
-    default: h1_graph_fatal("unsupported level.ai version");
+    default: h1_level_graph_fatal("unsupported level.ai version");
     }
     if (!header().vertex_count() || header().vertex_count() > invalidLink ||
         header().vertex_count() > (m_reader->length() - sizeof(CHeader)) / node_size)
-        h1_graph_fatal("level.ai payload or vertex count is invalid");
+        h1_level_graph_fatal("level.ai payload or vertex count is invalid");
 
     const auto& box = header().box();
     const float cell = header().cell_size(), height = header().factor_y();
@@ -58,18 +58,20 @@ CLevelGraph::CLevelGraph()
         !std::isfinite(box.min.x) || !std::isfinite(box.min.y) || !std::isfinite(box.min.z) ||
         !std::isfinite(box.max.x) || !std::isfinite(box.max.y) || !std::isfinite(box.max.z) ||
         box.min.x > box.max.x || box.min.y > box.max.y || box.min.z > box.max.z)
-        h1_graph_fatal("invalid level.ai geometry header");
-    const double rows = (double(box.max.z) - box.min.z) / cell + EPS_L + 1.5;
-    const double columns = (double(box.max.x) - box.min.x) / cell + EPS_L + 1.5;
-    // vertex_position uses signed integer intermediates; keep the packed grid representable.
-    if (!std::isfinite(rows) || !std::isfinite(columns) || rows < 1.0 || columns < 1.0 ||
-        rows * columns >= double((std::numeric_limits<int>::max)()) ||
-        65535.0 * (double(box.max.y) - box.min.y) / height >= double((std::numeric_limits<int>::max)()))
-        h1_graph_fatal("level.ai grid dimensions out of range");
+        h1_level_graph_fatal("invalid level.ai geometry header");
+    // Check the same float intermediates used by vertex_position and iFloor.
+    const float rows = (box.max.z - box.min.z) / cell + EPS_L + 1.5f;
+    const float columns = (box.max.x - box.min.x) / cell + EPS_L + 1.5f;
+    const float packedY = 65535.f * (box.max.y - box.min.y) / height + EPS_S;
+    const double intLimit = double((std::numeric_limits<int>::max)());
+    if (!std::isfinite(rows) || !std::isfinite(columns) || !std::isfinite(packedY) ||
+        rows < 1.f || columns < 1.f || double(rows) * double(columns) >= intLimit ||
+        double(packedY) >= intLimit)
+        h1_level_graph_fatal("level.ai grid dimensions out of range");
     m_reader->advance(sizeof(CHeader));
     m_nodes = xr_new<CVertexStorage>(m_reader, header().vertex_count(), static_cast<xrAI_Versions>(header().version()));
-    m_row_length = iFloor((header().box().max.z - header().box().min.z) / header().cell_size() + EPS_L + 1.5f);
-    m_column_length = iFloor((header().box().max.x - header().box().min.x) / header().cell_size() + EPS_L + 1.5f);
+    m_row_length = iFloor(rows);
+    m_column_length = iFloor(columns);
     // Older formats retain their original all-ones no-link sentinel after conversion.
     for (const CVertex* node = m_nodes->begin(); node != m_nodes->end(); ++node)
     {
@@ -77,7 +79,7 @@ CLevelGraph::CLevelGraph()
         {
             const u32 link = node->link(direction);
             if (link >= header().vertex_count() && link != invalidLink && link != NodeCompressed::LINK_MASK)
-                h1_graph_fatal("level.ai vertex link out of bounds");
+                h1_level_graph_fatal("level.ai vertex link out of bounds");
         }
     }
     m_access_mask.assign(header().vertex_count(), true);

@@ -3,7 +3,8 @@ $ErrorActionPreference = 'Stop'
 # Exercise the actual regression runner in a separate PowerShell process.
 # Its expected failure (exit 1 + TIMEOUT) is a successful mutation detection here.
 $runner = Join-Path $PSScriptRoot 'h1_run.ps1'
-$output = & (Join-Path $PSHOME 'powershell.exe') -NoProfile -ExecutionPolicy Bypass -File $runner -Configuration $Configuration -TimeoutSeconds $TimeoutSeconds -Strict -TimeoutMutation
+$powershell = (Get-Command powershell.exe -ErrorAction Stop).Source
+$output = & $powershell -NoProfile -ExecutionPolicy Bypass -File $runner -Configuration $Configuration -TimeoutSeconds $TimeoutSeconds -Strict -TimeoutMutation
 $runnerExit = $LASTEXITCODE
 $output | Write-Output
 $reportLine = @($output | Where-Object { $_ -match '^H1_REPORT ' })
