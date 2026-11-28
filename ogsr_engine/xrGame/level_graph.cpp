@@ -10,6 +10,14 @@
 #include "level_graph.h"
 #include "profiler.h"
 
+#include <cstdlib>
+
+[[noreturn]] static void h1_graph_fatal(const char* message)
+{
+    Msg("FATAL: %s", message);
+    std::abort();
+}
+
 LPCSTR LEVEL_GRAPH_NAME = "level.ai";
 
 CLevelGraph::CLevelGraph()
@@ -19,15 +27,9 @@ CLevelGraph::CLevelGraph()
     FS.update_path(file_name, "$level$", LEVEL_GRAPH_NAME);
     m_reader = FS.r_open(file_name);
     if (!m_reader)
-    {
-        CHECK_OR_EXIT(false, "level.ai is missing");
-        std::abort();
-    }
+        h1_graph_fatal("level.ai is missing");
     if (m_reader->length() < sizeof(CHeader))
-    {
-        CHECK_OR_EXIT(false, "level.ai is truncated");
-        std::abort();
-    }
+        h1_graph_fatal("level.ai is truncated");
 
     // m_header & data
     m_header = (CHeader*)m_reader->pointer();
@@ -43,10 +45,7 @@ CLevelGraph::CLevelGraph()
     default: break;
     }
     if (node_size == 0 || header().vertex_count() > (m_reader->length() - sizeof(CHeader)) / node_size)
-    {
-        CHECK_OR_EXIT(false, "level.ai payload is truncated");
-        std::abort();
-    }
+        h1_graph_fatal("level.ai payload is truncated");
     ASSERT_XRAI_VERSION_MATCH(header().version(), "Level graph");
     m_reader->advance(sizeof(CHeader));
     m_nodes = xr_new<CVertexStorage>(m_reader, header().vertex_count(), static_cast<xrAI_Versions>(header().version()));

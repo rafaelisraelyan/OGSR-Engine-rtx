@@ -8,36 +8,79 @@
 
 #pragma once
 
+#include <cstdlib>
+
+[[noreturn]] inline void h1_graph_fatal(const char* message)
+{
+    Msg("FATAL: %s", message);
+    std::abort();
+}
+
 IC CGameGraph::CGameGraph(const IReader& _stream)
 {
     IReader& stream = const_cast<IReader&>(_stream);
     if (stream.length() < sizeof(CHeader))
-    {
-        CHECK_OR_EXIT(false, "game graph is truncated");
-        std::abort();
-    }
-    m_header.load(&stream);
+        h1_graph_fatal("game graph is truncated");
 
-    const u64 vertex_count = header().vertex_count();
-    const u64 edge_count = header().edge_count();
-    const u64 death_count = header().death_point_count();
-    const u64 required = vertex_count * sizeof(CVertex) +
-                         edge_count * sizeof(CEdge) +
-                         death_count * sizeof(CLevelPoint) +
-                         vertex_count * sizeof(u32);
-    if (vertex_count > (stream.elapsed() / sizeof(CVertex)) ||
-        edge_count > (stream.elapsed() / sizeof(CEdge)) ||
-        death_count > (stream.elapsed() / sizeof(CLevelPoint)) ||
-        required > stream.elapsed())
+    const u8* data = (const u8*)stream.pointer();
+    const u8* end = data + stream.length();
+    const u8* p = data;
+
+    if (p + 3 > end) h1_graph_fatal("game graph header truncated");
+    p += 3; // version + vertex_count (read later from loaded header)
+    if (p + 25 > end) h1_graph_fatal("game graph header truncated");
+    u8 level_count = p[24];
+    p += 25; // edge_count + death_count + guid + level_count
+
+    for (u32 i = 0; i < level_count; ++i)
     {
-        CHECK_OR_EXIT(false, "game graph payload is truncated");
-        std::abort();
+        if (p >= end) h1_graph_fatal("game graph level name truncated");
+        while (p < end && *p != 0) ++p;
+        if (p >= end) h1_graph_fatal("game graph level name truncated");
+        ++p; // skip null
+        if (p + 12 > end) h1_graph_fatal("game graph level offset truncated");
+        p += 12; // Fvector
+        if (p + 1 > end) h1_graph_fatal("game graph level id truncated");
+        ++p; // _LEVEL_ID
+        if (p >= end) h1_graph_fatal("game graph level section truncated");
+        while (p < end && *p != 0) ++p;
+        if (p >= end) h1_graph_fatal("game graph level section truncated");
+        ++p; // skip null
+        if (p + 16 > end) h1_graph_fatal("game graph level guid truncated");
+        p += 16; // xrGUID
     }
+
+    if (p > end) h1_graph_fatal("game graph header overrun");
+
+    m_header.load(&stream);
     ASSERT_XRAI_VERSION_MATCH(header().version(), "Game graph");
     Msg("CGameGraph load started...");
+
+    const u64 vc = header().vertex_count();
+    const u64 ec = header().edge_count();
+    const u64 dc = header().death_point_count();
+    const u64 required = vc * sizeof(CVertex) + ec * sizeof(CEdge) + dc * sizeof(CLevelPoint) + vc * sizeof(u32);
+    if (vc > (stream.elapsed() / sizeof(CVertex)) ||
+        ec > (stream.elapsed() / sizeof(CEdge)) ||
+        dc > (stream.elapsed() / sizeof(CLevelPoint)) ||
+        required > stream.elapsed() ||
+        vc > (1u << 20))
+        h1_graph_fatal("game graph payload is truncated");
+
     m_nodes = (CVertex*)stream.pointer();
     m_current_level_some_vertex_id = _GRAPH_ID(-1);
     m_enabled.assign(header().vertex_count(), true);
+    const u8* payload_end = (const u8*)m_nodes + stream.elapsed();
+    for (u32 i = 0; i < header().vertex_count(); ++i)
+    {
+        const CVertex& v = m_nodes[i];
+        if (v.level_id() >= header().level_count())
+            h1_graph_fatal("invalid level id in game graph");
+        if ((const u8*)m_nodes + v.edge_offset() + (u64)v.edge_count() * sizeof(CGameGraph::CEdge) > payload_end)
+            h1_graph_fatal("game graph edge section out of bounds");
+        if ((const u8*)m_nodes + v.death_point_offset() + (u64)v.death_point_count() * sizeof(CLevelPoint) > payload_end)
+            h1_graph_fatal("game graph death point section out of bounds");
+    }
     u8* temp = (u8*)(m_nodes + header().vertex_count());
     temp += header().edge_count() * sizeof(CGameGraph::CEdge);
     m_cross_tables = (u32*)(((CLevelPoint*)temp) + header().death_point_count());
