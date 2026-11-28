@@ -11,6 +11,7 @@
 IC CGameGraph::CGameGraph(const IReader& _stream)
 {
     IReader& stream = const_cast<IReader&>(_stream);
+    R_ASSERT2(stream.length() >= sizeof(CHeader), "game graph is truncated");
     m_header.load(&stream);
     ASSERT_XRAI_VERSION_MATCH(header().version(), "Game graph");
     Msg("CGameGraph load started...");
@@ -69,7 +70,7 @@ IC void CGameGraph::accessible(u32 const vertex_id, bool value) const
     m_enabled[vertex_id] = value;
 }
 
-IC bool CGameGraph::valid_vertex_id(u32 const vertex_id) const { return (vertex_id < header().vertex_count()); }
+IC bool CGameGraph::valid_vertex_id(u32 const vertex_id) const { return (m_nodes && vertex_id < header().vertex_count()); }
 
 IC void CGameGraph::begin(u32 const vertex_id, const_iterator& start, const_iterator& end) const
 {

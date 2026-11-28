@@ -16,6 +16,8 @@ IC const CLevelGraph::CHeader& CLevelGraph::header() const { return (*m_header);
 
 ICF bool CLevelGraph::valid_vertex_id(u32 id) const
 {
+    if (!m_header || !m_nodes)
+        return (false);
     bool b = id < header().vertex_count();
     return (b);
 }
