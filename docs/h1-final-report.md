@@ -63,6 +63,13 @@
 - Debug report: `D:\OGSR_H1_Core_build_87e2aa6\runs\Debug-2a32b16ae29942a8867dd714e0afd374\results.json`
 - Release report: `D:\OGSR_H1_Core_build_87e2aa6\runs\Release-a26b469b803f4064a0148624f3ebe860\results.json`
 
+## H1-REV corrections (independent review)
+
+- H1-REV-01: `r_close` now unregisters by pointer regardless of `flDumpFileActivity`; `_unregister_open_file` is null/miss-safe; stream `r_close` nulls pointer after `close()`.
+- H1-REV-02: `CALifeGraphRegistry::setup_current_level()` checks `pApp->Level_ID` result in Release (`R_ASSERT3`).
+- H1-REV-03: AI graph constructors and level lookup use `CHECK_OR_EXIT` + `std::abort()` to guarantee termination even after debugger continue; payload/header boundaries checked.
+- H1-REV-04: `h1_run.ps1` supports `-Strict`; strict regression passed in Debug and Release.
+
 ## Ограничения соблюдены
 
 - Merge не выполнялся.
