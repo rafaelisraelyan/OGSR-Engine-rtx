@@ -31,6 +31,22 @@ CLevelGraph::CLevelGraph()
 
     // m_header & data
     m_header = (CHeader*)m_reader->pointer();
+
+    size_t node_size = sizeof(NodeCompressedSKYLOADER);
+    switch (header().version())
+    {
+    case XRAI_VERSION_SOC:
+    case XRAI_VERSION_PRIQUEL: node_size = sizeof(NodeCompressedSOC); break;
+    case XRAI_VERSION_CS_COP: node_size = sizeof(NodeCompressedCS_COP); break;
+    case XRAI_VERSION_BORSHT: node_size = sizeof(NodeCompressedBORSHT); break;
+    case XRAI_VERSION_BORSHT_BIG: node_size = sizeof(NodeCompressedBORSHT_BIG); break;
+    default: break;
+    }
+    if (node_size == 0 || header().vertex_count() > (m_reader->length() - sizeof(CHeader)) / node_size)
+    {
+        CHECK_OR_EXIT(false, "level.ai payload is truncated");
+        std::abort();
+    }
     ASSERT_XRAI_VERSION_MATCH(header().version(), "Level graph");
     m_reader->advance(sizeof(CHeader));
     m_nodes = xr_new<CVertexStorage>(m_reader, header().vertex_count(), static_cast<xrAI_Versions>(header().version()));

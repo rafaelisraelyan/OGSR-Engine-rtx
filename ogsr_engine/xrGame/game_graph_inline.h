@@ -17,6 +17,22 @@ IC CGameGraph::CGameGraph(const IReader& _stream)
         std::abort();
     }
     m_header.load(&stream);
+
+    const u64 vertex_count = header().vertex_count();
+    const u64 edge_count = header().edge_count();
+    const u64 death_count = header().death_point_count();
+    const u64 required = vertex_count * sizeof(CVertex) +
+                         edge_count * sizeof(CEdge) +
+                         death_count * sizeof(CLevelPoint) +
+                         vertex_count * sizeof(u32);
+    if (vertex_count > (stream.elapsed() / sizeof(CVertex)) ||
+        edge_count > (stream.elapsed() / sizeof(CEdge)) ||
+        death_count > (stream.elapsed() / sizeof(CLevelPoint)) ||
+        required > stream.elapsed())
+    {
+        CHECK_OR_EXIT(false, "game graph payload is truncated");
+        std::abort();
+    }
     ASSERT_XRAI_VERSION_MATCH(header().version(), "Game graph");
     Msg("CGameGraph load started...");
     m_nodes = (CVertex*)stream.pointer();
