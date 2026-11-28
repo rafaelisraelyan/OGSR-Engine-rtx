@@ -7,7 +7,7 @@ foreach($disk in (Get-PSDrive C,D)){if($disk.Free -lt 100GB){throw "SSD reserve 
 $run = Join-Path $build ('runs\' + $Configuration + '-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $run | Out-Null
 $results = @()
-foreach($case in @('indexed','missing','fallback','mutation','archive','fault1','fault2','fault3','concurrent')){foreach($type in @('reader','stream')){foreach($activity in @('off','on')){
+foreach($case in @('indexed','missing','fallback','mutation','archive','fault1','fault2','fault3','concurrent','reentrant')){foreach($type in @('reader','stream')){foreach($activity in @('off','on')){
  $id="$case-$type-$activity"; $fixture=Join-Path $run $id;New-Item -ItemType Directory -Path $fixture | Out-Null
  $stdout=Join-Path $run "$id.stdout.log";$stderr=Join-Path $run "$id.stderr.log"
  $process=Start-Process -FilePath $exe -ArgumentList @($case,$fixture,$type,$activity) -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr

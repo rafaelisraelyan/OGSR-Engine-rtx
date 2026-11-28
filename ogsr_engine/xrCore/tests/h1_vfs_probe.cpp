@@ -38,7 +38,7 @@ int main(int argc, char** argv)
     const std::string directory = argv[2];
     const bool stream = std::strcmp(argv[3], "stream") == 0;
     const bool activity = std::strcmp(argv[4], "on") == 0;
-    if ((test != "indexed" && test != "fallback" && test != "missing" && test != "mutation" && test != "archive" && test != "fault1" && test != "fault2" && test != "fault3" && test != "concurrent") ||
+    if ((test != "indexed" && test != "fallback" && test != "missing" && test != "mutation" && test != "archive" && test != "fault1" && test != "fault2" && test != "fault3" && test != "concurrent" && test != "reentrant") ||
         (std::strcmp(argv[3], "reader") && std::strcmp(argv[3], "stream")) ||
         (std::strcmp(argv[4], "on") && std::strcmp(argv[4], "off"))) return 64;
     const std::string indexed = directory + "\\indexed.bin";
@@ -61,6 +61,33 @@ int main(int argc, char** argv)
     Core._initialize("h1_core_vfs", nullptr, FALSE, nullptr);
     FS.append_path("$h1$", directory.c_str(), nullptr, TRUE);
     FS.m_Flags.set(CLocatorAPI::flDumpFileActivity, activity ? TRUE : FALSE);
+    if (test == "reentrant")
+    {
+        char firstByte = 0, secondByte = 0;
+        IReader first(&firstByte, 1), second(&secondByte, 1);
+        DummyStream firstStream, secondStream;
+        if (stream) h1_vfs_fault::TrackStream(&firstStream, "h1-duplicate");
+        else h1_vfs_fault::Track(&first, "h1-duplicate");
+        bool inside = false;
+        int calls = 0;
+        SetLogCB([&](const char*) {
+            if (inside) return;
+            inside = true;
+            ++calls;
+            _dump_open_files(0);
+            inside = false;
+        });
+        if (stream) h1_vfs_fault::TrackStream(&secondStream, "h1-duplicate");
+        else h1_vfs_fault::Track(&second, "h1-duplicate");
+        SetLogCB(nullptr);
+        if (stream) { h1_vfs_fault::UntrackStream(&secondStream); h1_vfs_fault::UntrackStream(&firstStream); }
+        else { h1_vfs_fault::Untrack(&second); h1_vfs_fault::Untrack(&first); }
+        const bool ok = calls > 0 && h1_vfs_fault::ActiveCount() == 0;
+        std::cout << "H1_REENTRY callbacks=" << calls << std::endl;
+        std::cout << "H1_OPEN_END " << (ok ? "PASS" : "FAIL") << std::endl;
+        Core._destroy();
+        return ok ? 0 : 1;
+    }
     if (test == "concurrent")
     {
         std::atomic<bool> go{false};
