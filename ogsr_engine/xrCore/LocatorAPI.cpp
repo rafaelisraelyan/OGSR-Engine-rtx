@@ -64,6 +64,8 @@ struct eq_fname_check
     bool operator()(_open_file& itm) { return (_val == itm._fn && itm._reader != nullptr); }
 };
 
+// Защищает внутренние обращения к реестру, а не весь VFS.
+static std::mutex g_open_files_mutex;
 XRCORE_API xr_vector<_open_file> g_open_files;
 
 #ifdef OGSR_H1_VFS_TEST
@@ -79,14 +81,18 @@ void MaybeFail(int stage)
         throw std::bad_alloc();
     }
 }
-size_t SlotCount() noexcept { return g_open_files.size(); }
+size_t SlotCount() noexcept { std::lock_guard guard(g_open_files_mutex); return g_open_files.size(); }
 }
 #endif
 
 void _check_open_file(const shared_str& _fname)
 {
-    xr_vector<_open_file>::iterator it = std::find_if(g_open_files.begin(), g_open_files.end(), eq_fname_check(_fname));
-    if (it != g_open_files.end())
+    bool duplicate = false;
+    {
+        std::lock_guard guard(g_open_files_mutex);
+        duplicate = std::find_if(g_open_files.begin(), g_open_files.end(), eq_fname_check(_fname)) != g_open_files.end();
+    }
+    if (duplicate)
         Msg("file opened at least twice: [%s]", _fname.c_str());
 }
 
@@ -120,30 +126,31 @@ void setup_reader(IReader* _r, _open_file& _of) { _of._reader = _r; }
 template <typename T>
 void _register_open_file(T* _r, LPCSTR _fname)
 {
-    xrCriticalSection _lock;
-    _lock.Enter();
-
-    shared_str f = _fname;
-    _check_open_file(f);
-
-    _open_file& _of = find_free_item(_fname);
-    setup_reader(_r, _of);
-    _of._used += 1;
-
-    _lock.Leave();
+    bool duplicate = false;
+    {
+        std::lock_guard guard(g_open_files_mutex);
+        shared_str fname = _fname;
+        duplicate = std::find_if(g_open_files.begin(), g_open_files.end(), eq_fname_check(fname)) != g_open_files.end();
+    }
+    // Логгер и его callbacks вызываются вне блокировки реестра.
+    if (duplicate)
+        Msg("file opened at least twice: [%s]", _fname);
+    {
+        std::lock_guard guard(g_open_files_mutex);
+        shared_str fname = _fname;
+        _open_file& item = find_free_item(fname);
+        setup_reader(_r, item);
+        item._used += 1;
+    }
 }
 
 template <typename T>
 void _unregister_open_file(T* _r)
 {
-    xrCriticalSection _lock;
-    _lock.Enter();
-
-    xr_vector<_open_file>::iterator it = std::find_if(g_open_files.begin(), g_open_files.end(), eq_pointer<T>(_r));
+    std::lock_guard guard(g_open_files_mutex);
+    auto it = std::find_if(g_open_files.begin(), g_open_files.end(), eq_pointer<T>(_r));
     VERIFY(it != g_open_files.end());
-    _open_file& _of = *it;
-    _of._reader = nullptr;
-    _lock.Leave();
+    it->_reader = nullptr;
 }
 
 #ifdef OGSR_H1_VFS_TEST
@@ -155,6 +162,7 @@ void TrackStream(CStreamReader* reader, const char* name) { _register_open_file(
 void UntrackStream(CStreamReader* reader) { _unregister_open_file(reader); }
 size_t ActiveCount() noexcept
 {
+    std::lock_guard guard(g_open_files_mutex);
     size_t result = 0;
     for (const auto& entry : g_open_files) if (entry._reader) ++result;
     return result;
@@ -163,37 +171,47 @@ size_t ActiveCount() noexcept
 #endif
 XRCORE_API void _dump_open_files(int mode)
 {
-    xr_vector<_open_file>::iterator it = g_open_files.begin();
-    xr_vector<_open_file>::iterator it_e = g_open_files.end();
+    struct DumpEntry
+    {
+        std::string name;
+        u32 used;
+        bool active;
+    };
+    std::vector<DumpEntry> snapshot;
+    try
+    {
+        std::lock_guard guard(g_open_files_mutex);
+        snapshot.reserve(g_open_files.size());
+        for (const auto& item : g_open_files)
+        {
+            const char* name = item._fn.c_str();
+            snapshot.push_back({name ? name : "", item._used, item._reader != nullptr});
+        }
+    }
+    catch (const std::bad_alloc&)
+    {
+        Log("----open file dump unavailable: out of memory");
+        return;
+    }
 
-    bool bShow = false;
+    bool shown = false;
     if (mode == 1)
     {
-        for (; it != it_e; ++it)
+        for (const auto& item : snapshot)
         {
-            _open_file& _of = *it;
-            if (_of._reader != nullptr)
-            {
-                if (!bShow)
-                    Log("----opened files");
-
-                bShow = true;
-                Msg("[%d] fname:%s", _of._used, _of._fn.c_str());
-            }
+            if (!item.active) continue;
+            if (!shown) Log("----opened files");
+            shown = true;
+            Msg("[%d] fname:%s", item.used, item.name.c_str());
         }
     }
     else
     {
         Log("----un-used");
-        for (it = g_open_files.begin(); it != it_e; ++it)
-        {
-            _open_file& _of = *it;
-            if (_of._reader == nullptr)
-                Msg("[%d] fname:%s", _of._used, _of._fn.c_str());
-        }
+        for (const auto& item : snapshot)
+            if (!item.active) Msg("[%d] fname:%s", item.used, item.name.c_str());
     }
-    if (bShow)
-        Msg("----total count = [%u]", g_open_files.size());
+    if (shown) Msg("----total count = [%u]", static_cast<u32>(snapshot.size()));
 }
 
 CLocatorAPI::CLocatorAPI()
