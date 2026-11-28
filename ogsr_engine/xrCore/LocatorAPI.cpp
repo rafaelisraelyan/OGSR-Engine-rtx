@@ -167,6 +167,11 @@ void _unregister_open_file(T* _r)
     it->_reader = nullptr;
 }
 
+XRCORE_API void _unregister_open_file(CStreamReader* _r) noexcept
+{
+    _unregister_open_file<CStreamReader>(_r);
+}
+
 #ifdef OGSR_H1_VFS_TEST
 namespace h1_vfs_fault
 {

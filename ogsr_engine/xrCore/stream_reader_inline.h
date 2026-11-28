@@ -32,6 +32,7 @@ IC size_t CMapStreamReader::tell() const
 
 IC void CMapStreamReader::close()
 {
+    _unregister_open_file(this);
     destroy();
     CMapStreamReader* self = this;
     xr_delete(self);

@@ -14,10 +14,18 @@ public:
     virtual CStreamReader* open_chunk(u32 chunk_id) = 0;
 };
 
+XRCORE_API void _unregister_open_file(CStreamReader*) noexcept;
+
 template <>
 struct std::default_delete<CStreamReader>
 {
-    _CONSTEXPR23 void operator()(CStreamReader* ptr) const noexcept { ptr->close(); }
+    _CONSTEXPR23 void operator()(CStreamReader* ptr) const noexcept
+    {
+        if (ptr)
+            _unregister_open_file(ptr);
+        if (ptr)
+            ptr->close();
+    }
 };
 
 class CMapStreamReader : public CStreamReader
