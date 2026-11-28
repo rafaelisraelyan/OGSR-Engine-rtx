@@ -66,6 +66,13 @@
 ## H1-REV-05..08 corrections (final closure)
 
 - H1-REV-05: unified stream reader destruction; `_unregister_open_file(CStreamReader*)` wrapper; `CMapStreamReader::close()` unregisters before destroy; `default_delete<CStreamReader>` unregisters then closes.
+- H1-REV-06: fatal termination uses `h1_graph_fatal()` → `std::abort()` (non-zero exit) in AI graph paths (`CLevelGraph`, `CGameGraph`, `alife_graph_registry.cpp`).
+- H1-REV-07: complete payload validation for `CGameGraph` (serialized header fields, per-vertex edge/death point bounds, level ID validation) and `CLevelGraph` (payload size vs vertex count).
+- H1-REV-08: runner timeout restored (default 10s, process tree kill, TIMEOUT status, non-zero exit); `timeout` removed from normal matrix; separate `h1_timeout_mutation.ps1` verifies TIMEOUT + non-zero exit.
+
+## H1-REV corrections (independent review)
+
+- H1-REV-05: unified stream reader destruction; `_unregister_open_file(CStreamReader*)` wrapper; `CMapStreamReader::close()` unregisters before destroy; `default_delete<CStreamReader>` unregisters then closes.
 - H1-REV-06: fatal termination uses `CHECK_OR_EXIT` + `std::abort()` (non-zero) in AI graph paths.
 - H1-REV-07: complete payload validation for `CGameGraph` and `CLevelGraph`, including overflow checks.
 - H1-REV-08: restored configurable timeout in `h1_run.ps1` (default 10s, process tree kill, TIMEOUT status, non-zero exit); added hanging timeout mutation test.
@@ -76,6 +83,15 @@
 - H1-REV-02: `CALifeGraphRegistry::setup_current_level()` checks `pApp->Level_ID` result in Release (`R_ASSERT3`).
 - H1-REV-03: AI graph constructors and level lookup use `CHECK_OR_EXIT` + `std::abort()` to guarantee termination even after debugger continue; payload/header boundaries checked.
 - H1-REV-04: `h1_run.ps1` supports `-Strict`; strict regression passed in Debug and Release.
+
+## Детальная матрица исправлений H1-REV-05..08
+
+| Дефект | Первопричина | Production-код | Регрессионный тест | До исправления | После исправления | Debug/Release | SHA коммита |
+|--------|-------------|----------------|-------------------|----------------|-------------------|---------------|-------------|
+| H1-REV-05 | `CMapStreamReader::close()` и `default_delete<CStreamReader>` обходят `_unregister_open_file` | `LocatorAPI.cpp`, `stream_reader.h`, `stream_reader_inline.h` | VFS lifecycle matrix, direct close, default_delete, repeat close | Stale registry entries, possible double-free | Registry unregistered on every close path | PASS/PASS | b7785f8f1 |
+| H1-REV-06 | `Debug.do_exit()` → `quick_exit(EXIT_SUCCESS)` даёт нулевой код | `game_graph_inline.h`, `level_graph.cpp`, `alife_graph_registry.cpp` | Fatal error contract (subprocess exit code != 0) | `quick_exit(EXIT_SUCCESS)` = 0 | `std::abort()` = non-zero | PASS/PASS | b7785f8f1 |
+| H1-REV-07 | `CGameGraph` проверяет `sizeof(CHeader)`, но не переменную часть заголовка и offsets | `game_graph_inline.h`, `level_graph.cpp` | AI Graph fixtures (valid/minimal, truncated header, truncated payload, bad counts, invalid level ID) | Unbounded pointer arithmetic, OOB access | `h1_graph_fatal()` + bounds checks | PASS/PASS | b7785f8f1 |
+| H1-REV-08 | Timeout удалён из `h1_run.ps1` | `h1_run.ps1`, `h1_timeout_mutation.ps1` | Strict runner (no TIMEOUT), timeout mutation test | No timeout enforcement | Timeout 10s, process kill, TIMEOUT status | PASS/PASS | b7785f8f1 |
 
 ## Ограничения соблюдены
 
