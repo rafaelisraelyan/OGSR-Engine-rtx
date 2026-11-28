@@ -425,11 +425,14 @@ private:
     ComPtr<ID3D12RootSignature> m_rootSignature;
     uint64_t m_rootSignatureHash = 0;
     ComPtr<ID3D12PipelineState> m_pipelineState;
+    ComPtr<ID3D12PipelineState> m_pipelineClassicCutout;
     // Вариант для раскладки, где TEXCOORD0 лежит по смещению 24.
     ComPtr<ID3D12PipelineState> m_pipelineUv24;
+    ComPtr<ID3D12PipelineState> m_pipelineUv24Cutout;
     ComPtr<ID3D12PipelineState> m_pipelineSkeletal;
     ComPtr<ID3D12PipelineState> m_pipelineDetail;
     ComPtr<ID3D12PipelineState> m_pipelinePuddle;
+    std::array<ComPtr<ID3D12PipelineState>, 3> m_waterPipelines;
     std::vector<gamewater12::Puddle> m_puddles;
     // classic, uv@24 (включая flora), skeletal
     std::array<DeferredPipelines, 3> m_deferredPipelines;

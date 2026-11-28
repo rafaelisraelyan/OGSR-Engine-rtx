@@ -3,12 +3,36 @@
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 
 #include <DirectXMath.h>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
 
 namespace gamewater12
 {
+// Диагностические режимы воды и луж (согласованы с GameDx12WaterHlsl.h и SceneViewMode).
+inline constexpr uint32_t kViewModeWaterNormals = 11u;
+inline constexpr uint32_t kViewModeWaterReflection = 12u;
+inline constexpr uint32_t kViewModeWaterShadowVisibility = 45u;
+inline constexpr uint32_t kViewModeWaterRefraction = 46u;
+inline constexpr uint32_t kViewModeWaterGeometricNormal = 47u;
+inline constexpr uint32_t kViewModeWaterLocalVisibility = 48u;
+inline constexpr uint32_t kViewModeWaterSsrHitMiss = 49u;
+inline constexpr uint32_t kViewModeWaterEnvFallback = 50u;
+inline constexpr uint32_t kMaxSceneViewMode = 50u;
+
+inline constexpr bool IsWaterViewMode(uint32_t viewMode) noexcept
+{
+    return viewMode == kViewModeWaterNormals ||
+           viewMode == kViewModeWaterReflection ||
+           viewMode == kViewModeWaterShadowVisibility ||
+           viewMode == kViewModeWaterRefraction ||
+           viewMode == kViewModeWaterGeometricNormal ||
+           viewMode == kViewModeWaterLocalVisibility ||
+           viewMode == kViewModeWaterSsrHitMiss ||
+           viewMode == kViewModeWaterEnvFallback;
+}
+
 inline bool Enabled(const char* name) noexcept
 {
     const char* value = std::getenv(name);

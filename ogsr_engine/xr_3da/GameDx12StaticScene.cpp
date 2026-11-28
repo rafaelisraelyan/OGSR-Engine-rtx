@@ -10,6 +10,7 @@
 #include "GameDx12DetailShadowDraws.h"
 #include "GameDx12J2APreparation.h"
 #include "GameDx12SunCascades.h"
+#include "GameDx12WaterHlsl.h"
 
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 
@@ -161,6 +162,7 @@ constexpr uint32_t kTerrainBaseHemi = 4096u;
 constexpr uint32_t kObjectSkyHemi = 8192u;
 constexpr uint32_t kDetailMaterial = 16384u;
 constexpr uint32_t kTreeMaterial = 32768u;
+constexpr uint32_t kSkinnedMaterial = 65536u;
 constexpr float kSunShadowRadius = 48.0f;
 // Центр ближней области приёмников в 20 м перед камерой. Глубина сохраняет
 // запас для удалённых от камеры, но расположенных выше по свету caster'ов.
@@ -1702,142 +1704,6 @@ float3 ToDisplay(float3 color)
                1.055f * pow(color, 1.0f / 2.4f) - 0.055f);
 }
 
-float2 WaterUv(float2 uv, float2 position, float amplitude)
-{
-    // timers.z у R4/IX-Ray соответствует Device.fTimeGlobal / 10.
-    const float angle = WaterWeather.x * 0.1f +
-        dot(position, float2(0.2111f, 0.2333f) * amplitude);
-    return uv + amplitude * float2(sin(angle), cos(angle));
-}
-
-float3 ReconstructOpaqueWorld(float2 uv, float depth)
-{
-    const float4 clipPosition = float4(uv * float2(2, -2) + float2(-1, 1), depth, 1);
-    const float4 world = mul(clipPosition, InverseViewProjection);
-    return world.xyz / max(world.w, 1.0e-6f);
-}
-
-struct OpaqueDepthSample
-{
-    float2 uv;
-    float depth;
-};
-
-OpaqueDepthSample ReadOpaqueDepth(float2 uv, float2 dimensions)
-{
-    const int2 pixel = clamp(int2(uv * dimensions), int2(0, 0), int2(dimensions) - 1);
-    OpaqueDepthSample sample;
-    sample.uv = (float2(pixel) + 0.5f) / dimensions;
-    sample.depth = OpaqueDepth.Load(int3(pixel, 0));
-    return sample;
-}
-
-)"
-R"(float3 WaterReflection(float3 position, float3 normal, float3 direction, float2 dimensions, float fresnel)
-{
-    // Цвет среды остаётся fallback для промахов screen-space луча.
-    const float3 weatherSky = max(0.0f, WaterSky.rgb);
-    const float3 sky = weatherSky / max(1.0f, max(weatherSky.r, max(weatherSky.g, weatherSky.b))) *
-        lerp(0.55f, 1.0f, saturate(direction.y));
-    float3 reflected = sky;
-    [branch]
-    if (fresnel >= 0.04f && direction.y >= -0.07f)
-    {
-        const float3 origin = position + normal * 0.07f;
-        [loop]
-        for (uint step = 1; step <= 8; ++step)
-        {
-            const float distanceAlongRay = 0.22f * step * step;
-            const float3 rayPoint = origin + direction * distanceAlongRay;
-            const float4 clipPoint = mul(float4(rayPoint, 1), ViewProjection);
-            if (clipPoint.w <= 0.0f)
-                break;
-            const float3 ndc = clipPoint.xyz / clipPoint.w;
-            const float2 uv = ndc.xy * float2(0.5f, -0.5f) + 0.5f;
-            if (any(uv <= 0.0f) || any(uv >= 1.0f) || ndc.z <= 0.0f || ndc.z >= 1.0f)
-                break;
-            const OpaqueDepthSample opaque = ReadOpaqueDepth(uv, dimensions);
-            if (opaque.depth >= 1.0f || ndc.z < opaque.depth)
-                continue;
-            const float3 offset = ReconstructOpaqueWorld(opaque.uv, opaque.depth) - origin;
-            const float alongRay = dot(offset, direction);
-            if (alongRay <= 0.15f)
-                continue;
-            const float3 offRay = offset - direction * alongRay;
-            const float tolerance = 0.08f + 0.14f * step;
-            if (dot(offRay, offRay) < tolerance * tolerance && alongRay <= distanceAlongRay + tolerance)
-            {
-                const float2 edge = min(opaque.uv, 1.0f - opaque.uv);
-                const float confidence = saturate(min(edge.x, edge.y) * 10.0f) * (1.0f - step / 9.0f);
-                reflected = lerp(sky, OpaqueColor.SampleLevel(WallmarkSampler, opaque.uv, 0).rgb, confidence);
-                break;
-            }
-            if (LegacyWaterSsr != 0)
-                break;
-        }
-    }
-    return reflected;
-}
-
-float4 ShadeWater(PSInput input, float4 baseColor)
-{
-    uint width, height;
-    OpaqueDepth.GetDimensions(width, height);
-    const float2 dimensions = float2(width, height);
-    const float2 screenUv = input.position.xy / dimensions;
-    const float2 position = input.world.xz;
-    const float2 base = position * 0.3f;
-    const float2 drift = WaterWeather.yz * WaterWeather.x;
-    const float3 first = WaterNormal.Sample(BaseSampler, WaterUv(base, position, 0.15f) + drift).xyz;
-    const float3 second = WaterNormal.Sample(BaseSampler, WaterUv(base * 1.1f, position, 0.55f) - drift * 0.4f).xyz;
-    // На редкой геометрии Jupiter основная мелкая волна задаётся двумя
-    // нормалями с исходным диапазоном компонент.
-    float3 wave = first + second - 1.0f;
-    wave.z = max(abs(wave.z), 0.12f);
-    const float2 drop = sin(position * float2(17.0f, 21.0f) - WaterWeather.x * 5.0f);
-    wave.xy += drop * (0.065f * WaterWeather.w);
-    const float3 groundNormal = normalize(input.normal);
-    const float3 axis = abs(groundNormal.x) < 0.99f ? float3(-1, 0, 0) : float3(0, 0, 1);
-    const float3 tangent = normalize(axis - groundNormal * dot(axis, groundNormal));
-    const float3 normal = normalize(tangent * wave.x + cross(groundNormal, tangent) * wave.y + groundNormal * wave.z);
-    const float3 incident = normalize(input.world - CameraPosition.xyz);
-    const float3 reflection = reflect(incident, normal);
-    const float fresnel = 0.02f + 0.98f * pow(1.0f - saturate(dot(-incident, normal)), 5.0f);
-    if (ViewMode == 11)
-        return float4(normal * 0.5f + 0.5f, 1.0f);
-    const float3 reflected = WaterReflection(input.world, normal, reflection, dimensions, fresnel);
-    if (ViewMode == 12)
-        return float4(ToDisplay(reflected), 1.0f);
-
-    const bool puddle = (TextureMode & 256u) != 0;
-    const OpaqueDepthSample opaque = ReadOpaqueDepth(screenUv, dimensions);
-    const float thickness = opaque.depth >= 1.0f ? 12.0f :
-        distance(ReconstructOpaqueWorld(opaque.uv, opaque.depth), input.world);
-    const float shore = saturate(thickness * (puddle ? 100.0f : 3.0f));
-    const float2 distortedUv = screenUv + wave.xy * (shore * (puddle ? 0.004f : 0.02f));
-    float2 refractionUv = screenUv;
-    if (all(distortedUv > 0.0f) && all(distortedUv < 1.0f))
-    {
-        const OpaqueDepthSample displaced = ReadOpaqueDepth(distortedUv, dimensions);
-        if (displaced.depth >= opaque.depth - 1.0e-4f && displaced.depth > input.position.z)
-            refractionUv = distortedUv;
-    }
-    const float3 transmitted = OpaqueColor.SampleLevel(WallmarkSampler, refractionUv, 0).rgb;
-    const float turbidity = puddle ? 0.005f : 1.0f - exp(-0.55f * thickness);
-    const float3 waterColor = lerp(float3(0.025f, 0.055f, 0.043f), baseColor.rgb,
-                                   saturate(baseColor.a) * 0.35f);
-    const float3 refracted = lerp(transmitted, waterColor, turbidity);
-    const float edge = puddle ? saturate((1.0f - max(abs(input.uv.x), abs(input.uv.y))) * 18.0f) : 1.0f;
-    const float coverage = shore * edge * (puddle ? WaterSky.a : 1.0f);
-    const float3 composite = lerp(refracted, reflected, fresnel);
-    [branch]
-    if (coverage >= 1.0f)
-        return float4(ToDisplay(composite), 1.0f);
-    const float3 original = all(refractionUv == screenUv) ? transmitted :
-        OpaqueColor.SampleLevel(WallmarkSampler, screenUv, 0).rgb;
-    return float4(ToDisplay(lerp(original, composite, coverage)), 1.0f);
-}
-
 float3 TerrainAlbedo(float3 baseLinear, float2 uv, float3 world)
 {
     // R4 ограничивает detail range. Плавный переход сохраняет базовый слой
@@ -1879,8 +1745,6 @@ R"(float4 main(PSInput input, bool frontFace : SV_IsFrontFace) : SV_Target
     if (textured)
         baseColor = SampleBaseColor(input.uv);
     ApplyAlphaTest(baseColor.a);
-    if ((TextureMode & 128u) != 0)
-        return ShadeWater(input, baseColor);
     if (ViewMode == 1)
         return float4(frac((MaterialId + 1) * float3(0.618f, 0.381f, 0.173f)), 1.0f);
     if (ViewMode == 2)
@@ -2721,13 +2585,48 @@ bool GameDx12StaticScene12::CreatePipeline(ID3D12Device* device,
         return true;
     };
 
+    ComPtr<ID3D10Blob> waterPixelShader;
+    {
+        const size_t split = kScenePixelShader.find("float3 TerrainAlbedo");
+        if (split == std::string::npos)
+            return Fail(reason, "water pixel shader split marker missing");
+        const std::string waterSource = kScenePixelShader.substr(0, split) + gamewater12::kWaterPixelShaderHlsl;
+        if (!CompileShader(waterSource.c_str(), "waterMain", m_shadowPageSampling ? "ps_5_1" : "ps_5_0",
+                           waterPixelShader.GetAddressOf(), reason, m_shadowPageSampling))
+            return false;
+    }
+    const auto createWater = [&](const char* name, D3D12_GRAPHICS_PIPELINE_STATE_DESC pso,
+                                 ID3D12PipelineState** output, const char* vertexEntry = "main")
+    {
+        pso.PS = {waterPixelShader->GetBufferPointer(), waterPixelShader->GetBufferSize()};
+        pso.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+        pso.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+        auto& target = pso.BlendState.RenderTarget[0];
+        target.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_RED |
+            D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE;
+        target.BlendEnable = TRUE;
+        target.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+        target.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+        target.BlendOp = D3D12_BLEND_OP_ADD;
+        target.SrcBlendAlpha = D3D12_BLEND_ONE;
+        target.DestBlendAlpha = D3D12_BLEND_ZERO;
+        target.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+        std::string diagnostic;
+        if (SUCCEEDED(gamepso12::Create(*device, pso, output, name, vertexEntry, "waterMain",
+            SceneShaderConfig(m_shadowPageSampling), m_rootSignatureHash, diagnostic, Msg)))
+            return true;
+        return Fail(reason, diagnostic);
+    };
+
     if (!create("static_classic", desc, m_pipelineState.GetAddressOf()) ||
-        !createDeferred("classic", m_deferredPipelines[0]))
+        !createDeferred("classic", m_deferredPipelines[0]) ||
+        !createWater("water_classic", desc, m_waterPipelines[0].GetAddressOf()))
         return false;
 
     desc.InputLayout = kStaticInputLayouts[1];
     if (!create("static_uv24", desc, m_pipelineUv24.GetAddressOf()) ||
-        !createDeferred("uv24", m_deferredPipelines[1]))
+        !createDeferred("uv24", m_deferredPipelines[1]) ||
+        !createWater("water_uv24", desc, m_waterPipelines[1].GetAddressOf()))
         return false;
 
     if (gamewater12::PuddlesEnabled())
@@ -2739,12 +2638,13 @@ bool GameDx12StaticScene12::CreatePipeline(ID3D12Device* device,
         {
             auto puddle = desc;
             puddle.VS = {puddleVertex->GetBufferPointer(), puddleVertex->GetBufferSize()};
+            puddle.PS = {waterPixelShader->GetBufferPointer(), waterPixelShader->GetBufferSize()};
             puddle.InputLayout = {};
             puddle.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
             puddle.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
             puddle.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
             const HRESULT puddleHr = gamepso12::Create(*device, puddle, m_pipelinePuddle.GetAddressOf(),
-                "puddle", "puddleMain", "main", SceneShaderConfig(m_shadowPageSampling), m_rootSignatureHash,
+                "puddle", "puddleMain", "waterMain", SceneShaderConfig(m_shadowPageSampling), m_rootSignatureHash,
                 puddleError, Msg);
             if (FAILED(puddleHr))
                 Msg("ph_dx12_f43e: puddle PSO unavailable hr=0x%08X", static_cast<unsigned>(puddleHr));
@@ -2760,7 +2660,8 @@ bool GameDx12StaticScene12::CreatePipeline(ID3D12Device* device,
     desc.VS = {auxVertex->GetBufferPointer(), auxVertex->GetBufferSize()};
     desc.InputLayout = kAuxInputLayout;
     if (!create("skeletal", desc, m_pipelineSkeletal.GetAddressOf()) ||
-        !createDeferred("skeletal", m_deferredPipelines[2]))
+        !createDeferred("skeletal", m_deferredPipelines[2]) ||
+        !createWater("water_skeletal", desc, m_waterPipelines[2].GetAddressOf()))
         return false;
     desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
     return create("level_detail", desc, m_pipelineDetail.GetAddressOf());
@@ -4413,7 +4314,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             record.type[0], record.type[1], record.type[2], record.type[3]);
     }
     const auto normalTexture = m_textureKeys.find(gamewater12::WaterNormal);
-    const bool waterView = viewMode == 11 || viewMode == 12;
+    const bool waterView = gamewater12::IsWaterViewMode(viewMode) || viewMode == 19u;
     const bool waterReady = water.valid && (viewMode == 0 || waterView) && gameaux12::TransparencyEnabled() &&
         recording.opaqueColor != nullptr && normalTexture != m_textureKeys.end() &&
         m_textures[normalTexture->second].image != nullptr;
@@ -4964,19 +4865,29 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     };
 
     ID3D12PipelineState* boundPipeline = nullptr;
-    const auto bindPipeline = [&](SurfaceMode surface, uint32_t layout, ID3D12PipelineState* regular)
+    bool waterPass = false;
+    const auto bindPipeline = [&](SurfaceMode surface, uint32_t layout, ID3D12PipelineState* regular,
+                                  gameaux12::TransparentMaterial transparency = gameaux12::TransparentMaterial::None)
     {
         ID3D12PipelineState* pipeline = regular;
         if (IsOverlay(surface) || surface == SurfaceMode::Translucent)
         {
-            auto slot = DeferredPipelines::Solid;
-            if (surface == SurfaceMode::OverlayBlend)
-                slot = DeferredPipelines::Blend;
-            else if (surface == SurfaceMode::OverlayMultiply)
-                slot = DeferredPipelines::Multiply;
-            else if (surface == SurfaceMode::Translucent)
-                slot = DeferredPipelines::Translucent;
-            pipeline = m_deferredPipelines[layout].states[slot].Get();
+            if (waterPass && gamewater12::WaterEnabled() && surface == SurfaceMode::Translucent &&
+                transparency == gameaux12::TransparentMaterial::Water && m_waterPipelines[layout])
+            {
+                pipeline = m_waterPipelines[layout].Get();
+            }
+            else
+            {
+                auto slot = DeferredPipelines::Solid;
+                if (surface == SurfaceMode::OverlayBlend)
+                    slot = DeferredPipelines::Blend;
+                else if (surface == SurfaceMode::OverlayMultiply)
+                    slot = DeferredPipelines::Multiply;
+                else if (surface == SurfaceMode::Translucent)
+                    slot = DeferredPipelines::Translucent;
+                pipeline = m_deferredPipelines[layout].states[slot].Get();
+            }
         }
         if (boundPipeline != pipeline)
         {
@@ -4999,7 +4910,6 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     uint32_t boundHemi = 0;
     uint32_t boundTerrainSet = 0;
     float boundTerrainScale = 0.0f;
-    bool waterPass = false;
     const bool limitMaterialView = (viewMode == 1 || (viewMode >= 7 && viewMode <= 10) || viewMode >= 13) &&
         R1VisualSelection()[0] != UINT32_MAX;
     const auto bindMaterial = [&](uint32_t descriptor, uint32_t id, SurfaceMode surface,
@@ -5863,7 +5773,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     {
         const bool classic = draw.layout == 1;
         bindPipeline(draw.surface, classic ? 0u : 1u,
-                     classic ? m_pipelineState.Get() : m_pipelineUv24.Get());
+                     classic ? m_pipelineState.Get() : m_pipelineUv24.Get(), draw.transparency);
         submitStaticGeometry(draw, IsOverlay(draw.surface) ? kWallmarkClipShift : 0.0f);
         traceStaticDraw(draw, VisualTraceState::Submitted);
         CountSurfaceDraw(stats.surfaces, draw.surface);
@@ -5876,7 +5786,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     const auto drawMesh = [&](const AuxMesh& mesh, uint32_t id, SurfaceMode surface,
                               uint32_t offset, uint32_t count, ID3D12PipelineState* regular, float skyHemi = 0.0f)
     {
-        bindPipeline(surface, 2, regular);
+        bindPipeline(surface, 2, regular, mesh.transparency);
         submitAuxGeometry(mesh, id, surface, offset, count, regular == m_pipelineDetail.Get(), skyHemi);
         CountSurfaceDraw(auxStats.surfaces, surface);
     };
@@ -6220,6 +6130,8 @@ void GameDx12StaticScene12::ReleaseGpu()
     m_pipelineSkeletal.Reset();
     m_pipelineDetail.Reset();
     m_pipelinePuddle.Reset();
+    for (auto& pipeline : m_waterPipelines)
+        pipeline.Reset();
     m_puddles.clear();
     m_deferredPipelines = {};
     m_pipelineState.Reset();
@@ -6274,6 +6186,8 @@ void GameDx12StaticScene12::QuarantineGpu() noexcept
     m_pipelineSkeletal.Detach();
     m_pipelineDetail.Detach();
     m_pipelinePuddle.Detach();
+    for (auto& pipeline : m_waterPipelines)
+        pipeline.Detach();
     m_puddles.clear();
     m_sunShadow.Detach();
     m_sunShadowDsv.Detach();

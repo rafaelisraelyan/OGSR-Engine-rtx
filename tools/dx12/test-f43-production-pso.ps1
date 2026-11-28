@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [switch]$Warp,
@@ -23,7 +23,7 @@ if ($SceneRef) {
     $scene = (git -C $root show "${SceneRef}:ogsr_engine/xr_3da/GameDx12StaticScene.cpp") -join "`n"
     if ($LASTEXITCODE) { throw 'git show failed' }
 } else {
-    $scene = Get-Content -LiteralPath "$engine/GameDx12StaticScene.cpp" -Raw
+    $scene = [System.IO.File]::ReadAllText("$engine/GameDx12StaticScene.cpp", [System.Text.Encoding]::UTF8)
 }
 if ($ReproduceConstantLocal) {
     $from = 'return ContinuousLocalFilter(coords, gradient, address, (int)clamp(LocalFilterRadius, 1u, 3u));'
@@ -53,7 +53,7 @@ $definitions = @(
     Read-Production '(?s)bool GameDx12StaticScene12::Fail\(.*?(?=void GameDx12StaticScene12::BuildShadowCasterTrees)'
     Read-Production '(?s)bool GameDx12StaticScene12::CreatePipeline\(.*?(?=bool GameDx12StaticScene12::CreateFrameConstants)'
 )
-(@('namespace {') + $declarations + @('}') + $definitions) |
+(@('#include "GameDx12WaterHlsl.h"', 'namespace {') + $declarations + @('}') + $definitions) |
     Set-Content -LiteralPath "$($out.FullName)/production-pso.inc" -Encoding utf8
 $cl = "$vc/bin/HostX64/x64/cl.exe"
 Push-Location $out.FullName

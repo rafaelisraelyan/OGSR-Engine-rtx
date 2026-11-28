@@ -229,7 +229,8 @@ struct GameDx12ProductionPsoProbe
             Msg("FAIL %s", reason.c_str());
             return false;
         }
-        if (!scene.m_shadowPageSampling || !scene.m_pipelinePuddle || !scene.m_sunShadowAuxPipeline)
+        if (!scene.m_shadowPageSampling || !scene.m_pipelinePuddle || !scene.m_sunShadowAuxPipeline ||
+            !scene.m_waterPipelines[0] || !scene.m_waterPipelines[1] || !scene.m_waterPipelines[2])
             return false;
         Msg("All production PSOs created; starting draw/readback");
         return DrawReadback(device, *scene.m_rootSignature.Get(), *scene.m_pipelineState.Get());

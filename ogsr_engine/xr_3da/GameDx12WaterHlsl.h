@@ -1,0 +1,283 @@
+#pragma once
+
+// Модуль HLSL-шейдера воды и луж для нативного DX12 (R04).
+// Вставляется после FrameCB, общих биндингов (t0..t5, b1, s0..s3), PSInput,
+// функций солнечных теней (SafeDirection..SunVisibility) и SampleBaseColor/ApplyAlphaTest/ToDisplay.
+// Не объявляет новые ресурсы и не меняет ABI; lifetime ресурсов остаётся у frame owner.
+namespace gamewater12
+{
+inline constexpr const char* kWaterPixelShaderHlsl = R"hlsl(
+float2 WaterUv(float2 uv, float2 position, float amplitude)
+{
+    // timers.z у R4/IX-Ray соответствует Device.fTimeGlobal / 10.
+    const float angle = WaterWeather.x * 0.1f +
+        dot(position, float2(0.2111f, 0.2333f) * amplitude);
+    return uv + amplitude * float2(sin(angle), cos(angle));
+}
+
+float3 ReconstructOpaqueWorld(float2 uv, float depth)
+{
+    const float4 clipPosition = float4(uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), depth, 1.0f);
+    const float4 world = mul(clipPosition, InverseViewProjection);
+    return world.xyz / max(world.w, 1.0e-6f);
+}
+
+struct OpaqueDepthSample
+{
+    float2 uv;
+    float depth;
+};
+
+OpaqueDepthSample ReadOpaqueDepth(float2 uv, float2 dimensions)
+{
+    const int2 pixel = clamp(int2(uv * dimensions), int2(0, 0), int2(dimensions) - 1);
+    OpaqueDepthSample sample;
+    sample.uv = (float2(pixel) + 0.5f) / dimensions;
+    sample.depth = OpaqueDepth.Load(int3(pixel, 0));
+    return sample;
+}
+
+// Мягкая 4-tap фильтрация крестом +-1.0 тексель подавляет 1-пиксельный алиасинг
+// контрастных теней листвы на дне и в SSR без мыла и без смены mip-уровней OpaqueColor.
+float3 SampleOpaqueColorFiltered(float2 uv, float2 dimensions)
+{
+    const float2 texel = 1.0f / max(dimensions, 1.0f);
+    const float2 clampedUv = clamp(uv, texel * 0.5f, 1.0f - texel * 0.5f);
+    const float3 center = OpaqueColor.SampleLevel(WallmarkSampler, clampedUv, 0).rgb;
+    const float3 left = OpaqueColor.SampleLevel(WallmarkSampler, clampedUv - float2(texel.x, 0.0f), 0).rgb;
+    const float3 right = OpaqueColor.SampleLevel(WallmarkSampler, clampedUv + float2(texel.x, 0.0f), 0).rgb;
+    const float3 down = OpaqueColor.SampleLevel(WallmarkSampler, clampedUv - float2(0.0f, texel.y), 0).rgb;
+    const float3 up = OpaqueColor.SampleLevel(WallmarkSampler, clampedUv + float2(0.0f, texel.y), 0).rgb;
+    return center * 0.5f + (left + right + down + up) * 0.125f;
+}
+
+// ssrState: 0 = skipped (fresnel/angle), 1 = miss (environment fallback), 2 = hit.
+float3 WaterReflection(float3 position, float3 normal, float3 direction, float2 dimensions, float fresnel,
+                       out float3 outSky, out uint outSsrState, out float outHitConfidence)
+{
+    // Отражение неба не модулируется прямой солнечной тенью: среда и прямая тень разделены по контракту.
+    const float3 weatherSky = max(0.0f, WaterSky.rgb);
+    outSky = weatherSky / max(1.0f, max(weatherSky.r, max(weatherSky.g, weatherSky.b))) *
+        lerp(0.55f, 1.0f, saturate(direction.y));
+    outSsrState = 0u;
+    outHitConfidence = 0.0f;
+    float3 reflected = outSky;
+    [branch]
+    if (fresnel >= 0.04f && direction.y >= -0.07f)
+    {
+        outSsrState = 1u;
+        const float3 origin = position + normal * 0.07f;
+        float prevT = 0.0f;
+        [loop]
+        for (uint step = 1; step <= 8; ++step)
+        {
+            const float curT = 0.22f * step * step;
+            const float3 rayPoint = origin + direction * curT;
+            const float4 clipPoint = mul(float4(rayPoint, 1.0f), ViewProjection);
+            if (clipPoint.w <= 0.0f)
+                break;
+            const float3 ndc = clipPoint.xyz / clipPoint.w;
+            const float2 uv = ndc.xy * float2(0.5f, -0.5f) + 0.5f;
+            if (any(uv <= 0.0f) || any(uv >= 1.0f) || ndc.z <= 0.0f || ndc.z >= 1.0f)
+                break;
+            const OpaqueDepthSample opaque = ReadOpaqueDepth(uv, dimensions);
+            if (opaque.depth >= 1.0f || ndc.z < opaque.depth)
+            {
+                prevT = curT;
+                continue;
+            }
+            const float3 offset = ReconstructOpaqueWorld(opaque.uv, opaque.depth) - origin;
+            const float alongRay = dot(offset, direction);
+            if (alongRay <= 0.15f)
+            {
+                prevT = curT;
+                continue;
+            }
+            const float3 offRay = offset - direction * alongRay;
+            const float tolerance = 0.08f + 0.14f * step;
+            if (dot(offRay, offRay) < tolerance * tolerance && alongRay <= curT + tolerance)
+            {
+                // 3 шага бинарного уточнения между prevT и curT стабилизируют точку попадания.
+                float lowT = prevT;
+                float highT = curT;
+                OpaqueDepthSample refinedOpaque = opaque;
+                [unroll]
+                for (uint refine = 0; refine < 3; ++refine)
+                {
+                    const float midT = 0.5f * (lowT + highT);
+                    const float3 midPoint = origin + direction * midT;
+                    const float4 midClip = mul(float4(midPoint, 1.0f), ViewProjection);
+                    bool midHit = false;
+                    OpaqueDepthSample midOpaque = refinedOpaque;
+                    if (midClip.w > 0.0f)
+                    {
+                        const float3 midNdc = midClip.xyz / midClip.w;
+                        const float2 midUv = midNdc.xy * float2(0.5f, -0.5f) + 0.5f;
+                        if (all(midUv > 0.0f) && all(midUv < 1.0f) && midNdc.z > 0.0f && midNdc.z < 1.0f)
+                        {
+                            midOpaque = ReadOpaqueDepth(midUv, dimensions);
+                            if (midOpaque.depth < 1.0f && midNdc.z >= midOpaque.depth)
+                            {
+                                const float3 midOffset = ReconstructOpaqueWorld(midOpaque.uv, midOpaque.depth) - origin;
+                                const float midAlong = dot(midOffset, direction);
+                                const float3 midOff = midOffset - direction * midAlong;
+                                if (midAlong > 0.15f && dot(midOff, midOff) < tolerance * tolerance && midAlong <= midT + tolerance)
+                                    midHit = true;
+                            }
+                        }
+                    }
+                    if (midHit)
+                    {
+                        highT = midT;
+                        refinedOpaque = midOpaque;
+                    }
+                    else
+                    {
+                        lowT = midT;
+                    }
+                }
+                const float2 edge = min(refinedOpaque.uv, 1.0f - refinedOpaque.uv);
+                const float confidence = saturate(min(edge.x, edge.y) * 10.0f) * (1.0f - step / 9.0f);
+                reflected = lerp(outSky, SampleOpaqueColorFiltered(refinedOpaque.uv, dimensions), confidence);
+                outSsrState = 2u;
+                outHitConfidence = confidence;
+                break;
+            }
+            if (LegacyWaterSsr != 0)
+                break;
+            prevT = curT;
+        }
+    }
+    return reflected;
+}
+
+float4 ShadeWater(PSInput input, float4 baseColor)
+{
+    uint width, height;
+    OpaqueDepth.GetDimensions(width, height);
+    const float2 dimensions = max(float2(width, height), 1.0f);
+    const float2 screenUv = input.position.xy / dimensions;
+
+    // Для солнечных и локальных теней используем строго невозмущённую геометрическую нормаль и плоский
+    // градиент поверхности: волновая нормаль не должна искажать SunNormalOffset / ReceiverGradient.
+    const float3 groundNormal = SafeDirection(input.normal);
+    const float3 safeGround = dot(groundNormal, groundNormal) > 0.5f ? groundNormal : float3(0.0f, 1.0f, 0.0f);
+    const float3 planeNormal = SunPlaneNormal(ddx_fine(input.world), ddy_fine(input.world));
+    if (ViewMode == 47)
+        return float4(safeGround * 0.5f + 0.5f, 1.0f);
+
+    const float2 position = input.world.xz;
+    const float2 base = position * 0.3f;
+    const float2 drift = WaterWeather.yz * WaterWeather.x;
+    const float3 first = WaterNormal.Sample(BaseSampler, WaterUv(base, position, 0.15f) + drift).xyz;
+    const float3 second = WaterNormal.Sample(BaseSampler, WaterUv(base * 1.1f, position, 0.55f) - drift * 0.4f).xyz;
+    // Масштабирование 0.5 устраняет удвоение амплитуды при сложении двух карт нормалей.
+    float3 wave = (first + second - 1.0f) * 0.5f;
+    wave.z = max(abs(wave.z), 0.35f);
+    const float2 drop = sin(position * float2(17.0f, 21.0f) - WaterWeather.x * 5.0f);
+    const float rainAtten = 1.0f - smoothstep(12.0f, 45.0f, length(input.world - CameraPosition.xyz));
+    wave.xy += drop * (0.045f * WaterWeather.w * rainAtten);
+
+    const float3 axis = abs(safeGround.x) < 0.99f ? float3(-1.0f, 0.0f, 0.0f) : float3(0.0f, 0.0f, 1.0f);
+    const float3 tangent = SafeDirection(axis - safeGround * dot(axis, safeGround));
+    const float3 normal = SafeDirection(tangent * wave.x + cross(safeGround, tangent) * wave.y + safeGround * wave.z);
+    if (ViewMode == 11)
+        return float4(normal * 0.5f + 0.5f, 1.0f);
+
+    const bool waterLit = (TextureMode & 4u) == 0u && LightingFlags.x != 0u;
+    const float sunCosine = waterLit && LightingFlags.y != 0u
+        ? saturate(dot(groundNormal, -SunDirection.xyz))
+        : 0.0f;
+    const float sunVis = waterLit && LightingFlags.y != 0u && LightingFlags.w != 0u
+        ? SunVisibility(input.world, groundNormal, sunCosine, planeNormal)
+        : 1.0f;
+    if (ViewMode == 45 || ViewMode == 19)
+        return float4(sunVis.xxx, 1.0f);
+    if (ViewMode == 48)
+        return float4(DebugLocalShadow(input.world, safeGround, planeNormal, 5), 1.0f);
+
+    const float3 incident = SafeDirection(input.world - CameraPosition.xyz);
+    const float3 reflection = reflect(incident, normal);
+    const float fresnelBase = max(1.0f - saturate(dot(-incident, normal)), 0.0f);
+    const float fresnel = 0.02f + 0.98f * (fresnelBase * fresnelBase * fresnelBase * fresnelBase * fresnelBase);
+    float3 envSky = 0.0f;
+    uint ssrState = 0u;
+    float ssrConfidence = 0.0f;
+    const float3 reflected = WaterReflection(input.world, normal, reflection, dimensions, fresnel,
+        envSky, ssrState, ssrConfidence);
+    if (ViewMode == 12)
+        return float4(ToDisplay(reflected), 1.0f);
+    if (ViewMode == 49)
+        return ssrState == 2u ? float4(0.0f, ssrConfidence, 0.0f, 1.0f) :
+               (ssrState == 1u ? float4(1.0f, 0.0f, 0.0f, 1.0f) : float4(0.0f, 0.0f, 1.0f, 1.0f));
+    if (ViewMode == 50)
+        return float4(ToDisplay(envSky), 1.0f);
+
+    const bool puddle = (TextureMode & 256u) != 0u;
+    const OpaqueDepthSample opaque = ReadOpaqueDepth(screenUv, dimensions);
+    const float thickness = opaque.depth >= 1.0f ? 12.0f :
+        distance(ReconstructOpaqueWorld(opaque.uv, opaque.depth), input.world);
+    const float shore = saturate(thickness * (puddle ? 100.0f : 3.0f));
+    const float2 distortedUv = screenUv + wave.xy * (shore * (puddle ? 0.004f : 0.02f));
+    float refractionWeight = 0.0f;
+    if (all(distortedUv > 0.0f) && all(distortedUv < 1.0f))
+    {
+        const OpaqueDepthSample displaced = ReadOpaqueDepth(distortedUv, dimensions);
+        const float depthBehindWater = displaced.depth - input.position.z;
+        const float depthBehindSurface = displaced.depth - opaque.depth;
+        const float edgeMask = saturate(min(min(distortedUv.x, 1.0f - distortedUv.x),
+                                            min(distortedUv.y, 1.0f - distortedUv.y)) * 32.0f);
+        refractionWeight = smoothstep(0.0f, 0.0008f, depthBehindWater) *
+                           smoothstep(-0.0004f, 0.0002f, depthBehindSurface) *
+                           edgeMask;
+    }
+    const float2 refractionUv = lerp(screenUv, distortedUv, refractionWeight);
+    const float3 transmitted = SampleOpaqueColorFiltered(refractionUv, dimensions);
+    if (ViewMode == 46)
+        return float4(ToDisplay(transmitted), 1.0f);
+
+    const float turbidity = puddle ? 0.005f : 1.0f - exp(-0.55f * thickness);
+    const float3 baseWaterColor = lerp(float3(0.025f, 0.055f, 0.043f), baseColor.rgb,
+                                       saturate(baseColor.a) * 0.35f);
+    // Раздельные вклады: непрямое освещение (ambient + hemi) и прямое солнечное (SunVisibility).
+    // Не затемняем повторно уже освещённый OpaqueColor (transmitted).
+    const float3 ambientSky = max(0.0f, Ambient.rgb) + max(0.0f, HemiColor.rgb) * 0.35f;
+    const float3 localWater = waterLit
+        ? LocalLighting(safeGround, input.world, input.position.xy, planeNormal, false, true)
+        : 0.0f;
+    const float3 waterLight = waterLit
+        ? ambientSky + localWater + SunColor.rgb * (sunCosine * sunVis * 0.45f)
+        : float3(1.0f, 1.0f, 1.0f);
+    const float3 waterColor = baseWaterColor * waterLight;
+    const float3 refracted = lerp(transmitted, waterColor, turbidity);
+
+    // Прямой солнечный блик по уплощённой нормали подавляется в тени.
+    const float3 sunDir = SafeDirection(-SunDirection.xyz);
+    const float3 flatNormal = SafeDirection(float3(normal.x * 0.25f, max(normal.y, 0.25f), normal.z * 0.25f));
+    const float3 halfVec = SafeDirection(-incident + sunDir);
+    const float specAngle = saturate(dot(flatNormal, halfVec));
+    const float specTerm = specAngle > 1.0e-4f ? pow(specAngle, 96.0f) : 0.0f;
+    const float3 directSpecular = waterLit && LightingFlags.y != 0u && sunCosine > 0.0f
+        ? SunColor.rgb * (specTerm * 0.65f * sunVis)
+        : float3(0.0f, 0.0f, 0.0f);
+
+    const float edge = puddle ? saturate((1.0f - max(abs(input.uv.x), abs(input.uv.y))) * 18.0f) : 1.0f;
+    const float coverage = shore * edge * (puddle ? WaterSky.a : 1.0f);
+    const float3 composite = lerp(refracted, reflected, fresnel) + directSpecular;
+    [branch]
+    if (coverage >= 1.0f)
+        return float4(ToDisplay(composite), 1.0f);
+    const float3 original = OpaqueColor.SampleLevel(WallmarkSampler, screenUv, 0).rgb;
+    return float4(ToDisplay(lerp(original, composite, coverage)), 1.0f);
+}
+
+float4 waterMain(PSInput input) : SV_Target
+{
+    float4 baseColor = float4(0.72f, 0.72f, 0.76f, 1.0f);
+    if ((TextureMode & 1u) != 0u)
+        baseColor = SampleBaseColor(input.uv);
+    ApplyAlphaTest(baseColor.a);
+    return ShadeWater(input, baseColor);
+}
+)hlsl";
+}
