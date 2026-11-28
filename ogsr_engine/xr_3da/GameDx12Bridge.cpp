@@ -214,6 +214,28 @@ struct BridgeStateData
         uint64_t sceneCopies = 0;
         uint64_t commandLists = 0;
     } nativePerf;
+    struct PendingNativeFrame
+    {
+        bool valid = false;
+        bool sceneValid = false;
+        bool m23Valid = false;
+        bool flyCamera = false;
+        HRESULT beginHr = S_FALSE;
+        GameDx12NativeFrame12::Recording recording{};
+        std::chrono::steady_clock::time_point start{};
+        std::chrono::steady_clock::time_point begin{};
+        DirectX::XMFLOAT4X4 viewProjection{};
+        float position[3]{};
+        gamelight12::FrameSnapshot lighting{};
+        gamewater12::Frame water{};
+        double prepareMs = 0.0;
+        double lightCaptureMs = 0.0;
+        NativeSample sample{};
+        GameDx12NativeFrame12::PresentationConfig presConfig{};
+        Matrix4 fullTransform{};
+        std::string reason;
+        bool captureOk = false;
+    } pendingNative;
     uint64_t prePolicyStorageDenied = 0;
     uint64_t prePolicyRetrievalHidden = 0;
     uint32_t width = 0;
@@ -2364,10 +2386,11 @@ struct NativeMetricsWindow
     }
 };
 
-void RenderNativeFrame(BridgeStateData& state, const Matrix4& fullTransform)
+bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransform)
 {
+    state.pendingNative = {};
     if (state.nativeFailed || (state.staticSceneRequested && !state.staticSceneBound))
-        return;
+        return false;
     const GameDx12NativeFrame12::Owner owner{
         *state.device.Get(), *state.queue.Get(), *state.fence.Get(),
         state.fenceEvent, state.fenceValue};
@@ -2376,47 +2399,37 @@ void RenderNativeFrame(BridgeStateData& state, const Matrix4& fullTransform)
     {
         return std::chrono::duration<double, std::milli>(end - start).count();
     };
-    const auto start = FrameClock::now();
-    GameDx12NativeFrame12::Recording recording;
-    HRESULT hr = state.native.Begin(Device.m_hWnd, owner, recording);
-    const auto begin = FrameClock::now();
-    if (hr == S_FALSE)
-        return;
-    uint32_t draws = 0;
-    GameDx12FourVisual12::NativeTimings12 timings;
-    std::string reason;
-    bool sceneRecorded = false;
-    GameDx12StaticScene12::AuxStats auxDraws;
-    GameDx12StaticScene12::FrameStats12 sceneStats;
-    gamelight12::FrameSnapshot lighting;
-    BridgeStateData::NativeSample sample;
-    const bool sceneDetail = LightingDiagnosticOptions().sceneLog;
-    double prepareMs = 0.0, lightCaptureMs = 0.0;
-    if (SUCCEEDED(hr) && state.staticSceneBound && state.staticScene.IsLoaded() &&
+    auto& pending = state.pendingNative;
+    pending.start = FrameClock::now();
+    pending.beginHr = state.native.Begin(Device.m_hWnd, owner, pending.recording);
+    pending.begin = FrameClock::now();
+    if (pending.beginHr == S_FALSE)
+        return false;
+    pending.fullTransform = fullTransform;
+    pending.presConfig.vsync = psDeviceFlags.test(rsVSync) != 0;
+    pending.presConfig.allowTearing = true;
+    pending.presConfig.fpsLimit = IsMainMenuActive() ? 60u : Device.Paused() ? 60u : g_dwFPSlimit;
+
+    if (SUCCEEDED(pending.beginHr) && state.staticSceneBound && state.staticScene.IsLoaded() &&
         state.staticScene.LevelSession() == state.levelSession &&
         state.staticScene.LevelEpoch() == state.captureEpoch)
     {
-        DirectX::XMFLOAT4X4 viewProjection;
+        pending.sceneValid = true;
         Matrix4 flyTransform{};
-        float position[]{Device.vCameraPosition.x,
-                         Device.vCameraPosition.y,
-                         Device.vCameraPosition.z};
-        const bool flyCamera = FlyCameraMatrix(flyTransform, state.captureSequence, position);
-        if (flyCamera)
-        {
-            std::memcpy(&viewProjection, flyTransform.m, sizeof(viewProjection));
-        }
+        pending.position[0] = Device.vCameraPosition.x;
+        pending.position[1] = Device.vCameraPosition.y;
+        pending.position[2] = Device.vCameraPosition.z;
+        pending.flyCamera = FlyCameraMatrix(flyTransform, state.captureSequence, pending.position);
+        if (pending.flyCamera)
+            std::memcpy(&pending.viewProjection, flyTransform.m, sizeof(pending.viewProjection));
         else
+            std::memcpy(&pending.viewProjection, fullTransform.m, sizeof(pending.viewProjection));
+
+        if (pending.recording.width != state.width || pending.recording.height != state.height)
         {
-            std::memcpy(&viewProjection, fullTransform.m, sizeof(viewProjection));
-        }
-        if (recording.width != state.width || recording.height != state.height)
-        {
-            const float sourceAspect =
-                static_cast<float>(state.width) / state.height;
-            const float clientAspect =
-                static_cast<float>(recording.width) / recording.height;
-            for (auto& row : viewProjection.m)
+            const float sourceAspect = static_cast<float>(state.width) / state.height;
+            const float clientAspect = static_cast<float>(pending.recording.width) / pending.recording.height;
+            for (auto& row : pending.viewProjection.m)
                 row[0] *= sourceAspect / clientAspect;
         }
         try
@@ -2425,48 +2438,115 @@ void RenderNativeFrame(BridgeStateData& state, const Matrix4& fullTransform)
                 state.device.Get(), state.queue.Get(), state.fence.Get(), state.fenceEvent,
                 state.allocator.Get(), state.list.Get(), &state.fenceValue};
             const auto captureStart = state.native.Measuring() ? FrameClock::now() : FrameClock::time_point{};
-            lighting = CaptureLighting(state, viewProjection, position);
+            pending.lighting = CaptureLighting(state, pending.viewProjection, pending.position);
             if (state.native.Measuring())
-                lightCaptureMs = elapsed(captureStart, FrameClock::now());
-            if (!flyCamera)
+                pending.lightCaptureMs = elapsed(captureStart, FrameClock::now());
+            if (!pending.flyCamera)
                 CaptureNativeParticleDiagnostics(state.levelSession, state.captureEpoch);
-            const bool prepared = state.gameVisuals.Prepare(*g_pGameLevel, position, state.staticScene, upload, reason);
+            pending.water = CaptureWater();
+            pending.captureOk = state.gameVisuals.Prepare(*g_pGameLevel, pending.position, state.staticScene, upload, pending.reason);
             if (state.native.Measuring())
-                prepareMs = elapsed(begin, FrameClock::now());
-            if (!prepared ||
+            {
+                pending.prepareMs = elapsed(pending.begin, FrameClock::now());
+                pending.sample.camera = {pending.position[0], pending.position[1], pending.position[2]};
+                gamelight12::NormalizeDirection(pending.viewProjection._14, pending.viewProjection._24,
+                    pending.viewProjection._34, pending.sample.forward);
+                pending.sample.sunDirection = pending.lighting.sunDirection;
+                pending.sample.sunColor = pending.lighting.sunColor;
+                if (g_pGamePersistent)
+                {
+                    const auto& environment = g_pGamePersistent->Environment();
+                    pending.sample.timeOfDay = environment.GetRenderTimeOfDay();
+                    if (const char* weather = environment.GetWeather().c_str())
+                    {
+                        for (size_t i = 0; i + 1 < pending.sample.weather.size() && weather[i]; ++i)
+                            pending.sample.weather[i] = static_cast<unsigned char>(weather[i]) > ' ' ? weather[i] : '_';
+                    }
+                }
+                pending.sample.ambient = pending.lighting.ambient;
+                pending.sample.hemi = pending.lighting.hemi;
+                pending.sample.localCount = pending.lighting.localCount;
+                pending.sample.sun = pending.lighting.sunEnabled;
+                pending.sample.hemisphere = pending.lighting.hemiEnabled;
+            }
+        }
+        catch (...)
+        {
+            pending.captureOk = false;
+            pending.reason = "exception preparing the scene frame";
+        }
+    }
+    else if (SUCCEEDED(pending.beginHr) && !state.staticSceneRequested && state.m23Bound && state.m23.IsLoaded() &&
+        state.m23.LevelSession() == state.levelSession &&
+        state.m23.LevelEpoch() == state.captureEpoch)
+    {
+        pending.m23Valid = true;
+        std::memcpy(&pending.viewProjection, fullTransform.m, sizeof(pending.viewProjection));
+        if (pending.recording.width != state.width || pending.recording.height != state.height)
+        {
+            const float sourceAspect = static_cast<float>(state.width) / state.height;
+            const float clientAspect = static_cast<float>(pending.recording.width) / pending.recording.height;
+            for (auto& row : pending.viewProjection.m)
+                row[0] *= sourceAspect / clientAspect;
+        }
+        pending.position[0] = Device.vCameraPosition.x;
+        pending.position[1] = Device.vCameraPosition.y;
+        pending.position[2] = Device.vCameraPosition.z;
+    }
+
+    pending.valid = true;
+    return true;
+}
+
+void RenderPreparedNativeFrame(BridgeStateData& state)
+{
+    auto& pending = state.pendingNative;
+    if (!pending.valid)
+        return;
+    pending.valid = false;
+
+    const GameDx12NativeFrame12::Owner owner{
+        *state.device.Get(), *state.queue.Get(), *state.fence.Get(),
+        state.fenceEvent, state.fenceValue};
+    using FrameClock = std::chrono::steady_clock;
+    const auto elapsed = [](auto start, auto end)
+    {
+        return std::chrono::duration<double, std::milli>(end - start).count();
+    };
+    const auto start = pending.start;
+    const auto begin = pending.begin;
+    auto recording = pending.recording;
+    HRESULT hr = pending.beginHr;
+    uint32_t draws = 0;
+    GameDx12FourVisual12::NativeTimings12 timings;
+    std::string reason = std::move(pending.reason);
+    bool sceneRecorded = false;
+    GameDx12StaticScene12::AuxStats auxDraws;
+    GameDx12StaticScene12::FrameStats12 sceneStats;
+    const auto& lighting = pending.lighting;
+    auto& sample = pending.sample;
+    const bool sceneDetail = LightingDiagnosticOptions().sceneLog;
+    const double prepareMs = pending.prepareMs;
+    const double lightCaptureMs = pending.lightCaptureMs;
+
+    if (SUCCEEDED(hr) && pending.sceneValid)
+    {
+        try
+        {
+            if (!pending.captureOk ||
                 !state.staticScene.RecordNativeFrame(
-                    recording, owner, state.nativeMemoryAdapter.Get(), viewProjection, position, state.gameVisuals.Snapshot(),
-                    state.gameVisuals.ShadowDetailSource(),
-                    lighting, CaptureWater(), sceneStats, auxDraws, reason))
+                    recording, owner, state.nativeMemoryAdapter.Get(), pending.viewProjection, pending.position,
+                    state.gameVisuals.Snapshot(), state.gameVisuals.ShadowDetailSource(),
+                    lighting, pending.water, sceneStats, auxDraws, reason))
                 hr = E_FAIL;
             else
             {
                 sceneRecorded = true;
                 if (state.native.Measuring())
                 {
-                    sample.camera = {position[0], position[1], position[2]};
-                    gamelight12::NormalizeDirection(viewProjection._14, viewProjection._24,
-                        viewProjection._34, sample.forward);
-                    sample.sunDirection = lighting.sunDirection;
-                    sample.sunColor = lighting.sunColor;
-                    if (g_pGamePersistent)
-                    {
-                        const auto& environment = g_pGamePersistent->Environment();
-                        sample.timeOfDay = environment.GetRenderTimeOfDay();
-                        if (const char* weather = environment.GetWeather().c_str())
-                        {
-                            for (size_t i = 0; i + 1 < sample.weather.size() && weather[i]; ++i)
-                                sample.weather[i] = static_cast<unsigned char>(weather[i]) > ' ' ? weather[i] : '_';
-                        }
-                    }
-                    sample.ambient = lighting.ambient;
-                    sample.hemi = lighting.hemi;
                     sample.sunFilter = sceneStats.sunFilter;
                     sample.localRadius = sceneStats.localFilterRadius;
-                    sample.localCount = lighting.localCount;
                     sample.shadowMode = sceneStats.shadowMode;
-                    sample.sun = lighting.sunEnabled;
-                    sample.hemisphere = lighting.hemiEnabled;
                     sample.cache = sceneStats.cacheActive;
                     sample.clustered = sceneStats.clusteredActive;
                 }
@@ -2475,7 +2555,7 @@ void RenderNativeFrame(BridgeStateData& state, const Matrix4& fullTransform)
         catch (...)
         {
             hr = E_FAIL;
-            reason = "exception preparing the scene frame";
+            reason = "exception recording the scene frame";
         }
         if (sceneRecorded)
         {
@@ -2490,25 +2570,12 @@ void RenderNativeFrame(BridgeStateData& state, const Matrix4& fullTransform)
         if (FAILED(hr))
             state.native.Cancel();
     }
-    else if (SUCCEEDED(hr) && !state.staticSceneRequested && state.m23Bound && state.m23.IsLoaded() &&
-        state.m23.LevelSession() == state.levelSession &&
-        state.m23.LevelEpoch() == state.captureEpoch)
+    else if (SUCCEEDED(hr) && pending.m23Valid)
     {
-        DirectX::XMFLOAT4X4 viewProjection;
-        std::memcpy(&viewProjection, fullTransform.m, sizeof(viewProjection));
-        if (recording.width != state.width || recording.height != state.height)
-        {
-            const float sourceAspect = static_cast<float>(state.width) / state.height;
-            const float clientAspect = static_cast<float>(recording.width) / recording.height;
-            for (auto& row : viewProjection.m)
-                row[0] *= sourceAspect / clientAspect;
-        }
-        const float position[]{Device.vCameraPosition.x, Device.vCameraPosition.y,
-                               Device.vCameraPosition.z};
         try
         {
-            if (!state.m23.RecordNativeFrame(recording.list, recording.slot, viewProjection,
-                                             position, draws, timings, reason))
+            if (!state.m23.RecordNativeFrame(recording.list, recording.slot, pending.viewProjection,
+                                             pending.position, draws, timings, reason))
                 hr = E_FAIL;
         }
         catch (...)
@@ -2520,7 +2587,10 @@ void RenderNativeFrame(BridgeStateData& state, const Matrix4& fullTransform)
     }
     const auto presentStart = FrameClock::now();
     if (SUCCEEDED(hr))
+    {
+        state.native.SetPresentationConfig(pending.presConfig);
         hr = state.native.Present(owner, draws != 0 ? state.nativeScenePresents + 1 : 0);
+    }
     const auto presentEnd = FrameClock::now();
     if (FAILED(hr))
     {
@@ -3915,8 +3985,9 @@ void GameDx12Bridge_OnLevelTeardown()
         static_cast<unsigned long long>(state.captureEpoch));
 }
 
-void GameDx12Bridge_OnFrame()
+static void GameDx12Bridge_RunLegacyOrCapture(bool splitNative, bool& nativePrepared)
 {
+    nativePrepared = false;
     if (!EnsureOwnerThread("frame"))
         return;
     BridgeStateData& state = State();
@@ -3996,22 +4067,15 @@ void GameDx12Bridge_OnFrame()
     state.lastMatrixHash = hash;
     if (state.nativeRequested)
     {
-        RenderNativeFrame(state, fullTransform);
-
-    // F4.1-E: мир уже заспавнен (несколько кадров прошло), снимаем инвентарь
-    // динамики один раз на сессию уровня.
-    if (!state.dynamicInventoryLogged && state.nativeScenePresents >= 30)
-    {
-        state.dynamicInventoryLogged = true;
-        try
+        if (BeginNativeFrameCapture(state, fullTransform))
         {
-            LogDynamicObjectInventory();
+            if (splitNative)
+            {
+                nativePrepared = true;
+                return;
+            }
+            GameDx12Bridge_RenderPreparedFrame();
         }
-        catch (...)
-        {
-            Msg("ph_cmp: dyn summary objects=unavailable");
-        }
-    }
         return;
     }
     ++state.capturedFrames;
@@ -4342,6 +4406,44 @@ void GameDx12Bridge_OnFrame()
         }
         EvaluateInfoQueue("diagnostic");
     }
+}
+
+bool GameDx12Bridge_BeginFrameCapture()
+{
+    bool nativePrepared = false;
+    GameDx12Bridge_RunLegacyOrCapture(true, nativePrepared);
+    return nativePrepared;
+}
+
+void GameDx12Bridge_RenderPreparedFrame()
+{
+    if (!EnsureOwnerThread("frame"))
+        return;
+    BridgeStateData& state = State();
+    if (!state.pendingNative.valid)
+        return;
+    RenderPreparedNativeFrame(state);
+
+    // F4.1-E: мир уже заспавнен (несколько кадров прошло), снимаем инвентарь
+    // динамики один раз на сессию уровня.
+    if (!state.dynamicInventoryLogged && state.nativeScenePresents >= 30)
+    {
+        state.dynamicInventoryLogged = true;
+        try
+        {
+            LogDynamicObjectInventory();
+        }
+        catch (...)
+        {
+            Msg("ph_cmp: dyn summary objects=unavailable");
+        }
+    }
+}
+
+void GameDx12Bridge_OnFrame()
+{
+    bool unused = false;
+    GameDx12Bridge_RunLegacyOrCapture(false, unused);
 }
 
 bool GameDx12Bridge_RenderOffscreenDiagnostic(

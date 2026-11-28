@@ -6,6 +6,9 @@
 #include "GameDx12LevelDetails.h"
 #include "GameDx12StaticScene.h"
 
+#include <memory>
+
+class CObject;
 class IGame_Level;
 
 namespace gameaux12
@@ -14,6 +17,11 @@ namespace gameaux12
 class GameVisuals
 {
 public:
+    GameVisuals();
+    ~GameVisuals();
+    GameVisuals(GameVisuals&&) noexcept;
+    GameVisuals& operator=(GameVisuals&&) noexcept;
+
     bool Prepare(IGame_Level& level, const float eye[3], GameDx12StaticScene12& scene,
                  const GameDx12StaticSceneOwner12& owner, std::string& reason);
     void Reset();
@@ -40,6 +48,18 @@ private:
         std::unordered_map<std::string, uint32_t> rejections;
     };
 
+    struct HemiScratch;
+    struct CaptureItem
+    {
+        Fmatrix world;
+        uint32_t poseOffset = 0;
+        uint32_t boneCount = 0;
+        uint32_t rawBoneOffset = 0;
+        uint32_t firstMesh = 0;
+        uint32_t meshCount = 0;
+        uint32_t objectIndex = 0;
+    };
+
     bool LoadPending(IGame_Level& level, GameDx12StaticScene12& scene,
                      const GameDx12StaticSceneOwner12& owner, std::string& reason);
     void Capture(IGame_Level& level, const float eye[3]);
@@ -55,8 +75,15 @@ private:
     DetailStats m_detailStats;
     std::vector<std::vector<DetailInstance>> m_detailInstances;
     std::unordered_map<std::string, Model> m_models;
+    std::unordered_map<const void*, Model*> m_modelsByStr;
     std::vector<std::vector<BoneLocalBounds>> m_meshBoneBounds;
     std::vector<std::span<const BoneLocalBounds>> m_meshBoneBoundSpans;
+    std::unique_ptr<HemiScratch> m_hemiScratch;
+    std::vector<CaptureItem> m_captureItems;
+    std::vector<CObject*> m_capturedObjects;
+    std::vector<const void*> m_capturedVisualPtrs;
+    std::vector<Fmatrix> m_rawBones;
+    std::vector<uint8_t> m_captureValid;
     bool m_detailsAttempted = false;
     bool m_detailsLoaded = false;
     uint32_t m_discoveryFrames = 0;

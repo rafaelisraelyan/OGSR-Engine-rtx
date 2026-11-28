@@ -499,6 +499,7 @@
     <ClInclude Include="GameFont.h" />
     <ClInclude Include="MbHelpers.h" />
     <ClInclude Include="device.h" />
+    <ClInclude Include="EngineFrameTelemetry.h" />
     <ClInclude Include="Stats.h" />
     <ClInclude Include="WaveForm.h" />
     <ClInclude Include="tntQAVI.h" />
@@ -578,6 +579,7 @@
     <ClCompile Include="GameFont.cpp" />
     <ClCompile Include="MbHelpers.cpp" />
     <ClCompile Include="device.cpp" />
+    <ClCompile Include="EngineFrameTelemetry.cpp" />
     <ClCompile Include="Device_create.cpp" />
     <ClCompile Include="Device_destroy.cpp" />
     <ClCompile Include="Device_Initialize.cpp" />

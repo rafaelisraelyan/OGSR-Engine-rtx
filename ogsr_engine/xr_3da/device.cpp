@@ -14,6 +14,7 @@
 #include "xr_ioc_cmd.h"
 #include "../xrGame/ingame_editors/embedded_editor_main.h"
 #include "GameDx12Bridge.h"
+#include "EngineFrameTelemetry.h"
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_CAMERA_CAPTURE
 #include "GameCameraCaptureAdapter.h"
 #endif
@@ -216,6 +217,7 @@ struct _SoundRender : public pureFrame
 void CRenderDevice::on_idle()
 {
     is_editor_active = CImGuiEditor::Get().IsEditorShouldOpen();
+    bNativeDx12Viewport = GameDx12Bridge_UsesNativeViewport();
 
     if (!b_is_Ready)
     {
@@ -235,6 +237,11 @@ void CRenderDevice::on_idle()
 
     {
         ZoneScoped;
+        auto& frameTelemetry = ogsr_telemetry::EngineFrameTelemetry::Instance();
+        const bool telemetryEnabled = frameTelemetry.Enabled();
+        frameTelemetry.BeginFrame(dwFrame);
+        if (telemetryEnabled)
+            frameTelemetry.SetWin32MsgMs(m_lastWin32MsgMs);
 
 #ifdef LOG_SECOND_THREAD_STATS
         const auto FrameStartTime = std::chrono::high_resolution_clock::now();
@@ -247,14 +254,18 @@ void CRenderDevice::on_idle()
 
         if (is_editor_active)
         {
+            const ogsr_telemetry::ScopedTimerMs imguiTimer(telemetryEnabled);
             ImGui_ImplDX11_NewFrame(); // должно быть перед FrameMove
             ImGui_ImplWin32_NewFrame();
             ImGui::NewFrame();
+            frameTelemetry.SetImGuiNewFrameMs(imguiTimer.ElapsedMs());
         }
 
         // if (b_is_Active)
         {
+            const ogsr_telemetry::ScopedTimerMs fmTimer(telemetryEnabled);
             FrameMove();
+            frameTelemetry.SetFrameMoveMs(fmTimer.ElapsedMs());
         }
 
         if (!g_loading_events.empty()) // that is to avoid loading screen flickering
@@ -264,26 +275,41 @@ void CRenderDevice::on_idle()
             return;
         }
 
-        OnCameraUpdated(false);
+        {
+            const ogsr_telemetry::ScopedTimerMs camTimer(telemetryEnabled);
+            OnCameraUpdated(false);
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_CAMERA_CAPTURE
-        B2CameraCapture_OnCameraFrameReady();
+            B2CameraCapture_OnCameraFrameReady();
 #endif
-        GameDx12Bridge_OnFrame();
+            frameTelemetry.SetCameraUpdateMs(camTimer.ElapsedMs());
+        }
+
+        bool hasDx12Prepared = false;
+        {
+            const ogsr_telemetry::ScopedTimerMs dx12CapTimer(telemetryEnabled);
+            hasDx12Prepared = GameDx12Bridge_BeginFrameCapture();
+            frameTelemetry.SetDx12CaptureMs(dx12CapTimer.ElapsedMs());
+        }
 
         const auto SecondThreadStartTime = std::chrono::high_resolution_clock::now();
 
         // allow secondary thread to do its job
-        auto awaiter = TTAPI->submit([this] {
+        const ogsr_telemetry::ScopedTimerMs submitTimer(telemetryEnabled);
+        auto awaiter = TTAPI->submit([this, telemetryEnabled] {
             ZoneScoped;
 
             const auto SecondThreadTasksStartTime = std::chrono::high_resolution_clock::now();
 
+            const ogsr_telemetry::ScopedTimerMs soundTimer(telemetryEnabled);
             g_sound_update.OnFrame();
+            const double soundMs = soundTimer.ElapsedMs();
 
             // add_to_awaiters(TTAPI->submit([]() { g_sound_render.OnFrame(); }));
 
+            double seqParallelMs = 0.0;
             {
                 ZoneScopedN("seqParallel");
+                const ogsr_telemetry::ScopedTimerMs parTimer(telemetryEnabled);
 
                 auto size = seqParallel.size();
                 while (size > 0)
@@ -293,24 +319,46 @@ void CRenderDevice::on_idle()
 
                     size--;
                 }
+                seqParallelMs = parTimer.ElapsedMs();
             }
 
             if (g_pGameLevel && ps_lua_gc_method == gc_timeout)
             {
                 const auto GCTime = (SecondThreadFreeTimeLast.count() / 2.0) * 1000.0;
                 psLUA_GCTIMEOUT = std::max(psLUA_GCTIMEOUT_MIN, static_cast<int>(GCTime));
-                add_to_awaiters(TTAPI->submit([] { g_pGameLevel->script_gc(); }));
+                add_to_awaiters(TTAPI->submit([telemetryEnabled] {
+                    const ogsr_telemetry::ScopedTimerMs gcTimer(telemetryEnabled);
+                    g_pGameLevel->script_gc();
+                    ogsr_telemetry::EngineFrameTelemetry::Instance().SetTtapiLuaGcMs(gcTimer.ElapsedMs());
+                }));
             }
 
+            double seqFrameMtMs = 0.0;
             {
                 ZoneScopedN("seqFrameMT");
+                const ogsr_telemetry::ScopedTimerMs mtTimer(telemetryEnabled);
 
                 seqFrameMT.Process(rp_Frame); // only PHWorld and NetProcessor
+                seqFrameMtMs = mtTimer.ElapsedMs();
             }
 
             const auto SecondThreadTasksEndTime = std::chrono::high_resolution_clock::now();
             SecondThreadTasksElapsedTime = SecondThreadTasksEndTime - SecondThreadTasksStartTime;
+            if (telemetryEnabled)
+            {
+                const double totalWorkerMs = std::chrono::duration<double, std::milli>(SecondThreadTasksElapsedTime).count();
+                ogsr_telemetry::EngineFrameTelemetry::Instance().SetTtapiWorkerTimings(
+                    totalWorkerMs, soundMs, seqParallelMs, seqFrameMtMs);
+            }
         });
+        frameTelemetry.SetTtapiSubmitMs(submitTimer.ElapsedMs());
+
+        if (hasDx12Prepared)
+        {
+            const ogsr_telemetry::ScopedTimerMs dx12RenderTimer(telemetryEnabled);
+            GameDx12Bridge_RenderPreparedFrame();
+            frameTelemetry.SetDx12BridgeMs(dx12RenderTimer.ElapsedMs());
+        }
 
         Statistic->RenderTOTAL_Real.FrameStart();
         Statistic->RenderTOTAL_Real.Begin();
@@ -319,7 +367,11 @@ void CRenderDevice::on_idle()
         {
             ZoneScopedN("DoRender");
 
-            if (Begin())
+            const ogsr_telemetry::ScopedTimerMs beginTimer(telemetryEnabled);
+            const BOOL beginOk = Begin();
+            frameTelemetry.SetR4BeginMs(beginTimer.ElapsedMs());
+
+            if (beginOk)
             {
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_CAMERA_CAPTURE
                 B2CameraCapture_OnFrameRenderBeginSucceeded();
@@ -327,17 +379,23 @@ void CRenderDevice::on_idle()
                 if (!GameDx12Bridge_UsesNativeViewport())
                 {
                     ZoneScopedN("Render process");
+                    const ogsr_telemetry::ScopedTimerMs renderTimer(telemetryEnabled);
                     seqRender.Process(rp_Render);
+                    frameTelemetry.SetR4RenderMs(renderTimer.ElapsedMs());
                 }
 
                 if (is_editor_active || CImGuiEditor::Get().IsEditorShouldOpenOnNextFrame())
                 {
+                    const ogsr_telemetry::ScopedTimerMs capRtTimer(telemetryEnabled);
                     ::Render->CaptureMainRTTexture();
+                    frameTelemetry.SetR4CaptureRtMs(capRtTimer.ElapsedMs());
                 }
 
                 {
                     ZoneScopedN("DoRender End");
+                    const ogsr_telemetry::ScopedTimerMs endTimer(telemetryEnabled);
                     End();
+                    frameTelemetry.SetR4EndMs(endTimer.ElapsedMs());
                 }
             }
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_CAMERA_CAPTURE
@@ -365,6 +423,7 @@ void CRenderDevice::on_idle()
 
         {
             ZoneScopedN("WaitSecondThread");
+            const ogsr_telemetry::ScopedTimerMs waitTimer(telemetryEnabled);
 
             const auto SecondThreadEndTime = std::chrono::high_resolution_clock::now();
 
@@ -386,6 +445,7 @@ void CRenderDevice::on_idle()
 
             const std::chrono::duration<double, std::milli> SecondThreadElapsedTime = SecondThreadEndTime - SecondThreadStartTime;
             SecondThreadFreeTimeLast = SecondThreadElapsedTime - SecondThreadTasksElapsedTime;
+            frameTelemetry.SetTtapiWaitMs(waitTimer.ElapsedMs());
 
 #ifdef LOG_SECOND_THREAD_STATS
             if (show_stats && dwPrecacheFrame == 0)
@@ -396,9 +456,23 @@ void CRenderDevice::on_idle()
 #endif
         }
 
-        extern void LogD3D11DebugMessages();
-        LogD3D11DebugMessages();
+        {
+            const ogsr_telemetry::ScopedTimerMs dbgLogTimer(telemetryEnabled);
+            extern void LogD3D11DebugMessages();
+            LogD3D11DebugMessages();
+            frameTelemetry.SetD3D11DebugLogMs(dbgLogTimer.ElapsedMs());
+        }
 
+        frameTelemetry.EndFrame(dwPrecacheFrame != 0);
+        if (frameTelemetry.ShouldBenchmarkQuit())
+        {
+            static bool s_quitSent = false;
+            if (!s_quitSent && Console)
+            {
+                s_quitSent = true;
+                Console->Execute("quit");
+            }
+        }
         FrameMark;
     }
 
@@ -409,9 +483,11 @@ void CRenderDevice::on_idle()
 void CRenderDevice::message_loop()
 {
     MSG msg{};
+    auto& telemetry = ogsr_telemetry::EngineFrameTelemetry::Instance();
 
     while (msg.message != WM_QUIT)
     {
+        const ogsr_telemetry::ScopedTimerMs msgTimer(telemetry.Enabled());
         // Разбираем всю очередь сообщений за кадр, а не по одному - иначе ввод (WM_MOUSEMOVE и т.п.) отстаёт на N кадров
         while (PeekMessage(&msg, nullptr, 0U, 0U, PM_REMOVE))
         {
@@ -421,6 +497,7 @@ void CRenderDevice::message_loop()
             if (msg.message == WM_QUIT)
                 break;
         }
+        m_lastWin32MsgMs = msgTimer.ElapsedMs();
 
         on_idle();
     }
@@ -475,6 +552,7 @@ void CRenderDevice::Run()
     g_bLoaded = TRUE;
 
     message_loop();
+    ogsr_telemetry::EngineFrameTelemetry::Instance().FlushSummaryAndReset();
 
     g_bLoaded = FALSE;
 

@@ -26,6 +26,8 @@
 void GameDx12Bridge_OnLevelReady(const char* levelName);
 void GameDx12Bridge_OnLevelTeardown();
 void GameDx12Bridge_OnFrame();
+bool GameDx12Bridge_BeginFrameCapture();
+void GameDx12Bridge_RenderPreparedFrame();
 void GameDx12Bridge_OnDeviceReset(uint32_t width, uint32_t height);
 void GameDx12Bridge_Shutdown();
 bool GameDx12Bridge_CreateNativeViewport();
@@ -61,6 +63,8 @@ bool GameDx12Bridge_RenderOffscreenDiagnostic(
 inline void GameDx12Bridge_OnLevelReady(const char*) {}
 inline void GameDx12Bridge_OnLevelTeardown() {}
 inline void GameDx12Bridge_OnFrame() {}
+inline bool GameDx12Bridge_BeginFrameCapture() { return false; }
+inline void GameDx12Bridge_RenderPreparedFrame() {}
 inline void GameDx12Bridge_OnDeviceReset(uint32_t, uint32_t) {}
 inline void GameDx12Bridge_Shutdown() {}
 inline bool GameDx12Bridge_CreateNativeViewport() { return true; }

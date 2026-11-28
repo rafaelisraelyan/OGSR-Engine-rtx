@@ -5,6 +5,7 @@
 #include "GameDx12AuxGeometry.h"
 #include "GameDx12DetailGeometryPolicy.h"
 #include "GameDx12DetailShadowStreaming.h"
+#include "../xrCDB/xrXRC.h"
 
 #include <DirectXMath.h>
 
@@ -133,6 +134,7 @@ private:
         float scale;
         uint8_t model;
         float hemi;
+        DirectX::XMFLOAT4X4 unitWorld{};
     };
 
     struct CachedSlot
@@ -140,6 +142,8 @@ private:
         std::vector<Placement> placements;
         uint32_t noSurface = 0;
         uint32_t slopeRejected = 0;
+        float centerX = 0.f;
+        float centerZ = 0.f;
     };
 
     struct PlacementSettings
@@ -184,12 +188,14 @@ private:
     std::unordered_map<uint32_t, std::shared_ptr<const CachedSlot>> m_colorSlots;
     std::vector<PendingSlot> m_pending;
     std::vector<uint32_t> m_ready;
+    std::vector<const CachedSlot*> m_readySlots;
     size_t m_cachedPlacements = 0;
     PlacementSettings m_shadowSettings;
     std::unordered_map<uint32_t, std::shared_ptr<const CachedSlot>> m_shadowSlots;
     size_t m_shadowCachedBytes = 0;
     uint64_t m_shadowGeneration = 0;
     std::optional<DetailShadowCasterPolicy> m_shadowCasterPolicyOverride;
+    mutable xrXRC m_collider;
     mutable uint64_t m_decompressCount = 0;
 };
 } // namespace gameaux12

@@ -7,6 +7,7 @@
 #include "GameDx12ShadowViews.h"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <vector>
 #include <d3d12.h>
@@ -75,6 +76,14 @@ public:
         double resetMs = 0, closeMs = 0, executeMs = 0, signalMs = 0, presentMs = 0;
     };
 
+    struct PresentationConfig
+    {
+        bool vsync = true;
+        bool uncapped = false;
+        bool allowTearing = true;
+        uint32_t fpsLimit = 0;
+    };
+
     struct GpuTiming
     {
         uint64_t present = 0;
@@ -109,6 +118,9 @@ public:
     uint64_t PresentCount() const noexcept { return m_presentCount; }
     const GpuTiming& LastGpuTiming() const noexcept { return m_lastGpuTiming; }
     const CpuTiming& LastCpuTiming() const noexcept { return m_cpuTiming; }
+    void SetPresentationConfig(const PresentationConfig& config) noexcept { m_presentationConfig = config; }
+    bool TearingSupported() const noexcept { return m_tearingSupported; }
+    uint32_t RefreshHz() const noexcept { return m_refreshHz; }
     bool Measuring() const noexcept { return m_measureFrame; }
     void Release() noexcept;
     void Quarantine() noexcept;
@@ -192,6 +204,11 @@ private:
     bool m_unknown = false;
     bool m_measureFrame = false;
     bool m_measureShadowPhases = false;
+    bool m_tearingSupported = false;
+    UINT m_swapchainFlags = 0;
+    uint32_t m_refreshHz = 0;
+    PresentationConfig m_presentationConfig{};
+    std::chrono::steady_clock::time_point m_lastPresentTimestamp{};
 };
 
 #endif

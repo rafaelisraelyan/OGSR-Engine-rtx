@@ -56,6 +56,21 @@ HRESULT GameDx12NativeFrame12::Initialize(HWND window, IDXGIFactory2& factory,
     if (m_swapchain || m_unknown || !window || !GetClientRect(window, &rect) ||
         rect.right <= rect.left || rect.bottom <= rect.top)
         return E_INVALIDARG;
+    m_tearingSupported = false;
+    m_swapchainFlags = 0;
+    m_refreshHz = 0;
+    {
+        Microsoft::WRL::ComPtr<IDXGIFactory5> factory5;
+        BOOL allowTearing = FALSE;
+        if (SUCCEEDED(factory.QueryInterface(IID_PPV_ARGS(factory5.GetAddressOf()))) &&
+            SUCCEEDED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allowTearing, sizeof(allowTearing))) &&
+            allowTearing)
+        {
+            m_tearingSupported = true;
+            m_swapchainFlags = DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+        }
+    }
+
     DXGI_SWAP_CHAIN_DESC1 desc{};
     desc.Width = static_cast<UINT>(rect.right - rect.left);
     desc.Height = static_cast<UINT>(rect.bottom - rect.top);
@@ -66,10 +81,19 @@ HRESULT GameDx12NativeFrame12::Initialize(HWND window, IDXGIFactory2& factory,
     desc.Scaling = DXGI_SCALING_STRETCH;
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+    desc.Flags = m_swapchainFlags;
 
     Microsoft::WRL::ComPtr<IDXGISwapChain1> swapchain;
     HRESULT hr = factory.CreateSwapChainForHwnd(&owner.queue, window, &desc, nullptr,
                                                 nullptr, swapchain.GetAddressOf());
+    if (FAILED(hr) && m_swapchainFlags != 0)
+    {
+        m_tearingSupported = false;
+        m_swapchainFlags = 0;
+        desc.Flags = 0;
+        hr = factory.CreateSwapChainForHwnd(&owner.queue, window, &desc, nullptr,
+                                            nullptr, swapchain.GetAddressOf());
+    }
     if (FAILED(hr))
         return hr;
     hr = factory.MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER);
@@ -78,6 +102,23 @@ HRESULT GameDx12NativeFrame12::Initialize(HWND window, IDXGIFactory2& factory,
     hr = swapchain.As(&m_swapchain);
     if (FAILED(hr))
         return hr;
+
+    {
+        Microsoft::WRL::ComPtr<IDXGIOutput> output;
+        if (SUCCEEDED(m_swapchain->GetContainingOutput(output.GetAddressOf())) && output)
+        {
+            DXGI_OUTPUT_DESC outputDesc{};
+            if (SUCCEEDED(output->GetDesc(&outputDesc)))
+            {
+                DEVMODEW devMode{};
+                devMode.dmSize = sizeof(devMode);
+                if (EnumDisplaySettingsW(outputDesc.DeviceName, ENUM_CURRENT_SETTINGS, &devMode))
+                    m_refreshHz = devMode.dmDisplayFrequency;
+            }
+        }
+        Msg("ph_dx12_native: display_diagnostics tearing_supported=%d refresh_hz=%u size=%ux%u",
+            m_tearingSupported ? 1 : 0, m_refreshHz, desc.Width, desc.Height);
+    }
     D3D12_DESCRIPTOR_HEAP_DESC descriptors{};
     descriptors.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
     descriptors.NumDescriptors = kFrameCount;
@@ -265,7 +306,7 @@ HRESULT GameDx12NativeFrame12::Resize(const Owner& owner, uint32_t width, uint32
         slot.color.Reset();
         slot.opaqueColor.Reset();
     }
-    hr = m_swapchain->ResizeBuffers(kFrameCount, width, height, colorFormat, 0);
+    hr = m_swapchain->ResizeBuffers(kFrameCount, width, height, colorFormat, m_swapchainFlags);
     if (FAILED(hr))
         return hr;
     return CreateTargets(owner.device, width, height);
@@ -1078,9 +1119,55 @@ HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame)
             m_unknown = true;
             return E_UNEXPECTED;
         }
+    PresentationConfig effective = m_presentationConfig;
+    if (const char* envUncapped = std::getenv("OGSR_DX12_UNCAPPED"))
+        if (std::strcmp(envUncapped, "1") == 0)
+            effective.uncapped = true;
+    if (const char* envVsync = std::getenv("OGSR_DX12_VSYNC"))
+    {
+        if (std::strcmp(envVsync, "0") == 0)
+            effective.vsync = false;
+        else if (std::strcmp(envVsync, "1") == 0)
+            effective.vsync = true;
+    }
+    if (const char* envFps = std::getenv("OGSR_DX12_FPS_LIMIT"))
+    {
+        const unsigned long parsed = std::strtoul(envFps, nullptr, 10);
+        effective.fpsLimit = static_cast<uint32_t>(parsed);
+    }
+
+    if (!effective.uncapped && effective.fpsLimit > 0)
+    {
+        const auto nowTp = Clock::now();
+        if (m_lastPresentTimestamp != Clock::time_point{})
+        {
+            const int64_t targetUs = 1000000ll / static_cast<int64_t>(effective.fpsLimit);
+            const int64_t elapsedUs = std::chrono::duration_cast<std::chrono::microseconds>(nowTp - m_lastPresentTimestamp).count();
+            if (elapsedUs < targetUs)
+            {
+                const int64_t remainUs = targetUs - elapsedUs;
+                const int64_t sleepMs = remainUs / 1000ll;
+                if (sleepMs > 2ll)
+                    Sleep(static_cast<DWORD>(sleepMs - 2ll));
+                const auto spinEnd = m_lastPresentTimestamp + std::chrono::microseconds(targetUs);
+                while (Clock::now() < spinEnd)
+                    YieldProcessor();
+            }
+        }
+    }
+
+    BOOL fullscreen = FALSE;
+    (void)m_swapchain->GetFullscreenState(&fullscreen, nullptr);
+    const bool useVsync = effective.vsync && !effective.uncapped;
+    const UINT syncInterval = useVsync ? 1u : 0u;
+    const UINT presentFlags = (!useVsync && m_tearingSupported && effective.allowTearing && !fullscreen)
+        ? DXGI_PRESENT_ALLOW_TEARING
+        : 0u;
+
     const auto presenting = now();
-    const HRESULT hr = m_swapchain->Present(1, 0);
+    const HRESULT hr = m_swapchain->Present(syncInterval, presentFlags);
     m_cpuTiming.presentMs = ms(presenting, now());
+    m_lastPresentTimestamp = Clock::now();
     if (hr == S_OK)
     {
         ++m_presentCount;

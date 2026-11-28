@@ -46,13 +46,13 @@
 			copy /Y "..\bin\$(PlatformShortName)\LuaJIT.pdb" "$(OutDir)LuaJIT.pdb"
 		)
 
-		if not exist "$(OutDir)..\ogsr_engine\_LIB\Engine\$(Configuration)\$(Platform)\*.*" (
-			md "$(OutDir)..\ogsr_engine\_LIB\Engine\$(Configuration)\$(Platform)\"
+		if not exist "$(OutDir)..\ogsr_engine\_LIB\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\*.*" (
+			md "$(OutDir)..\ogsr_engine\_LIB\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\"
 		)
 
-		copy /Y "..\bin\$(PlatformShortName)\LuaJIT.lib" "$(OutDir)..\ogsr_engine\_LIB\Engine\$(Configuration)\$(Platform)\LuaJIT.lib"
+		copy /Y "..\bin\$(PlatformShortName)\LuaJIT.lib" "$(OutDir)..\ogsr_engine\_LIB\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\LuaJIT.lib"
 		if exist "..\bin\$(PlatformShortName)\LuaJIT.exp" (
-			copy /Y "..\bin\$(PlatformShortName)\LuaJIT.exp" "$(OutDir)..\ogsr_engine\_LIB\Engine\$(Configuration)\$(Platform)\LuaJIT.exp"
+			copy /Y "..\bin\$(PlatformShortName)\LuaJIT.exp" "$(OutDir)..\ogsr_engine\_LIB\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\LuaJIT.exp"
 		)
 	</NMakeBuildCommandLine>
     <NMakeReBuildCommandLine>
@@ -68,13 +68,13 @@
 			copy /Y "..\bin\$(PlatformShortName)\LuaJIT.pdb" "$(OutDir)LuaJIT.pdb"
 		)
 
-		if not exist "$(OutDir)..\ogsr_engine\_LIB\Engine\$(Configuration)\$(Platform)\*.*" (
-			md "$(OutDir)..\ogsr_engine\_LIB\Engine\$(Configuration)\$(Platform)\"
+		if not exist "$(OutDir)..\ogsr_engine\_LIB\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\*.*" (
+			md "$(OutDir)..\ogsr_engine\_LIB\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\"
 		)
 
-		copy /Y "..\bin\$(PlatformShortName)\LuaJIT.lib" "$(OutDir)..\ogsr_engine\_LIB\Engine\$(Configuration)\$(Platform)\LuaJIT.lib"
+		copy /Y "..\bin\$(PlatformShortName)\LuaJIT.lib" "$(OutDir)..\ogsr_engine\_LIB\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\LuaJIT.lib"
 		if exist "..\bin\$(PlatformShortName)\LuaJIT.exp" (
-			copy /Y "..\bin\$(PlatformShortName)\LuaJIT.exp" "$(OutDir)..\ogsr_engine\_LIB\Engine\$(Configuration)\$(Platform)\LuaJIT.exp"
+			copy /Y "..\bin\$(PlatformShortName)\LuaJIT.exp" "$(OutDir)..\ogsr_engine\_LIB\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\LuaJIT.exp"
 		)
 	</NMakeReBuildCommandLine>
     <NMakeCleanCommandLine>RD /S/Q ..\bin</NMakeCleanCommandLine>

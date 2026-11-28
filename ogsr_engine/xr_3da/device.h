@@ -37,6 +37,7 @@ public:
     u32 dwPrecacheFrame;
     BOOL b_is_Ready;
     BOOL b_is_Active;
+    bool bNativeDx12Viewport{};
 
 public:
     // Engine flow-control
@@ -226,6 +227,7 @@ public:
 
 private:
     std::chrono::duration<double, std::milli> SecondThreadTasksElapsedTime{}, SecondThreadFreeTimeLast{};
+    double m_lastWin32MsgMs{};
 
 public:
     ICF bool add_to_seq_parallel(const fastdelegate::FastDelegate<void()>& delegate)

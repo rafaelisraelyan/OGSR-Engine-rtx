@@ -285,6 +285,15 @@ DirectX::XMFLOAT4X4 DetailWorld(const float position[3], const float up[3], floa
     std::memcpy(world.m, rotation.m, sizeof(world.m));
     return world;
 }
+
+inline DirectX::XMFLOAT4X4 ScaleDetailWorld(const DirectX::XMFLOAT4X4& unitWorld, float scale) noexcept
+{
+    DirectX::XMFLOAT4X4 world = unitWorld;
+    world.m[0][0] *= scale; world.m[0][1] *= scale; world.m[0][2] *= scale;
+    world.m[1][0] *= scale; world.m[1][1] *= scale; world.m[1][2] *= scale;
+    world.m[2][0] *= scale; world.m[2][1] *= scale; world.m[2][2] *= scale;
+    return world;
+}
 } // namespace
 
 bool LevelDetails::Load(std::string& reason)
@@ -419,14 +428,16 @@ LevelDetails::CachedSlot LevelDetails::Decompress(uint32_t index, const Placemen
     const int32_t sz = static_cast<int32_t>(index / m_width) - m_offsetZ;
     const float xBase = static_cast<float>(sx) * DETAIL_SLOT_SIZE;
     const float zBase = static_cast<float>(sz) * DETAIL_SLOT_SIZE;
+    constexpr float halfSlot = DETAIL_SLOT_SIZE * 0.5f;
+    output.centerX = xBase + halfSlot;
+    output.centerZ = zBase + halfSlot;
     const float yBase = static_cast<float>(slot.yBase) * 0.2f - 200.f;
     const float yHeight = static_cast<float>(slot.yHeight) * 0.1f;
-    constexpr float halfSlot = DETAIL_SLOT_SIZE * 0.5f;
     const Fvector boxCenter{xBase + halfSlot, yBase + yHeight * 0.5f, zBase + halfSlot};
     const Fvector boxExtents{halfSlot + EPS_L, yHeight * 0.5f + EPS_L, halfSlot + EPS_L};
-    XRC.box_query(CDB::OPT_FULL_TEST, g_pGameLevel->ObjectSpace.GetStaticModel(), boxCenter, boxExtents);
-    CDB::RESULT* const surfaceHits = XRC.r_begin();
-    const size_t surfaceCount = XRC.r_count();
+    m_collider.box_query(CDB::OPT_FULL_TEST, g_pGameLevel->ObjectSpace.GetStaticModel(), boxCenter, boxExtents);
+    CDB::RESULT* const surfaceHits = m_collider.r_begin();
+    const size_t surfaceCount = m_collider.r_count();
 
     // Один и тот же слот сохраняет исходное распределение при возврате камеры.
     const uint32_t seed = (static_cast<uint32_t>(sx) * 73856093u) ^
@@ -497,8 +508,17 @@ LevelDetails::CachedSlot LevelDetails::Decompress(uint32_t index, const Placemen
             const auto& p = m_modelParameters[model];
             const float scale = std::lerp(p.minScale * 0.5f, p.maxScale * 0.9f, random()) * settings.scale;
             point.y -= nearest;
-            placements[placementCount++] = {{point.x, point.y, point.z}, {up.x, up.y, up.z},
-                random() * PI_MUL_2, scale, model, std::clamp(slot.hemi / 15.f, 0.05f, 1.f)};
+            const float yaw = random() * PI_MUL_2;
+            const float pos[3]{point.x, point.y, point.z};
+            const float upArr[3]{up.x, up.y, up.z};
+            placements[placementCount++] = {
+                {point.x, point.y, point.z},
+                {up.x, up.y, up.z},
+                yaw,
+                scale,
+                model,
+                std::clamp(slot.hemi / 15.f, 0.05f, 1.f),
+                DetailWorld(pos, upArr, yaw, 1.0f, settings.align)};
         }
     output.placements.assign(placements.begin(), placements.begin() + placementCount);
     return output;
@@ -900,6 +920,7 @@ void LevelDetails::Collect(const float eye[3],
     PruneSharedSlots();
 
     m_ready.clear();
+    m_readySlots.clear();
     m_pending.clear();
     for (int32_t z = zMin; z <= zMax; ++z)
         for (int32_t x = xMin; x <= xMax; ++x)
@@ -907,9 +928,9 @@ void LevelDetails::Collect(const float eye[3],
             const uint32_t index = static_cast<uint32_t>(z) * m_width + static_cast<uint32_t>(x);
             if (!m_slots[index].occupied)
                 continue;
-            if (m_colorSlots.contains(index))
+            if (const auto it = m_colorSlots.find(index); it != m_colorSlots.end())
             {
-                m_ready.push_back(index);
+                m_readySlots.push_back(it->second.get());
                 continue;
             }
 
@@ -936,18 +957,29 @@ void LevelDetails::Collect(const float eye[3],
         const uint32_t index = m_pending[loaded].index;
         auto slot = AcquireSlot(index, m_settings);
         m_cachedPlacements += slot->placements.size();
-        m_colorSlots.emplace(index, slot);
-        m_ready.push_back(index);
+        const auto [it, inserted] = m_colorSlots.emplace(index, std::move(slot));
+        m_readySlots.push_back(it->second.get());
     }
     stats.pendingSlots = static_cast<uint32_t>(m_pending.size() - loaded);
 
+    const float fadeSquared = lod.fade * lod.fade;
+    constexpr float halfSlot = DETAIL_SLOT_SIZE * 0.5f + 0.05f;
     size_t emitted = 0;
-    for (const uint32_t index : m_ready)
+    for (const CachedSlot* slotPtr : m_readySlots)
     {
-        const auto& slot = *m_colorSlots.at(index);
+        const auto& slot = *slotPtr;
         stats.noSurface += slot.noSurface;
         stats.slopeRejected += slot.slopeRejected;
         stats.eligible += static_cast<uint32_t>(slot.placements.size());
+
+        const float dxMin = (std::max)(0.0f, std::abs(eye[0] - slot.centerX) - halfSlot);
+        const float dzMin = (std::max)(0.0f, std::abs(eye[2] - slot.centerZ) - halfSlot);
+        if (dxMin * dxMin + dzMin * dzMin > fadeSquared)
+        {
+            stats.distanceCulled += static_cast<uint32_t>(slot.placements.size());
+            continue;
+        }
+
         for (const Placement& item : slot.placements)
         {
             const auto geometry = DetailGeometry(item.position, eye, item.scale, m_modelParameters[item.model].radius, lod);
@@ -974,7 +1006,7 @@ void LevelDetails::Collect(const float eye[3],
             }
 
             auto& instance = instances[item.model].emplace_back();
-            instance.world = DetailWorld(item.position, item.up, item.yaw, geometry.scale, settings.align);
+            instance.world = ScaleDetailWorld(item.unitWorld, geometry.scale);
             instance.terrainNormal = {item.up[0], item.up[1], item.up[2]};
             instance.hemi = item.hemi;
             ++emitted;
