@@ -18,8 +18,8 @@ CLevelGraph::CLevelGraph()
     string_path file_name;
     FS.update_path(file_name, "$level$", LEVEL_GRAPH_NAME);
     m_reader = FS.r_open(file_name);
-    R_ASSERT2(m_reader, "level.ai is missing");
-    R_ASSERT2(m_reader->length() >= sizeof(CHeader), "level.ai is truncated");
+    CHECK_OR_EXIT(m_reader, "level.ai is missing");
+    CHECK_OR_EXIT(m_reader->length() >= sizeof(CHeader), "level.ai is truncated");
 
     // m_header & data
     m_header = (CHeader*)m_reader->pointer();
