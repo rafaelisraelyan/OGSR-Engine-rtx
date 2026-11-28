@@ -38,9 +38,14 @@ int main(int argc, char** argv)
     const std::string directory = argv[2];
     const bool stream = std::strcmp(argv[3], "stream") == 0;
     const bool activity = std::strcmp(argv[4], "on") == 0;
-    if ((test != "indexed" && test != "fallback" && test != "missing" && test != "mutation" && test != "archive" && test != "fault1" && test != "fault2" && test != "fault3" && test != "fault1p" && test != "fault2p" && test != "fault3p" && test != "concurrent" && test != "reentrant") ||
+    if ((test != "indexed" && test != "fallback" && test != "missing" && test != "mutation" && test != "archive" && test != "fault1" && test != "fault2" && test != "fault3" && test != "fault1p" && test != "fault2p" && test != "fault3p" && test != "concurrent" && test != "reentrant" && test != "timeout") ||
         (std::strcmp(argv[3], "reader") && std::strcmp(argv[3], "stream")) ||
         (std::strcmp(argv[4], "on") && std::strcmp(argv[4], "off"))) return 64;
+    if (test == "timeout")
+    {
+        std::cout << "H1_OPEN_BEGIN timeout " << (stream ? "stream" : "reader") << " " << (activity ? "on" : "off") << std::endl;
+        for (;;) Sleep(1000);
+    }
     const std::string indexed = directory + "\\indexed.bin";
     const std::string late = directory + "\\late.bin";
     { std::ofstream file(indexed, std::ios::binary); file << "H1 fixture"; if (!file) return 65; }
