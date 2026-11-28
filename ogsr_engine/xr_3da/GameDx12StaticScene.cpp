@@ -1755,8 +1755,12 @@ float3 TerrainAlbedo(float3 baseLinear, float2 uv, float3 world)
 R"(float4 main(PSInput input, bool frontFace : SV_IsFrontFace) : SV_Target
 {
     // Считаем производные плоскости до clip и ветвления на режимы материалов.
+    // Для skinned-персонажей (kSkinnedMaterial = 65536) гладкая деформируемая
+    // поверхность не является плоскостью, поэтому экранная производная не используется.
     const bool continuousSun = SunFilter >= 9u && SunFilter <= 11u;
-    const float3 correctedPlaneNormal = LocalShadowConfig.x != 0u || SunFilter == 4 || continuousSun || ViewMode == 24 || ViewMode == 30 ?
+    const bool useReceiverPlane = (TextureMode & 65536u) == 0 &&
+        (LocalShadowConfig.x != 0u || SunFilter == 4 || continuousSun || ViewMode == 24 || ViewMode == 30);
+    const float3 correctedPlaneNormal = useReceiverPlane ?
         SunPlaneNormal(ddx_fine(input.world), ddy_fine(input.world)) : 0.0f;
     const bool flipNormal = !frontFace && (TextureMode & 32) != 0;
     const float3 n = SafeDirection(flipNormal ? -input.normal : input.normal);
@@ -2638,13 +2642,18 @@ bool GameDx12StaticScene12::CreatePipeline(ID3D12Device* device,
         return Fail(reason, diagnostic);
     };
 
+    auto cutoutDesc = desc;
+    cutoutDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
     if (!create("static_classic", desc, m_pipelineState.GetAddressOf()) ||
+        !create("static_classic_cutout", cutoutDesc, m_pipelineClassicCutout.GetAddressOf()) ||
         !createDeferred("classic", m_deferredPipelines[0]) ||
         !createWater("water_classic", desc, m_waterPipelines[0].GetAddressOf()))
         return false;
 
     desc.InputLayout = kStaticInputLayouts[1];
+    cutoutDesc.InputLayout = kStaticInputLayouts[1];
     if (!create("static_uv24", desc, m_pipelineUv24.GetAddressOf()) ||
+        !create("static_uv24_cutout", cutoutDesc, m_pipelineUv24Cutout.GetAddressOf()) ||
         !createDeferred("uv24", m_deferredPipelines[1]) ||
         !createWater("water_uv24", desc, m_waterPipelines[1].GetAddressOf()))
         return false;
@@ -5003,7 +5012,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             (draw.terrainBaseHemi ? kTerrainBaseHemi : 0u) |
             (draw.layout == 3 ? kTreeMaterial : 0u);
         bindMaterial(draw.descriptor, draw.visualId, draw.surface, draw.wallmarkClamp, draw.transparency,
-            false, draw.vertexHemi, materialFlags, draw.traceSlot != UINT8_MAX);
+            IsCutout(draw.surface), draw.vertexHemi, materialFlags, draw.traceSlot != UINT8_MAX);
         list->IASetVertexBuffers(0, 1, &draw.vertexView);
         list->IASetIndexBuffer(&draw.indexView);
         list->DrawIndexedInstanced(draw.icount, 1, 0, 0, 0);
@@ -5012,7 +5021,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     const auto submitAuxGeometry = [&](const AuxMesh& mesh, uint32_t id, SurfaceMode surface,
                                        uint32_t offset, uint32_t count, bool twoSided,
                                        float skyHemi = 0.0f, const float* hemiCube = nullptr,
-                                       uint32_t hemiValidity = 0)
+                                       uint32_t hemiValidity = 0, bool skinned = false)
     {
         const bool hasHemiCube = !twoSided && hemiValidity != 0 && hemiCube != nullptr;
         const uint32_t drawConstants[8] = {
@@ -5026,9 +5035,10 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             hasHemiCube ? hemiValidity : 0u
         };
         list->SetGraphicsRoot32BitConstants(3, static_cast<UINT>(std::size(drawConstants)), drawConstants, 0);
-        const uint32_t hemiMode = twoSided
+        const uint32_t hemiMode = (twoSided
             ? (kVertexHemi | kDetailMaterial)
-            : (hasHemiCube || skyHemi > 0.0f ? kObjectSkyHemi : 0u);
+            : (hasHemiCube || skyHemi > 0.0f ? kObjectSkyHemi : 0u)) |
+            (skinned ? kSkinnedMaterial : 0u);
         bindMaterial(mesh.descriptor, id, surface, mesh.wallmarkClamp, mesh.transparency, false,
             twoSided, hemiMode);
         const bool waves = waterPass && gamewater12::WaterEnabled() &&
@@ -5807,8 +5817,11 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     const auto drawStatic = [&](const DrawSource12& draw)
     {
         const bool classic = draw.layout == 1;
-        bindPipeline(draw.surface, classic ? 0u : 1u,
-                     classic ? m_pipelineState.Get() : m_pipelineUv24.Get(), draw.transparency);
+        const bool cutout = IsCutout(draw.surface);
+        ID3D12PipelineState* regular = classic
+            ? (cutout && m_pipelineClassicCutout ? m_pipelineClassicCutout.Get() : m_pipelineState.Get())
+            : (cutout && m_pipelineUv24Cutout ? m_pipelineUv24Cutout.Get() : m_pipelineUv24.Get());
+        bindPipeline(draw.surface, classic ? 0u : 1u, regular, draw.transparency);
         submitStaticGeometry(draw, IsOverlay(draw.surface) ? kWallmarkClipShift : 0.0f);
         traceStaticDraw(draw, VisualTraceState::Submitted);
         CountSurfaceDraw(stats.surfaces, draw.surface);
@@ -5820,17 +5833,18 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     };
     const auto drawMesh = [&](const AuxMesh& mesh, uint32_t id, SurfaceMode surface,
                               uint32_t offset, uint32_t count, ID3D12PipelineState* regular,
-                              float skyHemi = 0.0f, const float* hemiCube = nullptr, uint32_t hemiValidity = 0)
+                              float skyHemi = 0.0f, const float* hemiCube = nullptr, uint32_t hemiValidity = 0,
+                              bool skinned = false)
     {
         bindPipeline(surface, 2, regular, mesh.transparency);
         submitAuxGeometry(mesh, id, surface, offset, count, regular == m_pipelineDetail.Get(),
-            skyHemi, hemiCube, hemiValidity);
+            skyHemi, hemiCube, hemiValidity, skinned);
         CountSurfaceDraw(auxStats.surfaces, surface);
     };
     const auto drawObjectPart = [&](const AuxMesh& mesh, const gameaux12::ObjectDraw& object)
     {
         drawMesh(mesh, object.id, mesh.surface, object.poseOffset, 1, m_pipelineSkeletal.Get(),
-            object.skyHemi, object.hemiCube, object.hemiValidity);
+            object.skyHemi, object.hemiCube, object.hemiValidity, object.skinned);
         if (traceAux && object.id == extras.traceId && m_auxTraceMessages < kMaxVisualTraceMessages)
         {
             const auto handle = static_cast<uint32_t>(&mesh - m_auxMeshes.data());
@@ -6165,6 +6179,8 @@ void GameDx12StaticScene12::ReleaseGpu()
     m_adaptiveShadows.reset();
     m_textureHeap.Reset();
     m_pipelineUv24.Reset();
+    m_pipelineUv24Cutout.Reset();
+    m_pipelineClassicCutout.Reset();
     m_pipelineSkeletal.Reset();
     m_pipelineDetail.Reset();
     m_pipelinePuddle.Reset();
@@ -6222,6 +6238,8 @@ void GameDx12StaticScene12::QuarantineGpu() noexcept
     for (auto& upload : m_detailShadowUploads) upload.Quarantine();
     m_frameTransformsMapped = nullptr;
     m_pipelineSkeletal.Detach();
+    m_pipelineClassicCutout.Detach();
+    m_pipelineUv24Cutout.Detach();
     m_pipelineDetail.Detach();
     m_pipelinePuddle.Detach();
     for (auto& pipeline : m_waterPipelines)
