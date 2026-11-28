@@ -7,7 +7,6 @@
 
 int psSkeletonUpdate = 32;
 
-#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 u64 CKinematics::RigidVisibleChildMask() const
 {
     u64 mask = 0;
@@ -22,7 +21,6 @@ u64 CKinematics::RigidVisibleChildMask() const
     }
     return mask;
 }
-#endif
 
 u16 CKinematics::LL_BoneID(const char* B) const
 {
