@@ -2,6 +2,7 @@
 
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 
+#include "GameDx12AnimatedBounds.h"
 #include "GameDx12LevelDetails.h"
 #include "GameDx12StaticScene.h"
 
@@ -54,6 +55,8 @@ private:
     DetailStats m_detailStats;
     std::vector<std::vector<DetailInstance>> m_detailInstances;
     std::unordered_map<std::string, Model> m_models;
+    std::vector<std::vector<BoneLocalBounds>> m_meshBoneBounds;
+    std::vector<std::span<const BoneLocalBounds>> m_meshBoneBoundSpans;
     bool m_detailsAttempted = false;
     bool m_detailsLoaded = false;
     uint32_t m_discoveryFrames = 0;

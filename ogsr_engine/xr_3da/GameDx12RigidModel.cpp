@@ -285,6 +285,19 @@ bool ReadVertexRecords(Bytes bytes, uint32_t count, uint32_t boneCount, Mesh& me
     return true;
 }
 
+void BuildBoneLocalBounds(uint32_t boneCount, Mesh& mesh)
+{
+    mesh.boneBounds.assign(boneCount, BoneLocalBounds{});
+    for (const auto& vertex : mesh.vertices)
+    {
+        for (size_t influence = 0; influence < std::size(vertex.bones); ++influence)
+        {
+            if (vertex.weights[influence] > 0.0f && vertex.bones[influence] < boneCount)
+                ExpandBoneLocalBounds(mesh.boneBounds[vertex.bones[influence]], vertex.position);
+        }
+    }
+}
+
 bool ReadVertices(Bytes bytes, uint32_t boneCount, Mesh& mesh, std::string& reason)
 {
     uint32_t format = 0;
@@ -293,30 +306,41 @@ bool ReadVertices(Bytes bytes, uint32_t boneCount, Mesh& mesh, std::string& reas
         return Fail(reason, "ogf_vertex_header");
     if (count == 0 || count > 65536)
         return Fail(reason, "ogf_vertex_bounds");
+    bool ok = false;
     switch (format)
     {
     case 1:
     case OGF_VERTEXFORMAT_FVF_1L:
-        return ReadVertexRecords<vertBoned1W>(bytes, count, boneCount, mesh, reason);
+        ok = ReadVertexRecords<vertBoned1W>(bytes, count, boneCount, mesh, reason);
+        break;
     case 2:
     case OGF_VERTEXFORMAT_FVF_2L:
         if (mesh.skinned)
-            return ReadVertexRecords<vertBoned2W>(bytes, count, boneCount, mesh, reason);
+            ok = ReadVertexRecords<vertBoned2W>(bytes, count, boneCount, mesh, reason);
+        else
+            return Fail(reason, "ogf_weighted_vertices");
         break;
     case 3:
     case OGF_VERTEXFORMAT_FVF_3L:
         if (mesh.skinned)
-            return ReadVertexRecords<vertBoned3W>(bytes, count, boneCount, mesh, reason);
+            ok = ReadVertexRecords<vertBoned3W>(bytes, count, boneCount, mesh, reason);
+        else
+            return Fail(reason, "ogf_weighted_vertices");
         break;
     case 4:
     case OGF_VERTEXFORMAT_FVF_4L:
         if (mesh.skinned)
-            return ReadVertexRecords<vertBoned4W>(bytes, count, boneCount, mesh, reason);
+            ok = ReadVertexRecords<vertBoned4W>(bytes, count, boneCount, mesh, reason);
+        else
+            return Fail(reason, "ogf_weighted_vertices");
         break;
     default:
         return Fail(reason, "ogf_vertex_format");
     }
-    return Fail(reason, "ogf_weighted_vertices");
+    if (!ok)
+        return false;
+    BuildBoneLocalBounds(boneCount, mesh);
+    return true;
 }
 
 bool ReadIndices(Bytes bytes, Mesh& mesh, std::string& reason)
@@ -429,8 +453,12 @@ bool ParseSkeletalModel(Bytes source, bool skinned, SkeletalModelSource& model, 
             !ReadVertices(chunks[OGF_VERTICES], boneCount, mesh, reason) ||
             !ReadIndices(chunks[OGF_INDICES], mesh, reason))
             return false;
-        if (header.type == MT_SKELETON_GEOMDEF_PM && !SelectHighestLod(chunks[OGF_SWIDATA], mesh, reason))
-            return false;
+        if (header.type == MT_SKELETON_GEOMDEF_PM)
+        {
+            if (!SelectHighestLod(chunks[OGF_SWIDATA], mesh, reason))
+                return false;
+            BuildBoneLocalBounds(boneCount, mesh);
+        }
         parsed.parts.push_back(std::move(part));
     }
     if (parsed.parts.empty())
