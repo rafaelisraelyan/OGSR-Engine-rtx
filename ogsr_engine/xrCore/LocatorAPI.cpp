@@ -157,9 +157,13 @@ void _register_open_file(T* _r, LPCSTR _fname)
 template <typename T>
 void _unregister_open_file(T* _r)
 {
+    if (!_r)
+        return;
+
     std::lock_guard guard(g_open_files_mutex);
     auto it = std::find_if(g_open_files.begin(), g_open_files.end(), eq_pointer<T>(_r));
-    VERIFY(it != g_open_files.end());
+    if (it == g_open_files.end())
+        return; // незарегистрированный/уже снятый reader: безопасно
     it->_reader = nullptr;
 }
 
@@ -1135,18 +1139,22 @@ IReader* CLocatorAPI::r_open(LPCSTR path, LPCSTR _fname) { return (r_open_impl<I
 
 void CLocatorAPI::r_close(IReader*& fs)
 {
-    if (m_Flags.test(flDumpFileActivity))
-        _unregister_open_file(fs);
+    // Реестр инвариантен относительно флага активности: если reader был
+    // зарегистрирован, запись снимается; если нет — операция безопасно пуста.
+    _unregister_open_file(fs);
 
     xr_delete(fs);
 }
 
 void CLocatorAPI::r_close(CStreamReader*& fs)
 {
-    if (m_Flags.test(flDumpFileActivity))
-        _unregister_open_file(fs);
+    _unregister_open_file(fs);
 
-    fs->close();
+    if (fs)
+    {
+        fs->close(); // close() освобождает объект (xr_delete внутри)
+        fs = nullptr;
+    }
 }
 
 IWriter* CLocatorAPI::w_open(LPCSTR path, LPCSTR _fname)

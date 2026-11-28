@@ -11,7 +11,11 @@
 IC CGameGraph::CGameGraph(const IReader& _stream)
 {
     IReader& stream = const_cast<IReader&>(_stream);
-    CHECK_OR_EXIT(stream.length() >= sizeof(CHeader), "game graph is truncated");
+    if (stream.length() < sizeof(CHeader))
+    {
+        CHECK_OR_EXIT(false, "game graph is truncated");
+        std::abort();
+    }
     m_header.load(&stream);
     ASSERT_XRAI_VERSION_MATCH(header().version(), "Game graph");
     Msg("CGameGraph load started...");
@@ -110,7 +114,11 @@ IC const GameGraph::LEVEL_MAP& GameGraph::CHeader::levels() const { return (m_le
 IC const GameGraph::SLevel& GameGraph::CHeader::level(const _LEVEL_ID& id) const
 {
     LEVEL_MAP::const_iterator I = levels().find(id);
-    CHECK_OR_EXIT(I != levels().end(), make_string("there is no specified level in the game graph : %d", id));
+    if (I == levels().end())
+    {
+        CHECK_OR_EXIT(false, make_string("there is no specified level in the game graph : %d", id));
+        std::abort();
+    }
     return ((*I).second);
 }
 
@@ -127,6 +135,7 @@ IC const GameGraph::SLevel& GameGraph::CHeader::level(LPCSTR level_name) const
     return (levels().begin()->second);
 #else
     CHECK_OR_EXIT(false, "There is no specified level in the game graph!");
+std::abort();
     NODEFAULT;
 #endif
 }
