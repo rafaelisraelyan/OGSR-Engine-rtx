@@ -203,6 +203,51 @@ Jupiter — вокзал с дверями, рельсы и вагоны, кар
 
 > **Инженерная спецификация из истории проекта — Один GR Job System и CPU preparation.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
 
+### F4-ARCH — OGSR RTX Unified Rendering Architecture (решение 2026-11-28; PLANNED)
+
+**Статус:** целевая архитектура согласована владельцем как направление развития, не как готовая реализация. [Tracker #50 — ARCH-0–ARCH-8](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/50). Первый шаг — read-only ARCH-0 и review архитектурного документа. Текущие F4.2–F4.5, R4 parity и ранее согласованное исключение F4.2-SKY сохраняют приоритет. Не прерывать R3 investigation; [#32](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/32), [#40](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/40), [#41](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/41) и P0 [#49](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/49) остаются отдельными задачами. Согласовать крупные изменения с будущим дизайном до интеграции; не считать их автоматически принятыми.
+
+**Цель:** перейти от реализации разрозненных эффектов к устойчивой графической платформе, сохраняя семантику X-Ray, оригинальный контент, DX11/R4 fallback и действующие GPU/CPU инварианты. Архитектурные правила закреплять в контрактах, ADR, коде и автоматических проверках, не только в промптах агентов.
+
+**Логический поток данных и исполнения (TO-BE, названия условны):**
+
+```text
+X-Ray Game Runtime (R4 semantics / original assets)
+    -> X-Ray Render Adapter (owner-thread capture, immutable snapshots)
+    -> Render Scene
+       Geometry / Material / Light Registry
+       Object Lighting / Environment State / Visibility & LOD
+    -> OGSR Render Pipeline (pass-specific techniques / draw packets)
+       Geometry / Shadows / Lighting / Vegetation / Water
+       Atmosphere & Clouds / Particles / Post / HUD & UI
+       Temporal / optional DXR
+    -> Minimal Render Graph (pass/resource dependency tracker)
+    -> NativeFrame + GR Job System
+    -> DX12 Backend (resources, descriptors, PSO, queues, fences)
+```
+
+Стрелки описывают логические границы, не буквальную последовательность каждого GPU-прохода; граф определяет реальные зависимости. Один game-owned device/queue/swapchain/frame lifecycle; render scene не читает изменяемые игровые объекты из worker jobs. Стабильные identity/generation, immutable snapshots, owner-thread capture, явные read/write dependencies, корректные resource states, fence-safe retirement. Не создавать второй Geometry Registry, NativeFrame, GR Job System или независимый игровой runtime для эффектов. Сохранить и сопоставить с новыми контрактами Adaptive Shadow Runtime, Shadow Content Cache и Clustered Lighting; переиспользовать работающие структуры вместо механической замены.
+
+**Логические области исходников:** Core/Backend (device, NativeFrame, resources/descriptors/PSO), Scene (registries, lighting, visibility), RenderGraph (pass declaration, dependency validation, execution), Features (отдельные графические модули), Integration/XRayAdapter, Shaders, Diagnostics, Tests. Это распределение ответственности, не указание массово переносить файлы или создавать новые классы с дублирующей функцией. ARCH-0 должен сопоставить его с фактическим деревом исходников.
+
+| Этап | Содержание | Гейт |
+|---|---|---|
+| **ARCH-0 — Audit & design** | Exact SHA prypiat и рабочих feature refs, AS-IS data flow, карта типов/владельцев, pass/resource matrix, R3 review, TO-BE design и incremental migration plan | Документ Unified Rendering Architecture + ADR proposal, ссылки на реальные файлы/функции, независимый design review и решение владельца; без production code |
+| **ARCH-1 — Render Scene** | Каноническое графическое представление static/rigid/skinned/details, geometry identity, snapshots, visibility/LOD | Нет второго registry; корректные lifetime/generation, R4 coverage и unload/reload |
+| **ARCH-2 — Materials** | Единая legacy-first семантика материалов, pass-specific techniques (opaque/cutout/blend, depth/shadow) | Согласованные material/texture/alpha contracts и R4 parity; не вводить новые PBR в обход F4 |
+| **ARCH-3 — Lighting** | Единый object/environment lighting: hemi, sun, local, shadows, входы потребителей | Согласованные данные для vegetation, NPC, world, water и прочих passes; targeted visual A/B |
+| **ARCH-4 — Modular passes** | Модульные geometry/shadow passes, pass packet builders и подготовка/запись через существующий GR | Детерминированные draw packets, parity, race/lifetime safety и измерения |
+| **ARCH-5 — Minimal Render Graph** | Центральный pass/resource dependency tracker: declared reads/writes, transitions, resource lifetime, validation, deterministic execution | Нет неявных опасных зависимостей, корректный GPU lifecycle; расширять граф только по доказанной необходимости |
+| **ARCH-6 — Render Inspector** | ImGui: фактические passes, CPU/GPU timing, размеры/состояния ресурсов, draw/caster counts, причины исключения, intermediate targets | Проверяемые данные настоящего кадра; диагностический режим не меняет production output |
+| **ARCH-7 — Regression infrastructure** | CI/preflight, unit/HLSL/affected Windows builds, WARP где применимо, hardware RTX production PSO/readback, visual regression | Независимые воспроизводимые результаты на exact SHA, включая негативные тесты; WARP не заменяет RTX |
+| **ARCH-8 — Integration & acceptance** | Интеграционные срезы, real Jupiter/Zaton gameplay, visual/performance/lifecycle regression, DX11 fallback | Независимое review, hardware evidence, визуальная приёмка владельца и отдельное решение о merge |
+
+**Порядок внедрения:** ARCH-0 — сначала инвентаризация, не переписывание рендерера. После design review дробить миграцию на небольшие проверяемые изменения и совмещать с действующими F4/GR/quality задачами, а не дублировать их. На ARCH-5 достаточно существующих очередей и явных зависимостей; async compute, memory aliasing и сложное scheduling — только по измеренным основаниям и отдельному решению. Полный R4→DX12 parity прежде новых PBR/RTX-эффектов; F4.2-SKY остаётся ранее утверждённым исключением.
+
+**Acceptance и организация:** Architecture Contract → GitHub Issue → implementation branch → независимое review → automated preflight → hardware gate → отдельно согласованная интеграция → visual acceptance владельцем. AGENTS.md, ADR, module contracts, CI/test manifest и ownership (CODEOWNERS при необходимости) должны согласованно отражать принятый дизайн. Постоянные эталонные сцены: interior (local lights/NPC), vegetation (hemi/alpha/casters), water (reflection/transparency), characters (skinning/object lighting), weather/sky; фиксировать камеру, погоду, время, ресурсы и конфигурацию. Для мерцания проверять последовательности кадров, не только скриншоты. Эталон не перезаписывать автоматически при регрессии. Игровой запуск и управление камерой требуют отдельного разрешения владельца. Code written / author PASS / independent review / hardware PASS / production approval — разные состояния.
+
+**Инженерные ориентиры:** [IX-Ray rendering](https://github.com/ixray-team/ixray-1.6-stcop/blob/f431540477ecc9f4216e28bde26e720a64222533/docs/engine/rendering.md) и [OpenXRay](https://github.com/OpenXRay/xray-16) — семантика X-Ray и фазозависимые материалы; [Unreal Mesh Drawing Pipeline](https://dev.epicgames.com/documentation/en-us/unreal-engine/mesh-drawing-pipeline-in-unreal-engine) и [RDG](https://dev.epicgames.com/documentation/en-us/unreal-engine/render-dependency-graph-in-unreal-engine) — scene representation/draw commands; [Frostbite FrameGraph](https://www.gdcvault.com/play/1024612/FrameGraph-Extensible-Rendering-Architecture-in) — зависимости проходов; [Unity Graphics](https://github.com/Unity-Technologies/Graphics) — модульность, diagnostics и visual tests. Control/Northlight и Metro Exodus EE остаются DXR-ориентирами раздела 7. Нормативные контракты API: [Microsoft D3D12](https://learn.microsoft.com/en-us/windows/win32/direct3d12/directx-12-programming-guide), [Resource Barriers](https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12), [Fence-based lifetime](https://learn.microsoft.com/en-us/windows/win32/direct3d12/fence-based-resource-management), [DXR specification](https://microsoft.github.io/DirectX-Specs/d3d/Raytracing.html). Внешние архитектуры — ориентиры, не прямой перенос чужого RHI/рендерера.
+
 #### F3.2 — GR Job System: сначала только DX12 (решение 2026-10-18)
 
 **Архитектурный статус:** GR Job System — самостоятельная библиотека уровня Engine Core
