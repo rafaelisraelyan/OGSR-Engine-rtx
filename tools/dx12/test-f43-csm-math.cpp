@@ -171,6 +171,47 @@ int main()
         Require(MakeSunPlan(Camera({0, 0, 0}, 2.85f, 0.7f, 42.0f), center, {0.01f, -1, 0}, 4, 2048, 160, limited),
             "wide FOV/vertical sun");
         Require(std::abs(limited.cascades[3].splitFar - 42.0f) < 0.005f, "physical far plane");
+        // При вертикальном солнце дальний горизонтальный отрезок лежит
+        // целиком в плоскости карты. Диагональ квадрата обязана его вместить.
+        SunPlan vertical;
+        const XMFLOAT3 overhead{0, -1, 0};
+        Require(MakeSunPlan(camera, origin, overhead, 3, 2048, 160, vertical, true), "vertical sun fit");
+        constexpr float ixWidth[] = {15.0f, 40.0f, 160.0f};
+        for (uint32_t i = 0; i < vertical.count; ++i)
+        {
+            const auto& c = vertical.cascades[i];
+            const float minWidth = 2.0f * std::tan(fov / 2) * c.splitFar * (16.0f / 9.0f) / std::sqrt(2.0f);
+            Require(minWidth > ixWidth[i], "IX-Ray fixed width comparison");
+            const float near = i == 0 ? c.splitNear : vertical.cascades[i - 1].blendStart;
+            for (const float depth : {near, c.splitFar})
+            {
+                const float halfHeight = std::tan(fov / 2) * depth;
+                for (const float x : {-1.0f, 1.0f})
+                    for (const float y : {-1.0f, 1.0f})
+                    {
+                        const auto receiver = XMVectorSet(eye.x + x * halfHeight * (16.0f / 9.0f),
+                            eye.y + y * halfHeight, eye.z + depth, 1.0f);
+                        const auto blocker = XMVectorAdd(receiver, XMVectorSet(0, 160.0f, 0, 0));
+                        Require(Covers(c, receiver) && Covers(c, blocker), "vertical receiver and blocker coverage");
+                    }
+            }
+            std::printf("density cascade=%u ix_width=%.2f required_min_width=%.2f ogsr_width=%.2f texel_m=%.5f\n",
+                i, ixWidth[i], minWidth, c.radius * 2.0f, c.texelWorld);
+        }
+        // Камера и frustum те же, меняется только направление солнца.
+        const auto nearPole = [](float y) { return XMFLOAT3{std::sqrt(1.0f - y*y), -y, 0.0f}; };
+        SunPlan poleBefore, poleAfter;
+        Require(MakeSunPlan(camera, origin, nearPole(.9499f), 3, 2048, 160, poleBefore, true) &&
+            MakeSunPlan(camera, origin, nearPole(.9501f), 3, 2048, 160, poleAfter, true), "sun-only threshold fixture");
+        const auto right = [](const SunPlan& plan)
+        {
+            const auto& m = plan.cascades[0].viewProjection;
+            return XMVector3Normalize(XMVectorSet(m._11, m._21, m._31, 0));
+        };
+        const float basisDot = XMVectorGetX(XMVector3Dot(right(poleBefore), right(poleAfter)));
+        Require(std::isfinite(basisDot) &&
+            poleBefore.cascades[0].texelWorld == poleAfter.cascades[0].texelWorld, "sun-only texel scale");
+        std::printf("sun-only basis y=.9499/.9501 right_dot=%.8f\n", basisDot);
         const float nan = std::numeric_limits<float>::quiet_NaN();
         Require(!MakeSunPlan(camera, origin, {nan, 0, 0}, 3, 2048, 160, limited) && limited.count == 0, "invalid sun");
         Require(!MakeSunPlan(camera, origin, {}, 3, 2048, 160, limited), "zero sun direction");

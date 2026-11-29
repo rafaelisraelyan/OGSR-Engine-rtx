@@ -730,9 +730,10 @@ struct ShadowInterpolants
 gamepso12::ShaderConfig SceneShaderConfig(bool pageTable)
 {
     const auto sunMode = SceneSunFilter();
+    const bool continuous = sunMode >= game_shadow12::FirstContinuousSunMode &&
+        sunMode <= game_shadow12::LastContinuousSunMode;
     return {gamelight12::LegacyDiagnosticLightScale,
-        sunMode < game_shadow12::FirstContinuousSunMode ? 0u :
-            sunMode - game_shadow12::FirstContinuousSunMode + 1u,
+        continuous ? sunMode - game_shadow12::FirstContinuousSunMode + 1u : 0u,
         SceneLocalFilterRadius(), pageTable};
 }
 
@@ -1128,18 +1129,24 @@ bool ProjectSunReceiver(float3 position, float3 normal, float cosine, uint slice
 // Orthographic receiver-plane correction: each comparison uses the depth
 // of the same geometric plane at the sampled texel center. The shading
 // normal is not a reliable plane normal on a smooth skinned surface.
-bool SunReceiverGradient(float3 planeNormal, uint slice, out float2 gradient)
+bool SunReceiverGradient(float3 planeNormal, uint slice, out float2 gradient, out float incidence)
 {
     gradient = 0.0f;
+    incidence = 0.0f;
     const float4x4 projection = SunShadowViewProjection[slice];
     const float3 x = float3(projection[0][0], projection[1][0], projection[2][0]);
     const float3 y = float3(projection[0][1], projection[1][1], projection[2][1]);
     const float3 z = float3(projection[0][2], projection[1][2], projection[2][2]);
     const float x2 = dot(x, x), y2 = dot(y, y), z2 = dot(z, z);
+    const float n2 = dot(planeNormal, planeNormal);
+    if (!all(isfinite(float4(x2, y2, z2, n2))) ||
+        min(x2, min(y2, z2)) <= 1.0e-12f || n2 <= 1.0e-12f)
+        return false;
     const float nz = dot(planeNormal, z);
-    // Near-grazing or degenerate planes use the existing comparison sampler.
-    if (min(x2, min(y2, z2)) <= 1.0e-12f ||
-        abs(nz) <= 0.1f * sqrt(z2))
+    incidence = abs(nz) * rsqrt(n2 * z2);
+    // Обратная проекция плоскости теряет обусловленность при n·z = 0.
+    // При cos <= 1/32 глубину за пределами центра больше не экстраполируем.
+    if (!isfinite(incidence) || incidence <= 1.0f / 32.0f)
         return false;
     gradient = (-z2 / nz) * float2(2.0f * dot(planeNormal, x) / x2,
                                   -2.0f * dot(planeNormal, y) / y2);
@@ -1171,26 +1178,45 @@ float SunPlaneVisibility(float2 uv, float compareDepth, float2 gradient, uint sl
 }
 
 )")
-    + game_shadow12::ContinuousSunFilterHlsl + R"(
+    + game_shadow12::ContinuousSunFilterHlsl + game_shadow12::IxRayPcf5Hlsl + R"(
+float SunContinuousVisibility(float2 uv, float compareDepth, float3 planeNormal, uint slice, int radius)
+{
+    float2 gradient;
+    float incidence;
+    if (!SunReceiverGradient(planeNormal, slice, gradient, incidence))
+    {
+        // Нулевую нормаль намеренно передаёт путь skinned. Сохраняем PCF без коррекции.
+        if (all(planeNormal == 0.0f))
+            return ContinuousSunFilter(uv, compareDepth, 0.0f, slice, radius);
+        return SunShadow.SampleCmpLevelZero(SunPointSampler, float3(uv, slice), compareDepth);
+    }
+    const float exactVisibility = ContinuousSunFilter(uv, compareDepth, gradient, slice, radius);
+    [branch]
+    if (incidence < 1.0f / 16.0f)
+    {
+        const float pointVisibility = SunShadow.SampleCmpLevelZero(SunPointSampler, float3(uv, slice), compareDepth);
+        return lerp(pointVisibility, exactVisibility, smoothstep(1.0f / 32.0f, 1.0f / 16.0f, incidence));
+    }
+    return exactVisibility;
+}
+
 float SunFilterVisibility(float3 coords, float3 planeNormal, uint slice)
 {
     const float2 uv = coords.xy;
     const float compareDepth = coords.z - SunDepthBias[slice];
-    float2 gradient = 0.0f;
 #if defined(OGSR_DX12_CONTINUOUS_SUN) && OGSR_DX12_CONTINUOUS_SUN > 0
-    if (!SunReceiverGradient(planeNormal, slice, gradient))
-        gradient = 0.0f;
-    return ContinuousSunFilter(uv, compareDepth, gradient, slice, OGSR_DX12_CONTINUOUS_SUN);
+    return SunContinuousVisibility(uv, compareDepth, planeNormal, slice, OGSR_DX12_CONTINUOUS_SUN);
 #else
 #if !defined(OGSR_DX12_CONTINUOUS_SUN)
     if (SunFilter >= 9u && SunFilter <= 11u)
-    {
-        if (!SunReceiverGradient(planeNormal, slice, gradient))
-            gradient = 0.0f;
-        return ContinuousSunFilter(uv, compareDepth, gradient, slice, (int)SunFilter - 8);
-    }
+        return SunContinuousVisibility(uv, compareDepth, planeNormal, slice, (int)SunFilter - 8);
 #endif
-    if ((SunFilter == 4 || SunFilter == 7) && SunReceiverGradient(planeNormal, slice, gradient))
+    if (SunFilter == 12u)
+        return IxRayPcf5(uv, compareDepth, slice);
+    float2 gradient;
+    float incidence;
+    if ((SunFilter == 4 || SunFilter == 7) &&
+        SunReceiverGradient(planeNormal, slice, gradient, incidence) && incidence > 0.1f)
         return SunPlaneVisibility(uv, compareDepth, gradient, slice);
     if (SunFilter == 1)
         return SunShadow.SampleCmpLevelZero(SunPointSampler, float3(uv, slice), compareDepth);
@@ -1328,7 +1354,8 @@ float3 DebugSun(uint mode, SunSelection selected, float3 planeNormal, float cosi
     if (mode == 30)
     {
         float2 gradient;
-        if (!SunReceiverGradient(planeNormal, slice, gradient))
+        float incidence;
+        if (!SunReceiverGradient(planeNormal, slice, gradient, incidence))
             return float3(1, 0, 1);
         return float3(saturate(0.5f + gradient * 0.25f), 0);
     }
@@ -1758,9 +1785,9 @@ R"(float4 main(PSInput input, bool frontFace : SV_IsFrontFace) : SV_Target
     // Считаем производные плоскости до clip и ветвления на режимы материалов.
     // Для skinned-персонажей (kSkinnedMaterial = 65536) гладкая деформируемая
     // поверхность не является плоскостью, поэтому экранная производная не используется.
-    const bool continuousSun = SunFilter >= 9u && SunFilter <= 11u;
+    const bool sharedSunProbe = SunFilter >= 9u && SunFilter <= 12u;
     const bool useReceiverPlane = (TextureMode & 65536u) == 0 &&
-        (LocalShadowConfig.x != 0u || SunFilter == 4 || continuousSun || ViewMode == 24 || ViewMode == 30);
+        (LocalShadowConfig.x != 0u || SunFilter == 4 || sharedSunProbe || ViewMode == 24 || ViewMode == 30);
     const float3 correctedPlaneNormal = useReceiverPlane ?
         SunPlaneNormal(ddx_fine(input.world), ddy_fine(input.world)) : 0.0f;
     const bool flipNormal = !frontFace && (TextureMode & 32) != 0;
@@ -1849,7 +1876,7 @@ R"(float4 main(PSInput input, bool frontFace : SV_IsFrontFace) : SV_Target
     const float sunCosine = LightingFlags.y != 0 ? saturate(dot(n, -SunDirection.xyz)) : 0.0f;
     // Geometric receiver plane, computed before the light-dependent branch.
     const float3 planeNormal = SunFilter == 7 ? SafeDirection(cross(ddx(input.world), ddy(input.world))) :
-        (SunFilter == 4 || continuousSun || ViewMode == 24 || ViewMode == 30 ? correctedPlaneNormal : 0.0f);
+        (SunFilter == 4 || sharedSunProbe || ViewMode == 24 || ViewMode == 30 ? correctedPlaneNormal : 0.0f);
     if (ViewMode == 19 || ViewMode == 20 || (ViewMode >= 26 && ViewMode <= 38))
         return float4(DebugSun(ViewMode, SelectSun(input.world, n, sunCosine), planeNormal, sunCosine), 1);
     if (ViewMode == 21)
@@ -2791,7 +2818,12 @@ bool GameDx12StaticScene12::CreateSunShadowPipeline(ID3D12Device* device, std::s
             scope, raster.DepthBias, raster.SlopeScaledDepthBias, raster.DepthBiasClamp);
     };
     if (SceneSunShadowsRequested())
+    {
         logBias("sun", overrideSunBias ? sunShadow.RasterizerState : shadow.RasterizerState);
+        if (SceneSunFilter() == game_shadow12::IxRayPcf5SunMode)
+            Msg("ph_dx12_csm_filter: mode=ixraypcf5 samples=9 comparison=less_equal "
+                "sampler=linear_white_border weights=1,3,4,3,1 normalization=144 receiver_bias=shared");
+    }
     if (SceneLocalShadowsRequested())
         logBias("local", shadow.RasterizerState);
     return true;

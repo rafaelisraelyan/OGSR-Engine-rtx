@@ -75,8 +75,9 @@ inline double Continuous(uint32_t slice, double u, double v, double z, int radiu
             for (int y = 0; y != 2; ++y) for (int x = 0; x != 2; ++x)
             {
                 const double cx = (bx + x + .5) / Size, cy = (by + y + .5) / Size;
+                const double compare = std::clamp(z + gx * (cx - u) + gy * (cy - v), 0.0, 1.0);
                 sum += (x ? fx : 1-fx) * (y ? fy : 1-fy) *
-                    (z + gx*(cx-u) + gy*(cy-v) <= Texel(slice,bx+x,by+y) ? 1.0 : 0.0);
+                    (compare <= Texel(slice,bx+x,by+y) ? 1.0 : 0.0);
             }
         }
     const int width = radius*2+1;

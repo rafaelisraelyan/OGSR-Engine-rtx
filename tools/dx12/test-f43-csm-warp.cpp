@@ -57,7 +57,7 @@ static bool continuousOnly = false;
 static uint32_t forcedRadius = 0;
 static bool continuousBanked = false;
 static bool legacyDiagnostic = false;
-enum class Mutation { None, ForceSunZero, SwapSun, ReverseCompare, WrongNext, DisableBlend, WrongLocal };
+enum class Mutation { None, ForceSunZero, SwapSun, ReverseCompare, WrongNext, DisableBlend, WrongLocal, ClampSolarPlane };
 const char* MutationName(Mutation m)
 {
     switch (m)
@@ -188,7 +188,8 @@ struct ShadowSamplingPass
     bool banked51 = false;
 
     ShadowSamplingPass(ID3D12Device& device, ID3D12Resource* sun, uint32_t sunSlices,
-        ID3D12Resource* local, uint32_t localSlices, Mutation mutation, bool pageTable = false, bool banked = false, ID3D12DescriptorHeap* sharedHeap = nullptr)
+        ID3D12Resource* local, uint32_t localSlices, Mutation mutation, bool pageTable = false, bool banked = false,
+        ID3D12DescriptorHeap* sharedHeap = nullptr, bool solarProbe = false)
         : srv(sharedHeap), banked51(banked)
     {
         const bool sm51 = pageTable || banked;
@@ -287,7 +288,34 @@ float4 probe(float4 pixel : SV_Position) : SV_Target
 }
 )";
         pixel.erase(std::remove(pixel.begin(),pixel.end(),'\r'),pixel.end());
-        if (pageTable)
+        if (solarProbe)
+        {
+            pixel.resize(pixel.find("float4 probe(float4 pixel"));
+            pixel += R"(
+float4 probe(float4 pixel : SV_Position) : SV_Target
+{
+    const uint row = (uint)pixel.y;
+    const float phase = pixel.x / 32.0f;
+    const float2 uv = float2((row == 2 ? 1024.0f : 1028.0f) + phase,
+                             (row == 0 ? 1016.5f : 1028.5f) + 0.5f * phase) / 2048.0f;
+    const float depth = 0.5f + 0.956584f * (uv.x - 0.5f);
+    float3 normal = normalize(float3(-0.478292f, 0, 1));
+    if (row == 3) normal = float3(1, 0, 1.0e-8f);
+    if (row == 4) normal = 0;
+    const float visibility = SunFilterVisibility(float3(uv, depth), normal, 0);
+    const float pointVisibility = SunShadow.SampleCmpLevelZero(SunPointSampler, float3(uv, 0), depth - SunDepthBias[0]);
+    return float4(visibility, pointVisibility, 0, 1);
+}
+)";
+            if (mutation == Mutation::ClampSolarPlane)
+                ReplaceOnce(pixel, "const float depth = saturate(compareDepth + dot(center - uv, gradient));", R"(
+const float maxGradient = max(0.75f, 32.0f / resolution);
+const float maxDelta = ((float)radius + 1.5f) * maxGradient / resolution;
+const float2 clipped = gradient * min(1.0f, maxGradient / max(length(gradient), 1.0e-20f));
+const float depth = compareDepth + clamp(dot(center - uv, clipped), -maxDelta, maxDelta);
+)");
+        }
+        else if (pageTable)
         {
             pixel.resize(pixel.find("float4 probe(float4 pixel"));
             pixel.insert(0, "#define OGSR_DX12_SHADOW_PAGE_TABLE 1\n");
@@ -319,12 +347,13 @@ float4 probe(float4 pixel : SV_Position) : SV_Target
             Mutate(pixel,mutation);
         if (banked)
             pixel.insert(0, "#define OGSR_DX12_SHADOW_PAGE_TABLE 1\n");
-        pixel.insert(0, "#define OGSR_DX12_CONTINUOUS_SUN " + std::to_string(forcedRadius) +
-                "\n#define OGSR_DX12_CONTINUOUS_LOCAL " + std::to_string(forcedRadius) + "\n");
+        if (!solarProbe)
+            pixel.insert(0, "#define OGSR_DX12_CONTINUOUS_SUN " + std::to_string(forcedRadius) +
+                    "\n#define OGSR_DX12_CONTINUOUS_LOCAL " + std::to_string(forcedRadius) + "\n");
         const auto vs = Compile(vertex, "vs", "vs_5_0");
         const auto ps = Compile(pixel.c_str(), "probe", sm51 ? "ps_5_1" : "ps_5_0",
             sm51 ? D3DCOMPILE_ENABLE_UNBOUNDED_DESCRIPTOR_TABLES : 0);
-        if (!pageTable && mutation == Mutation::None) VerifyFrameAbi(*ps.Get());
+        if (!solarProbe && !pageTable && mutation == Mutation::None) VerifyFrameAbi(*ps.Get());
 
         D3D12_DESCRIPTOR_RANGE ranges[2]{};
         ranges[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
@@ -463,6 +492,33 @@ float4 probe(float4 pixel : SV_Position) : SV_Target
         list.RSSetViewports(1, &viewport);
         list.RSSetScissorRects(1, &rect);
         list.OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+        list.DrawInstanced(3, 1, 0, 0);
+    }
+
+    void DrawSolar(ID3D12GraphicsCommandList& list, D3D12_CPU_DESCRIPTOR_HANDLE rtv, uint32_t filter)
+    {
+        SceneFrameConstants frame{};
+        DirectX::XMStoreFloat4x4(&frame.sunShadowViewProjection[0], DirectX::XMMatrixIdentity());
+        frame.sunShadowResolution = 2048;
+        frame.sunDepthBias[0] = .000015f * 191.9f / 505.0f;
+        frame.sunFilter = filter;
+        void* memory = nullptr;
+        const D3D12_RANGE noRead{};
+        Require(constants->Map(0, &noRead, &memory), "solar plane constants");
+        std::memcpy(memory, &frame, sizeof(frame));
+        constants->Unmap(0, nullptr);
+        ID3D12DescriptorHeap* heaps[] = {srv.Get()};
+        list.SetDescriptorHeaps(1, heaps);
+        list.SetPipelineState(pipeline.Get());
+        list.SetGraphicsRootSignature(root.Get());
+        list.SetGraphicsRootConstantBufferView(0, constants->GetGPUVirtualAddress());
+        list.SetGraphicsRootDescriptorTable(1, srv->GetGPUDescriptorHandleForHeapStart());
+        const D3D12_VIEWPORT viewport{0, 0, 32, 5, 0, 1};
+        const D3D12_RECT rect{0, 0, 32, 5};
+        list.RSSetViewports(1, &viewport);
+        list.RSSetScissorRects(1, &rect);
+        list.OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+        list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         list.DrawInstanced(3, 1, 0, 0);
     }
 
@@ -2746,6 +2802,212 @@ static void RunPresentLifecycle(HWND window, IDXGIFactory4& factory, const Frame
     std::puts("PASS: abandoned recording, cancel/retry, resize, minimize/restore, actual DXGI Present and shutdown");
 }
 
+void RunSolarPlane(HWND window, IDXGIFactory2& factory, const Frame::Owner& owner, bool r5, bool clampMutation)
+{
+    constexpr UINT size = 2048;
+    auto& device = owner.device;
+    Frame frame;
+    Require(frame.Initialize(window, factory, owner), "solar plane frame");
+    D3D12_RESOURCE_DESC desc{};
+    Require(game_shadow12::DescribeShadowPage({size, 6}, desc), "solar plane depth description");
+    desc.DepthOrArraySize = 1;
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    heap.CreationNodeMask = heap.VisibleNodeMask = 1;
+    D3D12_CLEAR_VALUE clear{};
+    clear.Format = DXGI_FORMAT_D32_FLOAT;
+    clear.DepthStencil.Depth = 1;
+    ComPtr<ID3D12Resource> shadow;
+    constexpr auto depthState = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+    constexpr auto sampleState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    constexpr auto copyState = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    Require(device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, depthState,
+        &clear, IID_PPV_ARGS(&shadow)), "solar plane texture");
+    const D3D12_DESCRIPTOR_HEAP_DESC dsvDesc{D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1};
+    ComPtr<ID3D12DescriptorHeap> dsv;
+    Require(device.CreateDescriptorHeap(&dsvDesc, IID_PPV_ARGS(&dsv)), "solar plane DSV");
+    const auto depthView = dsv->GetCPUDescriptorHandleForHeapStart();
+    D3D12_DEPTH_STENCIL_VIEW_DESC view{};
+    view.Format = DXGI_FORMAT_D32_FLOAT;
+    view.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DARRAY;
+    view.Texture2DArray.ArraySize = 1;
+    device.CreateDepthStencilView(shadow.Get(), &view, depthView);
+
+    constexpr char depthSource[] = "float4 vs(float3 p : POSITION) : SV_Position { return float4(p, 1); }";
+    const auto vertex = Compile(depthSource, "vs", "vs_5_0");
+    constexpr std::array<std::array<float, 2>, 6> corners{{
+        {0, 0}, {0, -1}, {1, 0}, {1, 0}, {0, -1}, {1, -1}}};
+    std::array<std::array<float, 3>, 12> vertices{};
+    for (size_t i = 0; i < corners.size(); ++i)
+    {
+        const float x = (2 * corners[i][0] - 1) * .125f;
+        vertices[i] = {x, (2 * corners[i][1] + 1) * .125f, .5f + .478292f * x};
+        const float blockerX = corners[i][0] * (32.0f / size);
+        vertices[i + corners.size()] = {blockerX, corners[i][1] * (32.0f / size),
+            .5f + .478292f * blockerX - .00014f};
+    }
+    game_shadow12::FrameStructuredUpload geometry;
+    Require(geometry.Write(device, std::span<const std::array<float, 3>>(vertices)), "solar test geometry");
+    const D3D12_VERTEX_BUFFER_VIEW vb{geometry.Address(), sizeof(vertices), sizeof(vertices.front())};
+    D3D12_ROOT_SIGNATURE_DESC rootDesc{};
+    rootDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+    ComPtr<ID3DBlob> signature;
+    Require(D3D12SerializeRootSignature(&rootDesc, D3D_ROOT_SIGNATURE_VERSION_1, &signature, nullptr), "solar depth signature");
+    ComPtr<ID3D12RootSignature> depthRoot;
+    Require(device.CreateRootSignature(0, signature->GetBufferPointer(), signature->GetBufferSize(),
+        IID_PPV_ARGS(&depthRoot)), "solar depth root");
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
+    pso.pRootSignature = depthRoot.Get();
+    pso.VS = {vertex->GetBufferPointer(), vertex->GetBufferSize()};
+    const D3D12_INPUT_ELEMENT_DESC position{"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0,
+        D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0};
+    pso.InputLayout = {&position, 1};
+    pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    pso.RasterizerState.DepthClipEnable = TRUE;
+    pso.RasterizerState.DepthBias = 8;
+    pso.RasterizerState.SlopeScaledDepthBias = 0.85f;
+    pso.RasterizerState.DepthBiasClamp = 0.00004f;
+    pso.DepthStencilState.DepthEnable = TRUE;
+    pso.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+    pso.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+    pso.SampleMask = UINT_MAX;
+    pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    pso.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+    pso.SampleDesc.Count = 1;
+    ComPtr<ID3D12PipelineState> depthPso;
+    Require(device.CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&depthPso)), "solar depth PSO");
+    ShadowSamplingPass sampling(device, shadow.Get(), 1, nullptr, 1,
+        clampMutation ? Mutation::ClampSolarPlane : Mutation::None,
+        false, false, nullptr, true);
+    Readback depths(device, desc, 1);
+    const D3D12_QUERY_HEAP_DESC queryDesc{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, 2};
+    ComPtr<ID3D12QueryHeap> clockQueries;
+    Require(device.CreateQueryHeap(&queryDesc, IID_PPV_ARGS(&clockQueries)), "solar timestamps");
+    UINT64 frequency = 0;
+    Require(owner.queue.GetTimestampFrequency(&frequency), "solar timestamp frequency");
+    Check(frequency != 0, "timestamp frequency");
+    D3D12_RESOURCE_DESC timeBufferDesc{};
+    timeBufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    timeBufferDesc.Width = 2 * sizeof(UINT64);
+    timeBufferDesc.Height = timeBufferDesc.DepthOrArraySize = timeBufferDesc.MipLevels = timeBufferDesc.SampleDesc.Count = 1;
+    timeBufferDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    heap.Type = D3D12_HEAP_TYPE_READBACK;
+    ComPtr<ID3D12Resource> timeBuffer;
+    Require(device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &timeBufferDesc, D3D12_RESOURCE_STATE_COPY_DEST,
+        nullptr, IID_PPV_ARGS(&timeBuffer)), "solar timestamp readback");
+    const uint32_t modes[] = {10, 1, 12, 10};
+    const bool expectClamp = r5 || clampMutation;
+    for (size_t test = 0; test < (expectClamp ? 1u : std::size(modes)); ++test)
+    {
+        const uint32_t filter = modes[test];
+        const bool omitBlocker = test == 3;
+        Frame::Recording recording;
+        Require(frame.Begin(window, owner, recording), "solar Begin");
+        auto& list = *recording.list;
+        if (test == 0 || omitBlocker)
+        {
+            if (omitBlocker)
+                Transition(list, *shadow.Get(), sampleState, depthState);
+            const D3D12_VIEWPORT viewport{0, 0, size, size, 0, 1};
+            const D3D12_RECT rect{1008, 1008, 1050, 1050};
+            list.RSSetViewports(1, &viewport);
+            list.RSSetScissorRects(1, &rect);
+            list.SetGraphicsRootSignature(depthRoot.Get());
+            list.SetPipelineState(depthPso.Get());
+            list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            list.IASetVertexBuffers(0, 1, &vb);
+            list.OMSetRenderTargets(0, nullptr, FALSE, &depthView);
+            list.ClearDepthStencilView(depthView, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+            list.DrawInstanced(omitBlocker ? 6u : 12u, 1, 0, 0);
+            Transition(list, *shadow.Get(), depthState, copyState);
+            depths.Copy(list, *shadow.Get(), 0);
+            Transition(list, *shadow.Get(), copyState, sampleState);
+        }
+        // Прогрев перед замером маленького draw, в том числе JIT WARP/GBV.
+        sampling.DrawSolar(list, recording.rtv, filter);
+        list.EndQuery(clockQueries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0);
+        sampling.DrawSolar(list, recording.rtv, filter);
+        list.EndQuery(clockQueries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 1);
+        list.ResolveQueryData(clockQueries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, timeBuffer.Get(), 0);
+        Readback output(device, recording.color->GetDesc(), 1);
+        Transition(list, *recording.color, D3D12_RESOURCE_STATE_RENDER_TARGET, copyState);
+        output.Copy(list, *recording.color, 0);
+        Transition(list, *recording.color, copyState, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        Require(frame.Present(owner, filter), "solar Present");
+        Require(frame.Drain(owner), "solar Drain");
+        void* timingData = nullptr;
+        const D3D12_RANGE timeRange{0, 2 * sizeof(UINT64)}, noWrite{};
+        Require(timeBuffer->Map(0, &timeRange, &timingData), "solar timestamp map");
+        const auto* ticks = static_cast<const UINT64*>(timingData);
+        Check(ticks[1] >= ticks[0], "solar timestamp order");
+        std::printf("solar filter=%u blocker=%u synthetic_draw_32x5_us=%.3f\n", filter, omitBlocker ? 0u : 1u,
+            double(ticks[1] - ticks[0]) * 1.0e6 / double(frequency));
+        timeBuffer->Unmap(0, &noWrite);
+        const auto measured = [&](uint32_t x, uint32_t y)
+        {
+            return std::bit_cast<float>(depths.Pixel(0, x, y));
+        };
+        const float centerDepth = .5f + .956584f * (4.5f / size);
+        const float storedPlane = measured(1028, 1016), storedBlocker = measured(1028, 1028);
+        std::printf("D32 receiver=%.9f stored=%.9f effective_raster=%.9f blocker_gap=%.9f receiver_bias=%.9f\n",
+            centerDepth, storedPlane, storedPlane - centerDepth, storedPlane - storedBlocker, .000015f * 191.9f / 505.0f);
+        Check(std::abs(storedPlane - centerDepth - .00004f) < 2.e-6f, "D32 raster plane/bias");
+        Check(std::abs(storedPlane - storedBlocker - (omitBlocker ? 0.0f : .00014f)) < 2.e-6f, "D32 thin blocker");
+        for (uint32_t row = 0; row < 5; ++row)
+        {
+            uint32_t low = 255, high = 0;
+            for (uint32_t x = 0; x < 32; ++x)
+            {
+                const uint32_t pixel = output.Pixel(0, x, row);
+                const uint32_t visibility = pixel & 255u;
+                low = (std::min)(low, visibility);
+                high = (std::max)(high, visibility);
+                if (!expectClamp && filter == 10 && row == 3)
+                    Check(visibility == ((pixel >> 8) & 255u), "grazing solar point fallback");
+                if (filter == 12 && row < 3)
+                {
+                    const float phase = (static_cast<float>(x) + 0.5f) / 32.0f;
+                    const float u = (row == 2 ? 1024.0f : 1028.0f) + phase;
+                    const float v = (row == 0 ? 1016.5f : 1028.5f) + 0.5f * phase;
+                    const float compare = 0.5f + .956584f * (u / size - 0.5f) - .000015f * 191.9f / 505.0f;
+                    const auto weights = [](float f)
+                    {
+                        std::array<float, 6> w{};
+                        constexpr float kernel[] = {1, 3, 4, 3, 1};
+                        for (size_t i = 0; i < std::size(kernel); ++i)
+                        {
+                            w[i] += kernel[i] * (1.0f - f);
+                            w[i + 1] += kernel[i] * f;
+                        }
+                        return w;
+                    };
+                    const float baseX = std::floor(u - 0.5f), baseY = std::floor(v - 0.5f);
+                    const auto wx = weights(u - 0.5f - baseX), wy = weights(v - 0.5f - baseY);
+                    float reference = 0.0f;
+                    for (uint32_t j = 0; j < wy.size(); ++j)
+                        for (uint32_t i = 0; i < wx.size(); ++i)
+                            if (compare <= measured(static_cast<uint32_t>(baseX) - 2 + i,
+                                static_cast<uint32_t>(baseY) - 2 + j))
+                                reference += wx[i] * wy[j];
+                    Check(std::abs(static_cast<float>(visibility) - 255.0f * reference / 144.0f) <= 2.0f,
+                        "IX-Ray PCF5 D32 paired-sample oracle");
+                }
+            }
+            std::printf("solar filter=%u row=%u min=%u max=%u\n", filter, row, low, high);
+            if (filter == 10 && row == 0)
+                Check(expectClamp ? low < 210 && high < 250 : low == 255, "sloped unoccluded plane");
+            if (!expectClamp && filter == 10 && row == 1)
+                Check(omitBlocker ? low == 255 : high == 0, "visibility follows caster membership");
+            if (!expectClamp && !omitBlocker && filter == 10 && row == 2)
+                Check(low > 0 && high < 255 && high > low, "fractional opaque edge");
+        }
+    }
+    std::puts(clampMutation ? "MUTATION KILLED: former limiter darkens the unoccluded D32 plane" :
+        r5 ? "REPRODUCED: R5 truncates slope on rasterized D32 plane" :
+        "PASS: rasterized D32 solar plane, blocker, opaque edge and grazing");
+}
+
 int main(int argc, char** argv)
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -2761,7 +3023,28 @@ int main(int argc, char** argv)
         ComPtr<IDXGIFactory4> factory;
         Require(CreateDXGIFactory2(DXGI_CREATE_FACTORY_DEBUG, IID_PPV_ARGS(&factory)), "DXGI factory");
         ComPtr<IDXGIAdapter> adapter;
-        Require(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter)), "WARP adapter");
+        const bool hardware = argc > 2 && std::strcmp(argv[2], "--rtx") == 0;
+        if (hardware)
+        {
+            for (UINT i = 0; ; ++i)
+            {
+                ComPtr<IDXGIAdapter1> candidate;
+                if (factory->EnumAdapters1(i, &candidate) == DXGI_ERROR_NOT_FOUND)
+                    break;
+                Check(candidate != nullptr, "enumerate hardware adapter");
+                DXGI_ADAPTER_DESC1 descriptor{};
+                Require(candidate->GetDesc1(&descriptor), "hardware adapter description");
+                if (descriptor.VendorId == 0x10de && !(descriptor.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
+                {
+                    Require(candidate.As(&adapter), "NVIDIA adapter");
+                    std::printf("Solar probe adapter: %ls\n", descriptor.Description);
+                    break;
+                }
+            }
+            Check(adapter != nullptr, "NVIDIA adapter found");
+        }
+        else
+            Require(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter)), "WARP adapter");
         ComPtr<ID3D12Device> device;
         Require(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)), "WARP device");
         Require(device.As(&messages), "D3D12 info queue");
@@ -2807,7 +3090,12 @@ int main(int argc, char** argv)
         const bool clusterOnly = argc > 1 && (std::strcmp(argv[1], "--clustered-lighting") == 0 ||
             std::strcmp(argv[1], "--clustered-lighting-continuous") == 0);
         const bool animatedCacheOnly = argc > 1 && std::strcmp(argv[1], "--animated-adaptive-cache") == 0;
-        if (presentLifecycle)
+        const bool solarR5 = argc > 1 && std::strcmp(argv[1], "--solar-plane-r5") == 0;
+        const bool solarMutation = argc > 1 && std::strcmp(argv[1], "--solar-plane-mutation") == 0;
+        const bool solar = solarR5 || solarMutation || (argc > 1 && std::strcmp(argv[1], "--solar-plane") == 0);
+        if (solar)
+            RunSolarPlane(window, *factory.Get(), owner, solarR5, solarMutation);
+        else if (presentLifecycle)
             RunPresentLifecycle(window, *factory.Get(), owner);
         else if (animatedCacheOnly)
         {
@@ -2989,7 +3277,8 @@ int main(int argc, char** argv)
         }
         Check(problems == 0, "D3D12 warning/error/corruption");
         std::printf("D3D12 expected clear-value warnings=%u\n", expectedClearWarnings);
-        std::puts(detailsOnly ? "PASS: WARP Debug Layer + GBV, detail caster preparation" :
+        std::puts(solar ? "PASS: D3D12 Debug Layer + GBV, solar plane diagnostic" :
+            detailsOnly ? "PASS: WARP Debug Layer + GBV, detail caster preparation" :
             pointOnly ? "PASS: WARP Debug Layer + GBV, point edge/corner and spot cone" :
             continuousOnly ? "PASS: WARP Debug Layer + GBV, one specialized radius" :
             legacyDiagnostic ? "PASS: WARP Debug Layer + GBV, one legacy sampling frame" :

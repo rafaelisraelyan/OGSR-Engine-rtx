@@ -25,7 +25,7 @@ param(
     [ValidateSet(1024,2048,4096)][uint32]$SunShadowResolution,
     [ValidateRange(10,1000)][uint32]$SunShadowDistance,
     [ValidateSet('Auto','LegacyAuto','Point','Bilinear','Legacy','ReceiverPlane','PCF3','PCF5','FR3','PCF7',
-        'Subtexel3','Subtexel5','Subtexel7')]
+        'Subtexel3','Subtexel5','Subtexel7','IxRayPcf5')]
     [string]$SunShadowFilter = 'Auto',
     [ValidateSet('Performance','Balanced','Quality')][string]$SunFilterQuality,
     [ValidateSet('Auto','Legacy','Subtexel3','Subtexel5','Subtexel7')][string]$LocalShadowFilter = 'Auto',
