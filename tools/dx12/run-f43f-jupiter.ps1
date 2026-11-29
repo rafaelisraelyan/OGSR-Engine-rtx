@@ -114,10 +114,10 @@ if ($PerformanceMode) {
     $SunShadowResolution = 2048
     $SunShadowDistance = 160
     $LocalShadowBanks = 1
-    $GR = 'parallel'
-    $GRWorkers = '2'
-    $GRGrain = 256
-    $CommandLists = 'parallel'
+    if (!$PSBoundParameters.ContainsKey('GR')) { $GR = 'parallel' }
+    if (!$PSBoundParameters.ContainsKey('GRWorkers')) { $GRWorkers = '2' }
+    if (!$PSBoundParameters.ContainsKey('GRGrain')) { $GRGrain = 256 }
+    if (!$PSBoundParameters.ContainsKey('CommandLists')) { $CommandLists = 'parallel' }
     $AdaptiveShadowBudgetBytes = 512MB
     $AdaptiveShadowReserveBytes = 1GB
 }
@@ -382,6 +382,7 @@ if ($Preflight) {
         Batching = $ShadowBatching.IsPresent
         CasterPreparation = $ShadowCasterPreparation.IsPresent
         ClusteredLighting = $ClusteredLighting.IsPresent
+        Requested = $features
         FrameTelemetryCsv = $FrameTelemetryCsv.IsPresent
         FrameEnvironment = Get-FrameEnvironment
         VerifiedArchives = $verifiedArchives
