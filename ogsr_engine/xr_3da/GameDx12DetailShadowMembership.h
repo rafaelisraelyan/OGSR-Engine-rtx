@@ -8,6 +8,10 @@
 #include <span>
 #include <vector>
 
+#ifdef TRACY_ENABLE
+#include <tracy/Tracy.hpp>
+#endif
+
 namespace gameaux12
 {
 // Индекс placement назначается при детерминированном декодировании слота,
@@ -40,8 +44,41 @@ struct DetailShadowPlane
 inline std::vector<size_t> DetailShadowMembership(std::span<const DetailShadowBound> bounds,
     std::span<const DetailShadowPlane> planes)
 {
+#ifdef TRACY_ENABLE
+    ZoneScopedN("DX12 detail shadow cascade membership");
+    ZoneValue(static_cast<uint64_t>(bounds.size()));
+#endif
     std::vector<size_t> result;
+    if (bounds.empty())
+        return result;
     result.reserve(bounds.size());
+
+    struct PreparedPlane
+    {
+        double nx, ny, nz, d, length;
+    };
+    // У каскада шесть плоскостей. Для других вызывающих сохраняем поддержку
+    // произвольного числа плоскостей и прежнюю проверку некорректных границ.
+    std::array<PreparedPlane, 6> cascadePlanes;
+    std::vector<PreparedPlane> extraPlanes;
+    std::span<PreparedPlane> prepared = cascadePlanes;
+    if (planes.size() > cascadePlanes.size())
+    {
+        extraPlanes.resize(planes.size());
+        prepared = extraPlanes;
+    }
+    size_t validPlanes = 0;
+    for (const auto& p : planes)
+    {
+        const double nx = p.normal[0], ny = p.normal[1], nz = p.normal[2], d = p.d;
+        if (!std::isfinite(nx) || !std::isfinite(ny) || !std::isfinite(nz) || !std::isfinite(d))
+            continue;
+        const double length = std::hypot(nx, ny, nz);
+        if (length > 0. && std::isfinite(length))
+            prepared[validPlanes++] = {nx, ny, nz, d, length};
+    }
+    const auto activePlanes = prepared.first(validPlanes);
+
     for (size_t i = 0; i < bounds.size(); ++i)
     {
         const auto& b = bounds[i];
@@ -49,26 +86,23 @@ inline std::vector<size_t> DetailShadowMembership(std::span<const DetailShadowBo
         if (std::isfinite(b.center[0]) && std::isfinite(b.center[1]) &&
             std::isfinite(b.center[2]) && std::isfinite(b.radius) && b.radius >= 0.f)
         {
-            for (const auto& p : planes)
+            for (const auto& p : activePlanes)
             {
-                const double nx = p.normal[0], ny = p.normal[1], nz = p.normal[2], d = p.d;
-                if (!std::isfinite(nx) || !std::isfinite(ny) || !std::isfinite(nz) || !std::isfinite(d))
-                    continue;
-                const double length = std::hypot(nx, ny, nz);
-                if (!(length > 0.) || !std::isfinite(length)) continue;
-                const double distance = nx * b.center[0] + ny * b.center[1] + nz * b.center[2] + d;
-                if (distance < -static_cast<double>(b.radius) * length) { keep = false; break; }
+                const double distance = p.nx * b.center[0] + p.ny * b.center[1] + p.nz * b.center[2] + p.d;
+                if (distance < -static_cast<double>(b.radius) * p.length) { keep = false; break; }
             }
         }
         if (keep) result.push_back(i);
     }
-    std::sort(result.begin(), result.end(), [&](size_t a, size_t b)
+    const auto less = [&](size_t a, size_t b)
     {
         const auto& x = bounds[a].identity; const auto& y = bounds[b].identity;
         if (x.slot != y.slot) return x.slot < y.slot;
         if (x.ordinal != y.ordinal) return x.ordinal < y.ordinal;
         return a < b;
-    });
+    };
+    if (!std::is_sorted(result.begin(), result.end(), less))
+        std::sort(result.begin(), result.end(), less);
     return result;
 }
 } // namespace gameaux12

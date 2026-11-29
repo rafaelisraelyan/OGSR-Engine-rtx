@@ -251,6 +251,9 @@ HRESULT GameDx12NativeFrame12::Wait(const Owner& owner, uint64_t value) noexcept
     HRESULT hr = S_OK;
     if (owner.fence.GetCompletedValue() < value)
     {
+#ifdef TRACY_ENABLE
+        ZoneScopedN("DX12 Fence Wait");
+#endif
         hr = owner.fence.SetEventOnCompletion(value, owner.event);
         if (SUCCEEDED(hr) && WaitForSingleObject(owner.event, fenceTimeoutMs) != WAIT_OBJECT_0)
             hr = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
@@ -1083,7 +1086,12 @@ HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame)
 
     m_submitted = true;
     const auto executing = now();
-    owner.queue.ExecuteCommandLists(static_cast<UINT>(lists.size()), lists.data());
+    {
+#ifdef TRACY_ENABLE
+        ZoneScopedN("DX12 Execute Command Lists");
+#endif
+        owner.queue.ExecuteCommandLists(static_cast<UINT>(lists.size()), lists.data());
+    }
     m_cpuTiming.executeMs = ms(executing, now());
     if (m_presentCount == 79)
     {
@@ -1174,7 +1182,13 @@ HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame)
     }
 
     const auto presenting = now();
-    const HRESULT hr = m_swapchain->Present(pacing.syncInterval, presentFlags);
+    HRESULT hr;
+    {
+#ifdef TRACY_ENABLE
+        ZoneScopedN("DX12 Swapchain Present");
+#endif
+        hr = m_swapchain->Present(pacing.syncInterval, presentFlags);
+    }
     m_cpuTiming.presentMs = ms(presenting, now());
     m_cpuTiming.limiterWaitMs = limiterWaitMs;
     m_lastPresentTimestamp = hr == S_OK ? Clock::now() : Clock::time_point{};

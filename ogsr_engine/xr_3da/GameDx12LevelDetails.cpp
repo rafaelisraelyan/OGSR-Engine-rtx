@@ -421,6 +421,7 @@ bool LevelDetails::Parse(Bytes bytes, std::string& reason)
 
 LevelDetails::CachedSlot LevelDetails::Decompress(uint32_t index, const PlacementSettings& settings) const
 {
+    ZoneScopedN("DX12 detail slot decode");
     ++m_decompressCount;
     CachedSlot output;
     const Slot& slot = m_slots[index];
@@ -549,6 +550,7 @@ DetailCacheDiagnostics LevelDetails::CacheDiagnostics() const noexcept
 std::shared_ptr<const LevelDetails::CachedSlot> LevelDetails::AcquireSlot(
     uint32_t index, const PlacementSettings& settings)
 {
+    ZoneScopedN("DX12 detail shared slot lookup and acquire");
     if (const auto it = m_sharedSlots.find(index); it != m_sharedSlots.end())
     {
         if (auto existing = it->second.data.lock(); existing && it->second.settings == settings)
@@ -561,6 +563,7 @@ std::shared_ptr<const LevelDetails::CachedSlot> LevelDetails::AcquireSlot(
 
 void LevelDetails::PruneSharedSlots()
 {
+    ZoneScopedN("DX12 detail shared cache prune");
     std::erase_if(m_sharedSlots, [](const auto& entry)
     {
         return entry.second.data.expired();
@@ -579,6 +582,7 @@ float LevelDetails::SlotDistanceSquared(uint32_t index, const float eye[3]) cons
 void LevelDetails::CollectShadow(std::span<const DetailShadowRegion> regions,
                                  const DetailShadowBudget& budget, const float eye[3], DetailShadowSnapshot& out)
 {
+    ZoneScopedN("DX12 detail shadow collect");
     out = {};
     try
     {
@@ -680,32 +684,41 @@ void LevelDetails::CollectShadow(std::span<const DetailShadowRegion> regions,
         constexpr size_t kWorkingBytesPerSlot = 3u * sizeof(uint32_t) + sizeof(DetailShadowSlotDistance);
         const size_t capacity = (std::min)({budget.workingBytes / kWorkingBytesPerSlot, m_slots.size(), expandedArea});
         std::vector<uint32_t> requested, masks;
-        requested.reserve(capacity);
-        masks.reserve(capacity);
-        if (!VisitDetailShadowSlots(std::span(required).first(activeCascades), m_width, [&](uint32_t id, uint32_t mask)
         {
-            if (!m_slots[id].occupied)
+            ZoneScopedN("DX12 detail shadow slot enumeration");
+            requested.reserve(capacity);
+            masks.reserve(capacity);
+            if (!VisitDetailShadowSlots(std::span(required).first(activeCascades), m_width, [&](uint32_t id, uint32_t mask)
+            {
+                if (!m_slots[id].occupied)
+                    return true;
+                if (requested.size() == capacity)
+                    return false;
+                requested.push_back(id);
+                masks.push_back(mask);
                 return true;
-            if (requested.size() == capacity)
-                return false;
-            requested.push_back(id);
-            masks.push_back(mask);
-            return true;
-        }))
-        {
-            for (size_t i = 0; i < activeCascades; ++i)
-                out.cascadeEvidence[i].reason = DetailShadowCoverageReason::WorkingBudget;
-            for (size_t i = activeCascades; i < regions.size(); ++i)
-                out.cascadeEvidence[i].reason = DetailShadowCoverageReason::Complete;
-            return;
+            }))
+            {
+                for (size_t i = 0; i < activeCascades; ++i)
+                    out.cascadeEvidence[i].reason = DetailShadowCoverageReason::WorkingBudget;
+                for (size_t i = activeCascades; i < regions.size(); ++i)
+                    out.cascadeEvidence[i].reason = DetailShadowCoverageReason::Complete;
+                return;
+            }
+            ZoneValue(requested.size());
         }
         const auto buildDecodeOrder = [&](std::span<const uint32_t> ids)
         {
+            ZoneScopedN("DX12 detail shadow decode order");
+            ZoneValue(ids.size());
             std::vector<DetailShadowSlotDistance> candidates;
             candidates.reserve(ids.size());
             for (const uint32_t id : ids)
                 candidates.push_back({id, SlotDistanceSquared(id, eye)});
-            SortDetailShadowSlotsByDistance(candidates);
+            {
+                ZoneScopedN("DX12 detail shadow distance sort");
+                SortDetailShadowSlotsByDistance(candidates);
+            }
             std::vector<uint32_t> order;
             order.reserve(candidates.size());
             for (const auto& candidate : candidates)
@@ -745,15 +758,24 @@ void LevelDetails::CollectShadow(std::span<const DetailShadowRegion> regions,
         {
             return AcquireSlot(id, settings);
         };
-        const auto update = UpdateDetailShadowCache(requested, decodeOrder,
-            DetailStreamingBudget{budget.cacheBytes, transient, peak, budget.decodeSlots},
-            m_shadowSlots, m_shadowCachedBytes, cost, decode, retain);
+        const auto updateCache = [&](std::span<const uint32_t> slots, std::span<const uint32_t> order,
+            size_t decodeSlots)
+        {
+            ZoneScopedN("DX12 detail shadow cache admission");
+            auto result = UpdateDetailShadowCache(slots, order,
+                DetailStreamingBudget{budget.cacheBytes, transient, peak, decodeSlots},
+                m_shadowSlots, m_shadowCachedBytes, cost, decode, retain);
+            ZoneValue(result.attempts);
+            return result;
+        };
+        const auto update = updateCache(requested, decodeOrder, budget.decodeSlots);
         out.pendingSlots = update.pending;
         out.deniedSlots = update.denied;
         out.retainedSlots = update.retained;
         if (!update.pending && !update.denied && update.attempts < budget.decodeSlots &&
             m_shadowCachedBytes < budget.cacheBytes)
         {
+            ZoneScopedN("DX12 detail shadow prefetch");
             // Кандидаты prefetch не меняют полноту. Сохраняем обязательные
             // слоты в запросе, чтобы они оставались защищены при admission.
             std::vector<uint32_t> prefetchIds;
@@ -771,16 +793,18 @@ void LevelDetails::CollectShadow(std::span<const DetailShadowRegion> regions,
             if (bounded)
             {
                 const auto prefetchOrder = buildDecodeOrder(prefetchIds);
-                UpdateDetailShadowCache(prefetchIds, prefetchOrder,
-                    DetailStreamingBudget{budget.cacheBytes, transient, peak, budget.decodeSlots - update.attempts},
-                    m_shadowSlots, m_shadowCachedBytes, cost, decode, retain);
+                updateCache(prefetchIds, prefetchOrder, budget.decodeSlots - update.attempts);
             }
         }
         PruneSharedSlots();
         out.cachedBytes = m_shadowCachedBytes;
         uint32_t readyMask = 0;
-        uint32_t spatialCompleteMask = MeasureDetailShadowCoverage(requested, masks, m_shadowSlots,
-            update.deniedFrom, update.deniedIds, std::span(out.cascadeEvidence).first(activeCascades), &readyMask);
+        uint32_t spatialCompleteMask = 0;
+        {
+            ZoneScopedN("DX12 detail shadow coverage");
+            spatialCompleteMask = MeasureDetailShadowCoverage(requested, masks, m_shadowSlots,
+                update.deniedFrom, update.deniedIds, std::span(out.cascadeEvidence).first(activeCascades), &readyMask);
+        }
         for (size_t i = activeCascades; i < regions.size(); ++i)
         {
             out.cascadeEvidence[i].reason = DetailShadowCoverageReason::Complete;
@@ -789,71 +813,79 @@ void LevelDetails::CollectShadow(std::span<const DetailShadowRegion> regions,
         size_t count = 0;
         uint32_t outputReadyMask = 0;
         const size_t maxPlacements = budget.outputBytes / sizeof(DetailShadowPlacement);
-        for (size_t c = 0; c < activeCascades; ++c)
         {
-            const uint32_t bit = 1u << c;
-            if (!(readyMask & bit))
-                continue;
-            size_t total = count;
-            bool fits = true;
-            for (size_t i = 0; i < requested.size(); ++i)
+            ZoneScopedN("DX12 detail shadow placement budget");
+            for (size_t c = 0; c < activeCascades; ++c)
             {
-                if (!(masks[i] & bit) || (masks[i] & outputReadyMask))
+                const uint32_t bit = 1u << c;
+                if (!(readyMask & bit))
                     continue;
-                const auto found = m_shadowSlots.find(requested[i]);
-                if (found == m_shadowSlots.end())
-                    continue;
-                size_t placements = 0;
-                for (const auto& item : found->second->placements)
+                size_t total = count;
+                bool fits = true;
+                for (size_t i = 0; i < requested.size(); ++i)
                 {
-                    if (AllowDetailShadowCaster(m_modelParameters[item.model].height, item.scale, casterPolicy))
-                        ++placements;
+                    if (!(masks[i] & bit) || (masks[i] & outputReadyMask))
+                        continue;
+                    const auto found = m_shadowSlots.find(requested[i]);
+                    if (found == m_shadowSlots.end())
+                        continue;
+                    size_t placements = 0;
+                    for (const auto& item : found->second->placements)
+                    {
+                        if (AllowDetailShadowCaster(m_modelParameters[item.model].height, item.scale, casterPolicy))
+                            ++placements;
+                    }
+                    if (placements > maxPlacements - total)
+                    {
+                        fits = false;
+                        break;
+                    }
+                    total += placements;
                 }
-                if (placements > maxPlacements - total)
+                if (fits)
                 {
-                    fits = false;
-                    break;
+                    outputReadyMask |= bit;
+                    count = total;
                 }
-                total += placements;
+                else
+                {
+                    out.cascadeEvidence[c].reason = DetailShadowCoverageReason::OutputBudget;
+                    out.cascadeEvidence[c].renderable = false;
+                    spatialCompleteMask &= ~bit;
+                }
             }
-            if (fits)
-            {
-                outputReadyMask |= bit;
-                count = total;
-            }
-            else
-            {
-                out.cascadeEvidence[c].reason = DetailShadowCoverageReason::OutputBudget;
-                out.cascadeEvidence[c].renderable = false;
-                spatialCompleteMask &= ~bit;
-            }
+            ZoneValue(count);
         }
         out.cascadeReadyMask = outputReadyMask;
         out.spatialCompleteMask = spatialCompleteMask & outputReadyMask;
         out.cascadeCompleteMask = out.spatialCompleteMask;
-        out.placements.reserve(count);
-        for (size_t i = 0; i < requested.size(); ++i)
         {
-            if (!(masks[i] & outputReadyMask))
-                continue;
-            const uint32_t index = requested[i];
-            const auto found = m_shadowSlots.find(index);
-            if (found == m_shadowSlots.end())
-                continue;
-            const auto& placements = found->second->placements;
-            for (size_t ordinal = 0; ordinal < placements.size(); ++ordinal)
+            ZoneScopedN("DX12 detail shadow placement and matrices");
+            out.placements.reserve(count);
+            for (size_t i = 0; i < requested.size(); ++i)
             {
-                const auto& item = placements[ordinal];
-                const auto& model = m_modelParameters[item.model];
-                const auto geometry = DetailGeometry(item.position, eye, item.scale, model.radius, lod);
-                if (!geometry.Eligible())
+                if (!(masks[i] & outputReadyMask))
                     continue;
-                if (!AllowDetailShadowCaster(model.height, geometry.scale, casterPolicy))
+                const uint32_t index = requested[i];
+                const auto found = m_shadowSlots.find(index);
+                if (found == m_shadowSlots.end())
                     continue;
-                out.placements.push_back({index, static_cast<uint32_t>(ordinal), item.model,
-                    DetailWorld(item.position, item.up, item.yaw, geometry.scale, settings.align),
-                    model.shadowRadius * geometry.scale});
+                const auto& placements = found->second->placements;
+                for (size_t ordinal = 0; ordinal < placements.size(); ++ordinal)
+                {
+                    const auto& item = placements[ordinal];
+                    const auto& model = m_modelParameters[item.model];
+                    const auto geometry = DetailGeometry(item.position, eye, item.scale, model.radius, lod);
+                    if (!geometry.Eligible())
+                        continue;
+                    if (!AllowDetailShadowCaster(model.height, geometry.scale, casterPolicy))
+                        continue;
+                    out.placements.push_back({index, static_cast<uint32_t>(ordinal), item.model,
+                        DetailWorld(item.position, item.up, item.yaw, geometry.scale, settings.align),
+                        model.shadowRadius * geometry.scale});
+                }
             }
+            ZoneValue(out.placements.size());
         }
         out.outputBytes = out.placements.size() * sizeof(DetailShadowPlacement);
         out.complete = (out.cascadeCompleteMask & activeMask) == activeMask;

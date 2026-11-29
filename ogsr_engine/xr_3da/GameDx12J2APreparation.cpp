@@ -897,6 +897,10 @@ bool GameDx12GR_RunRanges(uint32_t count, uint32_t grain,
     const gr::jobs::RangeCallback& callback, GameDx12GRRangeStats12& stats,
     std::string& reason)
 {
+#ifdef TRACY_ENABLE
+    ZoneScopedN("DX12 GR range group");
+    ZoneValue(count);
+#endif
     stats = {};
     if (count == 0)
         return true;
@@ -912,6 +916,10 @@ bool GameDx12GR_RunRanges(uint32_t count, uint32_t grain,
         auto group = g_j2aJobs.CreateGroup();
         try
         {
+#ifdef TRACY_ENABLE
+            ZoneScopedN("DX12 GR submit ranges");
+            ZoneValue(grain);
+#endif
             group.ParallelFor(count, grain, callback);
         }
         catch (...)
@@ -922,6 +930,9 @@ bool GameDx12GR_RunRanges(uint32_t count, uint32_t grain,
         const auto waitStart = Clock::now();
         try
         {
+#ifdef TRACY_ENABLE
+            ZoneScopedN("DX12 GR join and assist");
+#endif
             group.Wait();
         }
         catch (...)

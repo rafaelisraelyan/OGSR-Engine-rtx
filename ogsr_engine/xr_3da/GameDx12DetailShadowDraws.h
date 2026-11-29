@@ -6,6 +6,10 @@
 
 #include <limits>
 
+#ifdef TRACY_ENABLE
+#include <tracy/Tracy.hpp>
+#endif
+
 namespace gameaux12
 {
 // Зарезервированное значение таблицы моделей; kInvalidMesh означает
@@ -85,6 +89,10 @@ inline bool AppendDetailShadowDraws(std::span<const DetailShadowPlacement> place
     if (placements.size() != bounds.size())
         return finish(DetailShadowDrawStatus::InvalidInput);
     const auto selected = DetailShadowMembership(bounds, planes);
+#ifdef TRACY_ENABLE
+    ZoneScopedN("DX12 detail shadow packet grouping");
+    ZoneValue(static_cast<uint64_t>(selected.size()));
+#endif
     result.selected = selected.size();
     std::vector<size_t> counts(meshes.size(), 0);
     for (const auto i : selected)

@@ -2729,14 +2729,33 @@ bool GameDx12StaticScene12::CreateSunShadowPipeline(ID3D12Device* device, std::s
     shadow.DSVFormat = DXGI_FORMAT_D32_FLOAT;
     shadow.SampleDesc.Count = 1;
 
-    static_assert(std::size(kStaticInputLayouts) == std::tuple_size_v<decltype(m_sunShadowPipelines)>);
+    constexpr uint32_t rasterConstant = 4u;
+    constexpr uint32_t rasterSlope = 8u;
+    constexpr uint32_t rasterMask = rasterConstant | rasterSlope;
+    const uint32_t sunBiasMask = SceneSunSettings().biasMask;
+    const bool overrideSunBias = SceneSunShadowsRequested() && (sunBiasMask & rasterMask) != rasterMask;
+    auto sunShadow = shadow;
+    if ((sunBiasMask & rasterConstant) == 0)
+        sunShadow.RasterizerState.DepthBias = 0;
+    if ((sunBiasMask & rasterSlope) == 0)
+        sunShadow.RasterizerState.SlopeScaledDepthBias = 0.0f;
+
+    static_assert(std::size(kStaticInputLayouts) == std::tuple_size_v<decltype(ShadowPipelines::statics)>);
     constexpr const char* layoutNames[] = {"sun_shadow_classic", "sun_shadow_uv24"};
+    constexpr const char* biasLayoutNames[] = {"sun_shadow_bias_classic", "sun_shadow_bias_uv24"};
     for (size_t i = 0; i < std::size(kStaticInputLayouts); ++i)
     {
         shadow.InputLayout = kStaticInputLayouts[i];
-        if (FAILED(gamepso12::Create(*device, shadow, m_sunShadowPipelines[i].GetAddressOf(),
+        if (FAILED(gamepso12::Create(*device, shadow, m_shadowPipelines.statics[i].GetAddressOf(),
             layoutNames[i], entry, entry, SceneShaderConfig(false), m_rootSignatureHash, reason, Msg)))
             return false;
+        if (overrideSunBias)
+        {
+            sunShadow.InputLayout = shadow.InputLayout;
+            if (FAILED(gamepso12::Create(*device, sunShadow, m_sunBiasPipelines.statics[i].GetAddressOf(),
+                biasLayoutNames[i], entry, entry, SceneShaderConfig(false), m_rootSignatureHash, reason, Msg)))
+                return false;
+        }
     }
     if (SceneDynamicSunShadowsRequested() || SceneLocalShadowsRequested() || SceneDetailSunShadowsRequested())
     {
@@ -2746,12 +2765,18 @@ bool GameDx12StaticScene12::CreateSunShadowPipeline(ID3D12Device* device, std::s
         {
             shadow.VS = {auxVertex->GetBufferPointer(), auxVertex->GetBufferSize()};
             shadow.InputLayout = kAuxInputLayout;
-            gamepso12::Create(*device, shadow, m_sunShadowAuxPipeline.GetAddressOf(), "sun_shadow_skeletal",
-                entry, entry, SceneShaderConfig(false), m_rootSignatureHash, auxReason, Msg);
+            const auto auxHr = gamepso12::Create(*device, shadow, m_shadowPipelines.aux.GetAddressOf(),
+                "sun_shadow_skeletal", entry, entry, SceneShaderConfig(false), m_rootSignatureHash, auxReason, Msg);
+            if (SUCCEEDED(auxHr) && overrideSunBias)
+            {
+                sunShadow.VS = shadow.VS;
+                sunShadow.InputLayout = shadow.InputLayout;
+                gamepso12::Create(*device, sunShadow, m_sunBiasPipelines.aux.GetAddressOf(),
+                    "sun_shadow_bias_skeletal", entry, entry, SceneShaderConfig(false), m_rootSignatureHash, auxReason, Msg);
+            }
         }
         if (!auxReason.empty())
         {
-            m_sunShadowAuxPipeline.Reset();
             Msg("ph_dx12_f43e: sun_shadow_dynamic state=fallback reason='%s'", auxReason.c_str());
             if (FAILED(device->GetDeviceRemovedReason()))
             {
@@ -2760,6 +2785,15 @@ bool GameDx12StaticScene12::CreateSunShadowPipeline(ID3D12Device* device, std::s
             }
         }
     }
+    const auto logBias = [](const char* scope, const D3D12_RASTERIZER_DESC& raster)
+    {
+        Msg("ph_dx12_shadow_pso_bias: scope=%s depth_bias=%d slope_scaled_depth_bias=%.6f depth_bias_clamp=%.8f",
+            scope, raster.DepthBias, raster.SlopeScaledDepthBias, raster.DepthBiasClamp);
+    };
+    if (SceneSunShadowsRequested())
+        logBias("sun", overrideSunBias ? sunShadow.RasterizerState : shadow.RasterizerState);
+    if (SceneLocalShadowsRequested())
+        logBias("local", shadow.RasterizerState);
     return true;
 }
 
@@ -3620,8 +3654,8 @@ bool GameDx12StaticScene12::Load(
             std::string shadowReason;
             if (!CreateSunShadowPipeline(owner.device, shadowReason))
             {
-                m_sunShadowPipelines = {};
-                m_sunShadowAuxPipeline.Reset();
+                m_shadowPipelines = {};
+                m_sunBiasPipelines = {};
                 Msg("ph_dx12_f43e: shadow_pso state=fallback reason='%s'", shadowReason.c_str());
             }
             else
@@ -4075,7 +4109,7 @@ GameDx12StaticScene12::SunFrame GameDx12StaticScene12::CaptureSunFrame(
     }
     if (!sun.detailRequested)
         return sun;
-    if (!sun.plan.count || !detailSource || !m_sunShadowAuxPipeline)
+    if (!sun.plan.count || !detailSource || !SunShadowPipelines().aux)
     {
         sun.detailReason = !sun.plan.count ? "no_cascade" : !detailSource ? "no_detail_source" : "no_pipeline";
         return sun;
@@ -4585,7 +4619,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         return mesh.skinned == object.skinned && mesh.requiredBones <= object.boneCount ? &mesh : nullptr;
     };
     const size_t projectionCount = passes.empty() ? 0 : size_t(passes.back().view.projection) + 1;
-    static_assert(std::tuple_size_v<decltype(ShadowPreparation::statics)> == std::tuple_size_v<decltype(m_sunShadowPipelines)>);
+    static_assert(std::tuple_size_v<decltype(ShadowPreparation::statics)> == std::tuple_size_v<decltype(ShadowPipelines::statics)>);
     // Эталон Verify использует тот же обход, что и исходная serial запись.
     const auto visitLegacyCasters = [&](const ShadowCasterTree& tree, const FrustumPlane* frustum, const auto& emit)
     {
@@ -4654,6 +4688,8 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             const auto prepStart = Clock::now();
             if (stats.casterPreparationRequested)
             {
+                ZoneScopedN("DX12 shadow object packet seed");
+                ZoneValue(objectCount);
                 // Список пригодных mesh-частей зависит от снимка объекта, но не от света.
                 // Проверки bounds остаются в каждом проходе и используют frustum света.
                 m_shadowObjectRanges.resize(objectCount);
@@ -4682,6 +4718,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 {
                     if (task < staticBlocks)
                     {
+                        ZoneScopedN("DX12 static cull block");
                         const uint32_t first = task * grain;
                         const uint32_t last = (std::min)(first + grain, static_cast<uint32_t>(snapshot.draws.size()));
                         for (uint32_t i = first; i < last; ++i)
@@ -4692,6 +4729,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                     }
                     else if (task < staticBlocks + objectBlocks)
                     {
+                        ZoneScopedN("DX12 dynamic cull block");
                         const uint32_t first = (task - staticBlocks) * grain;
                         const uint32_t last = (std::min)(first + grain, static_cast<uint32_t>(objectCount));
                         for (uint32_t i = first; i < last; ++i)
@@ -4704,6 +4742,8 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                     {
                         const auto& pass = passes[task - staticBlocks - objectBlocks];
                         const uint32_t projection = pass.view.projection;
+                        ZoneScopedN("DX12 shadow view preparation");
+                        ZoneValue(projection);
                         const auto* frustum = pass.planes;
                         auto& view = prepared.shadows[projection];
                         for (uint32_t layout = 0; layout < snapshot.casters.size(); ++layout)
@@ -5136,6 +5176,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             static_cast<unsigned long long>(lighting.frame), frameSlot);
     if (validExtras && sun.details)
     {
+        ZoneScopedN("DX12 detail shadow prepare and upload");
         const char* detailStatus = "invalid_region";
         const gameaux12::DetailShadowSnapshot& candidate = *sun.details;
         std::vector<DirectX::XMFLOAT4X4> transforms;
@@ -5198,6 +5239,8 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 }
                 if (!transforms.empty())
                 {
+                    ZoneScopedN("DX12 detail shadow transform upload");
+                    ZoneValue(static_cast<uint64_t>(transforms.size() * sizeof(transforms.front())));
                     if (SUCCEEDED(upload.Write(*recording.device,
                         std::span<const DirectX::XMFLOAT4X4>(transforms), kDetailShadowUploadBytes)))
                         detailShadowSrv = upload.Address();
@@ -5256,8 +5299,11 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         D3D12_CPU_DESCRIPTOR_HANDLE dsv, uint32_t size, uint32_t projection,
         const FrustumPlane* shadowPlanes, bool dynamic, ShadowDrawPart part = ShadowDrawPart::All)
     {
+        ZoneScopedN("DX12 shadow view recording");
+        ZoneValue(projection);
         if (!adaptive)
             recording.StampShadow(*shadowList, projection, false);
+        const auto& pipelines = game_shadow12::View{projection}.IsSun() ? SunShadowPipelines() : m_shadowPipelines;
         ShadowDraws draws;
         const auto mix = [&](uint32_t value)
         {
@@ -5330,12 +5376,12 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         if (part != ShadowDrawPart::Dynamic)
         {
         recording.StampShadowPhase(*shadowList, projection, ShadowPhase::Static, false);
-        for (uint32_t layout = 0; layout < static_cast<uint32_t>(m_sunShadowPipelines.size()); ++layout)
+        for (uint32_t layout = 0; layout < static_cast<uint32_t>(pipelines.statics.size()); ++layout)
         {
             const auto& tree = m_shadowCasters[layout];
             if (tree.nodes.empty())
                 continue;
-            shadowList->SetPipelineState(m_sunShadowPipelines[layout].Get());
+            shadowList->SetPipelineState(pipelines.statics[layout].Get());
             if (usePrepared)
             {
                 for (const uint32_t index : preparedPackets.shadows[projection].statics[layout])
@@ -5353,10 +5399,10 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         }
         recording.StampShadowPhase(*shadowList, projection, ShadowPhase::Static, true);
         }
-        if (part != ShadowDrawPart::Static && dynamic && validExtras && m_sunShadowAuxPipeline != nullptr)
+        if (part != ShadowDrawPart::Static && dynamic && validExtras && pipelines.aux)
         {
             recording.StampShadowPhase(*shadowList, projection, ShadowPhase::Dynamic, false);
-            shadowList->SetPipelineState(m_sunShadowAuxPipeline.Get());
+            shadowList->SetPipelineState(pipelines.aux.Get());
             if (usePrepared)
             {
                 for (const auto& packet : preparedPackets.shadows[projection].objects)
@@ -5387,7 +5433,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         }
         if (projection < sunDetails.size() && !sunDetails[projection].empty())
         {
-            shadowList->SetPipelineState(m_sunShadowAuxPipeline.Get());
+            shadowList->SetPipelineState(pipelines.aux.Get());
             shadowList->SetGraphicsRootShaderResourceView(4, detailShadowSrv);
             for (const auto& packet : sunDetails[projection])
             {
@@ -5826,14 +5872,18 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         {
             const auto& cascade = sunPlan.cascades[slice];
             const auto& draws = sunDraws[slice];
+            const float normalOffsetMax = (constants.sunReceiverBiasMask & 1u) == 0 ? 0.0f
+                : sun.fitted ? std::min(0.025f, 0.5f * cascade.texelWorld) : 0.025f;
             Msg("ph_dx12_csm: slice=%u split=%.3f/%.3f blend=%.3f texel_m=%.5f center=(%.3f,%.3f,%.3f) "
                 "extent=%.3f depth_span=%.3f static=%u rigid=%u skinned=%u detail_instances=%u detail_draws=%u "
-                "draws=%u hash=%016llx filter=%u receiver_bias_mask=%u receiver_depth_bias=%.8f",
+                "draws=%u hash=%016llx filter=%u receiver_bias_mask=%u receiver_depth_bias=%.8f "
+                "receiver_normal_offset_max_m=%.8f receiver_plane=%u",
                 slice, cascade.splitNear, cascade.splitFar, cascade.blendStart, cascade.texelWorld,
                 cascade.lightCenter.x, cascade.lightCenter.y, cascade.lightCenter.z, cascade.radius, cascade.depthSpan,
                 draws.statics, draws.rigid - draws.detailDraws, draws.skinned, draws.detail, draws.detailDraws,
                 constants.sunCasterCounts[slice], static_cast<unsigned long long>(draws.hash),
-                constants.sunFilter, constants.sunReceiverBiasMask, constants.sunDepthBias[slice]);
+                constants.sunFilter, constants.sunReceiverBiasMask, constants.sunDepthBias[slice],
+                normalOffsetMax, sun.receiverPlane ? 1u : 0u);
         }
     }
     recording.StampSceneStart();
@@ -6229,8 +6279,8 @@ void GameDx12StaticScene12::ReleaseGpu()
     m_localShadowSlices = 0;
     m_localShadowBytes = 0;
     m_localShadowAllocation = {};
-    m_sunShadowPipelines = {};
-    m_sunShadowAuxPipeline.Reset();
+    m_shadowPipelines = {};
+    m_sunBiasPipelines = {};
     m_shadowDescriptors.reset();
     m_adaptiveShadows.reset();
     m_textureHeap.Reset();
@@ -6305,9 +6355,12 @@ void GameDx12StaticScene12::QuarantineGpu() noexcept
     m_sunShadowDsv.Detach();
     m_localShadow.Detach();
     m_localShadowDsv.Detach();
-    for (auto& pipeline : m_sunShadowPipelines)
-        pipeline.Detach();
-    m_sunShadowAuxPipeline.Detach();
+    for (auto* pipelines : {&m_shadowPipelines, &m_sunBiasPipelines})
+    {
+        for (auto& pipeline : pipelines->statics)
+            pipeline.Detach();
+        pipelines->aux.Detach();
+    }
     for (auto& pipelines : m_deferredPipelines)
         for (auto& pipeline : pipelines.states)
             pipeline.Detach();

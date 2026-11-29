@@ -6,6 +6,7 @@
 #include <cstdarg>
 #include <cstring>
 #include <algorithm>
+#include <charconv>
 #include "GameDx12StaticScene.h"
 #include "GameDx12PsoDiagnostics.h"
 #include "GameDx12ShadowFilter.h"
@@ -229,7 +230,17 @@ struct GameDx12ProductionPsoProbe
             Msg("FAIL %s", reason.c_str());
             return false;
         }
-        if (!scene.m_shadowPageSampling || !scene.m_pipelinePuddle || !scene.m_sunShadowAuxPipeline ||
+#ifdef OGSR_TEST_SUN_BIAS_PSO
+        const bool diagnostic = (SceneSunSettings().biasMask & 12u) != 12u;
+        const auto& sun = scene.SunShadowPipelines();
+        if (diagnostic != (&sun != &scene.m_shadowPipelines) ||
+            !sun.statics[0] || !sun.statics[1] || !sun.aux || !scene.m_shadowPipelines.aux)
+            return false;
+#else
+        if (!scene.m_sunShadowAuxPipeline)
+            return false;
+#endif
+        if (!scene.m_shadowPageSampling || !scene.m_pipelinePuddle ||
             !scene.m_pipelineClassicCutout || !scene.m_pipelineUv24Cutout ||
             !scene.m_waterPipelines[0] || !scene.m_waterPipelines[1] || !scene.m_waterPipelines[2])
             return false;

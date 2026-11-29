@@ -401,6 +401,17 @@ private:
         std::array<ComPtr<ID3D12PipelineState>, Count> states;
     };
 
+    struct ShadowPipelines
+    {
+        std::array<ComPtr<ID3D12PipelineState>, 2> statics;
+        ComPtr<ID3D12PipelineState> aux;
+    };
+
+    const ShadowPipelines& SunShadowPipelines() const noexcept
+    {
+        return m_sunBiasPipelines.statics.front() ? m_sunBiasPipelines : m_shadowPipelines;
+    }
+
     enum class VisualTraceState : uint8_t { Initial, Culled, Submitted };
     struct VisualTrace
     {
@@ -461,8 +472,8 @@ private:
     std::vector<gamewater12::Puddle> m_puddles;
     // classic, uv@24 (включая flora), skeletal
     std::array<DeferredPipelines, 3> m_deferredPipelines;
-    std::array<ComPtr<ID3D12PipelineState>, 2> m_sunShadowPipelines;
-    ComPtr<ID3D12PipelineState> m_sunShadowAuxPipeline;
+    ShadowPipelines m_shadowPipelines;
+    ShadowPipelines m_sunBiasPipelines;
     ComPtr<ID3D12Resource> m_sunShadow;
     ComPtr<ID3D12DescriptorHeap> m_sunShadowDsv;
     uint32_t m_sunShadowResolution = 0;

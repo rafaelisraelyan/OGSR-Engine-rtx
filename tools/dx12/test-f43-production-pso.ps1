@@ -22,9 +22,13 @@ $env:LIB = "$vc/lib/x64;$kit/Lib/$sdk/ucrt/x64;$kit/Lib/$sdk/um/x64"
 if ($SceneRef) {
     $scene = (git -C $root show "${SceneRef}:ogsr_engine/xr_3da/GameDx12StaticScene.cpp") -join "`n"
     if ($LASTEXITCODE) { throw 'git show failed' }
+    $header = (git -C $root show "${SceneRef}:ogsr_engine/xr_3da/GameDx12StaticScene.h") -join "`n"
+    if ($LASTEXITCODE) { throw 'git show header failed' }
+    [IO.File]::WriteAllText((Join-Path $out.FullName 'GameDx12StaticScene.h'), $header)
 } else {
     $scene = [System.IO.File]::ReadAllText("$engine/GameDx12StaticScene.cpp", [System.Text.Encoding]::UTF8)
 }
+$hasSunBiasPso = $scene.Contains('m_sunBiasPipelines')
 if ($ReproduceConstantLocal) {
     $from = 'return ContinuousLocalFilter(coords, gradient, address, (int)clamp(LocalFilterRadius, 1u, 3u));'
     $to = 'return ContinuousLocalFilter(coords, gradient, address, OGSR_DX12_CONTINUOUS_LOCAL);'
@@ -45,8 +49,15 @@ $declarations = @(
         'ClusterGridRoot','ClusterIndicesRoot','TerrainTextureCount')) {
         Read-Production "constexpr uint32_t k$name = [^;]+;"
     }
+    if ($hasSunBiasPso) {
+        Read-Production '(?s)bool SceneSunShadowsRequested\(\).*?(?=bool SceneLitDecalsEnabled)'
+    }
     Read-Production '(?s)bool SceneDynamicSunShadowsRequested\(\).*?(?=// Experimental policies)'
-    Read-Production '(?s)uint32_t SceneSunFilter\(\).*?(?=struct SunSettings)'
+    if ($hasSunBiasPso) {
+        Read-Production '(?s)uint32_t SceneSunFilter\(\).*?(?=uint32_t SceneLocalShadowBanksRequested)'
+    } else {
+        Read-Production '(?s)uint32_t SceneSunFilter\(\).*?(?=struct SunSettings)'
+    }
     Read-Production '(?s)constexpr const char\* kFrameShaderConstants = R"\(.*?(?=// Шесть плоскостей)'
 )
 $definitions = @(
@@ -56,10 +67,12 @@ $definitions = @(
 (@('#include "GameDx12WaterHlsl.h"', 'namespace {') + $declarations + @('}') + $definitions) |
     Set-Content -LiteralPath "$($out.FullName)/production-pso.inc" -Encoding utf8
 $cl = "$vc/bin/HostX64/x64/cl.exe"
+$probeDefines = @()
+if ($hasSunBiasPso) { $probeDefines += '/DOGSR_TEST_SUN_BIAS_PSO' }
 Push-Location $out.FullName
 try {
     & $cl /nologo /std:c++20 /EHsc /utf-8 /MT /O2 /DNOMINMAX /DOGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE `
-        "/I$engine" "/I$math" "/I$root/ogsr_engine/Layers/xrRenderDX12" "/I$($out.FullName)" `
+        @probeDefines "/I$($out.FullName)" "/I$engine" "/I$math" "/I$root/ogsr_engine/Layers/xrRenderDX12" `
         "/I$root/ogsr_engine/Layers/JobSystem/include" `
         "$PSScriptRoot/test-f43-production-pso.cpp" `
         /Fe:production-pso.exe /link d3d12.lib dxgi.lib dxguid.lib d3dcompiler.lib 2>&1 |

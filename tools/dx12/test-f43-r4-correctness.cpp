@@ -163,7 +163,9 @@ public:
     size_t meshes = 0;
     bool reject = false;
     std::vector<std::string> textures;
-    bool m_sunShadow = true, m_sunShadowAuxPipeline = true;
+    bool m_sunShadow = true;
+    struct ShadowPipelines { bool aux = true; } sunShadowPipelines;
+    const ShadowPipelines& SunShadowPipelines() const { return sunShadowPipelines; }
     uint32_t m_sunShadowSlices = 3, m_sunShadowResolution = 2048;
 };
 
@@ -289,9 +291,9 @@ void TestSun()
     fixtureViewMode = 2;
     Check(!capture().details && collectedRegions.empty(), "sun view mode: collection");
     fixtureViewMode = 0;
-    scene.m_sunShadowAuxPipeline = false;
+    scene.sunShadowPipelines.aux = false;
     Check(!capture().details && collectedRegions.empty(), "sun pipeline missing: collection");
-    scene.m_sunShadowAuxPipeline = true;
+    scene.sunShadowPipelines.aux = true;
 
     auto checkRegions = [&](const auto& sun, uint32_t count, bool fitted)
     {

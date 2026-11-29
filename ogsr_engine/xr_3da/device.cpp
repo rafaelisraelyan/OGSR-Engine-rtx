@@ -222,6 +222,7 @@ void CRenderDevice::on_idle()
 
     if (!b_is_Ready)
     {
+        ZoneScopedN("Device Not Ready");
         frameTelemetry.SkipFrame();
         Sleep(100);
         return;
@@ -229,6 +230,7 @@ void CRenderDevice::on_idle()
 
     if (!g_loading_events.empty())
     {
+        ZoneScopedN("Loading Event");
         frameTelemetry.SkipFrame();
         if (g_loading_events.front()())
             g_loading_events.pop_front();
@@ -273,11 +275,13 @@ void CRenderDevice::on_idle()
 
         if (!g_loading_events.empty()) // that is to avoid loading screen flickering
         {
+            ZoneScopedN("Loading Screen");
             frameTelemetry.SkipFrame();
             pApp->LoadDraw();
 
             return;
         }
+        ZoneValue(dwFrame);
         frameTelemetry.SetFrameIndex(dwFrame);
         const bool precacheAtCapture = dwPrecacheFrame != 0;
 
@@ -292,6 +296,7 @@ void CRenderDevice::on_idle()
 
         bool hasDx12Prepared = false;
         {
+            ZoneScopedN("DX12 Capture");
             const ogsr_telemetry::ScopedTimerMs dx12CapTimer(telemetryEnabled);
             hasDx12Prepared = GameDx12Bridge_BeginFrameCapture();
             frameTelemetry.SetDx12CaptureMs(dx12CapTimer.ElapsedMs());
@@ -300,6 +305,7 @@ void CRenderDevice::on_idle()
         // Пока зависимости TTAPI не проверены, завершаем native-кадр до запуска вторичного потока.
         if (hasDx12Prepared)
         {
+            ZoneScopedN("DX12 Render");
             const ogsr_telemetry::ScopedTimerMs dx12RenderTimer(telemetryEnabled);
             GameDx12Bridge_RenderPreparedFrame();
             frameTelemetry.SetDx12BridgeMs(dx12RenderTimer.ElapsedMs());
@@ -307,10 +313,9 @@ void CRenderDevice::on_idle()
 
         const auto SecondThreadStartTime = std::chrono::high_resolution_clock::now();
 
-        // allow secondary thread to do its job
-        const ogsr_telemetry::ScopedTimerMs submitTimer(telemetryEnabled);
-        auto awaiter = TTAPI->submit([this, telemetryEnabled] {
-            ZoneScoped;
+        const auto runSecondThread = [this, telemetryEnabled] {
+            ZoneScopedN("TTAPI Frame");
+            ZoneValue(dwFrame);
 
             const auto SecondThreadTasksStartTime = std::chrono::high_resolution_clock::now();
 
@@ -340,7 +345,10 @@ void CRenderDevice::on_idle()
             {
                 const auto GCTime = (SecondThreadFreeTimeLast.count() / 2.0) * 1000.0;
                 psLUA_GCTIMEOUT = std::max(psLUA_GCTIMEOUT_MIN, static_cast<int>(GCTime));
+                ZoneScopedN("TTAPI Lua GC Submit");
                 add_to_awaiters(TTAPI->submit([telemetryEnabled] {
+                    ZoneScopedN("TTAPI Lua GC");
+                    ZoneValue(Device.dwFrame);
                     const ogsr_telemetry::ScopedTimerMs gcTimer(telemetryEnabled);
                     g_pGameLevel->script_gc();
                     ogsr_telemetry::EngineFrameTelemetry::Instance().SetTtapiLuaGcMs(gcTimer.ElapsedMs());
@@ -364,8 +372,14 @@ void CRenderDevice::on_idle()
                 ogsr_telemetry::EngineFrameTelemetry::Instance().SetTtapiWorkerTimings(
                     totalWorkerMs, soundMs, seqParallelMs, seqFrameMtMs);
             }
-        });
-        frameTelemetry.SetTtapiSubmitMs(submitTimer.ElapsedMs());
+        };
+        std::future<void> awaiter;
+        {
+            ZoneScopedN("TTAPI Frame Submit");
+            const ogsr_telemetry::ScopedTimerMs submitTimer(telemetryEnabled);
+            awaiter = TTAPI->submit(runSecondThread);
+            frameTelemetry.SetTtapiSubmitMs(submitTimer.ElapsedMs());
+        }
 
         Statistic->RenderTOTAL_Real.FrameStart();
         Statistic->RenderTOTAL_Real.Begin();
@@ -436,15 +450,20 @@ void CRenderDevice::on_idle()
 
 #ifdef LOG_SECOND_THREAD_STATS
             bool show_stats{};
-            if (awaiter.wait_for(FrameElapsedTime) == std::future_status::timeout)
-                show_stats = true;
-#else
-            if (awaiter.valid())
 #endif
-            awaiter.wait();
-
+            {
+                ZoneScopedN("TTAPI Frame Join");
+#ifdef LOG_SECOND_THREAD_STATS
+                if (awaiter.wait_for(FrameElapsedTime) == std::future_status::timeout)
+                    show_stats = true;
+#else
+                if (awaiter.valid())
+#endif
+                    awaiter.wait();
+            }
             while (!second_tasks.empty())
             {
+                ZoneScopedN("TTAPI Nested Join");
                 if (second_tasks.back().valid())
                     second_tasks.back().wait();
                 second_tasks.pop_back();
@@ -606,7 +625,10 @@ void CRenderDevice::FrameMove()
     // Frame move
     Statistic->EngineTOTAL.Begin();
 
-    Device.seqFrame.Process(rp_Frame);
+    {
+        ZoneScopedN("Game Frame Callbacks");
+        Device.seqFrame.Process(rp_Frame);
+    }
 
     Statistic->EngineTOTAL.End();
 }
