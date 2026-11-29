@@ -6,6 +6,16 @@
 > **Приоритет источника:** текущая сводка ниже и актуальная матрица F имеют приоритет над датированными историческими статусами и гейтами в этом файле. История сохраняется, но не используется как задание на повторную реализацию. Source-only, CPU PASS, WARP, hardware runtime и независимая приёмка — разные статусы.
 > **Параллельные треки:** V (clouds), P (PhysX), DX11 и другие направления сохранены с их последними документированными статусами; их отдельные рабочие ветки в этой сверке не проверялись. Не считать их состояния актуальными на 2026-11-27 без отдельной сверки.
 
+## Latest checkpoint — 2026-11-29: R5 owner diagnostic verdict / R6 IX-Ray reference and parallel environment
+
+R5 `230f5780fc066c6096fb1af724214d29f1d3abf1` verified remote. Six owner-run CSVs re-read, ZIP CRC OK: Balanced 67.286 FPS, Details 40.128 FPS (observational, no matched improvement vs R4); Point/receiver-bias experiments expose moving acne and do not prove door root cause. R5 diagnostic switches and membership optimization retained; visual CSM quality FAIL/open. [Pinned comparison, evidence and R6 execution plan](dx12-f43-q-r6-ixray-solar-environment-plan.md). IX-Ray DX11 reference `790e9fa79e3422d87a4cc5728db4b7caa17cbc1d`.
+
+- P0 R6-A: reproduce and fix legitimate receiver-plane gradient clamping counterexample (analytical far-cascade visibility 0.562–0.7618 vs ~1 exact, production HLSL/D32 still required).
+- P0 R6-B/C: opt-in IX-Ray PCF5 on same depth map, then separately evaluate tighter/fixed cascade footprint and temporal stability with coverage oracle. No wholesale coefficient transplant; preserve NPC/door/vegetation correctness, local lights, NativeFrame lifetime, serial TTAPI. No assumed speedup.
+- P1 Detail CPU follow-up: profile existing Tracy zones, reuse cached basis and immutable payload; 32-byte IX-Ray-style instances only after exact geometry/coverage and GPU lifetime verification.
+- Parallel V: owner verifying cloud math separately. Agree shared Environment snapshot and radiance/transmittance contract now; native sky/ENV, depth-aware cloud composite and cloud-to-ground attenuation gated individually. Current weather sun is dynamic; missing actual sky/cloud attenuation/consistent composition may affect final contrast but cannot explain raw SunVisibility artifacts. Do not touch concurrent cloud branch or bypass V integration gates. Water parity after real directional environment.
+- NEXT: local Codex, proposed R6 branch from exact R5, graph-assisted narrow implementation and targeted tests; owner manual acceptance. No merge, no issue closure. Docs-only checkpoint.
+
 ## Latest checkpoint — 2026-11-29: R4 owner Jupiter baseline / visual defects
 
 Tested R4 `e4cb090cecd780a3a7132719db08a0af7f8a27d4`, branch gemini/f43-quality-r4; verified remote. [Independent baseline, source review and acceptance gates](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/706d5fdf6da87cc817052b3ff63cee4d61282c53/docs/dx12-f43-q-r4-owner-jupiter-baseline.md). Both uploaded ZIPs CRC OK, exact SHA-256 provenance and full CSV stats retained in report. Two scoped gameplay exits PASS, actual adaptive mode, no visual/performance or integration acceptance. This supersedes source-only NVIDIA HOLD for the newer candidate, not production prypiat.
