@@ -22,6 +22,16 @@ struct DetailShadowDraw
     uint32_t mesh, first, count;
 };
 
+inline bool ValidDetailShadowCoverage(const DetailShadowSnapshot& snapshot, uint32_t cascades) noexcept
+{
+    if (cascades == 0 || cascades > snapshot.cascadeEvidence.size())
+        return false;
+    const uint32_t validMask = (1u << cascades) - 1u;
+    return ((snapshot.cascadeReadyMask | snapshot.spatialCompleteMask | snapshot.cascadeCompleteMask) & ~validMask) == 0 &&
+        snapshot.spatialCompleteMask == snapshot.cascadeCompleteMask &&
+        (snapshot.cascadeCompleteMask & ~snapshot.cascadeReadyMask) == 0;
+}
+
 inline bool DetailCasterRegion(const DirectX::XMFLOAT4X4& viewProjection, DetailShadowRegion& result) noexcept
 {
     using namespace DirectX;

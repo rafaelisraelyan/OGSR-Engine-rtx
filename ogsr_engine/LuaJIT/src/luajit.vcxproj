@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Release|x64">
@@ -31,55 +31,47 @@
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup>
-    <NMakeOutput>..\bin\$(PlatformShortName)\LuaJIT.dll</NMakeOutput>
-    <NMakeUseOemCodePage>true</NMakeUseOemCodePage>
-    <NMakeBuildCommandLine>
-		if not exist "..\bin\$(PlatformShortName)\LuaJIT_$(Configuration).lib" (
-			call msvcbuild.bat $(PlatformShortName) static $(Configuration)
-		)
-
-		if not exist "$(OutDir)LuaJIT.dll" if exist "..\bin\$(PlatformShortName)\LuaJIT_$(Configuration).dll" (
-			if not exist "$(OutDir)*.*" (
-				md "$(OutDir)"
-			)
-			copy /Y "..\bin\$(PlatformShortName)\LuaJIT_$(Configuration).dll" "$(OutDir)LuaJIT.dll"
-			copy /Y "..\bin\$(PlatformShortName)\LuaJIT_$(Configuration).pdb" "$(OutDir)LuaJIT.pdb"
-		)
-
-		if not exist "$(OutDir)..\ogsr_engine\_LIB\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\*.*" (
-			md "$(OutDir)..\ogsr_engine\_LIB\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\"
-		)
-
-		copy /Y "..\bin\$(PlatformShortName)\LuaJIT_$(Configuration).lib" "$(OutDir)..\ogsr_engine\_LIB\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\LuaJIT.lib"
-		if exist "..\bin\$(PlatformShortName)\LuaJIT_$(Configuration).exp" (
-			copy /Y "..\bin\$(PlatformShortName)\LuaJIT_$(Configuration).exp" "$(OutDir)..\ogsr_engine\_LIB\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\LuaJIT.exp"
-		)
-	</NMakeBuildCommandLine>
-    <NMakeReBuildCommandLine>
-		RD /S/Q ..\bin\$(PlatformShortName)\LuaJIT_$(Configuration).*
-		call msvcbuild.bat $(PlatformShortName) static $(Configuration)
-
-		if not exist "$(OutDir)*.*" (
-			md "$(OutDir)"
-		)
-
-		if not exist "$(OutDir)LuaJIT.dll" if exist "..\bin\$(PlatformShortName)\LuaJIT_$(Configuration).dll" (
-			copy /Y "..\bin\$(PlatformShortName)\LuaJIT_$(Configuration).dll" "$(OutDir)LuaJIT.dll"
-			copy /Y "..\bin\$(PlatformShortName)\LuaJIT_$(Configuration).pdb" "$(OutDir)LuaJIT.pdb"
-		)
-
-		if not exist "$(OutDir)..\ogsr_engine\_LIB\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\*.*" (
-			md "$(OutDir)..\ogsr_engine\_LIB\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\"
-		)
-
-		copy /Y "..\bin\$(PlatformShortName)\LuaJIT_$(Configuration).lib" "$(OutDir)..\ogsr_engine\_LIB\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\LuaJIT.lib"
-		if exist "..\bin\$(PlatformShortName)\LuaJIT_$(Configuration).exp" (
-			copy /Y "..\bin\$(PlatformShortName)\LuaJIT_$(Configuration).exp" "$(OutDir)..\ogsr_engine\_LIB\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\LuaJIT.exp"
-		)
-	</NMakeReBuildCommandLine>
-    <NMakeCleanCommandLine>RD /S/Q ..\bin\$(PlatformShortName)\LuaJIT_$(Configuration).*</NMakeCleanCommandLine>
+    <NMakeOutput>$(OgsrLuaJitLibrary)</NMakeOutput>
+    <NMakeBuildCommandLine>if not exist "$(NMakeOutput)" exit /b 1</NMakeBuildCommandLine>
+    <NMakeReBuildCommandLine>$(NMakeBuildCommandLine)</NMakeReBuildCommandLine>
+    <NMakeCleanCommandLine>if exist "$(NMakeOutput)" exit /b 1</NMakeCleanCommandLine>
+    <_LuaJitStage>$(IntDir)static\</_LuaJitStage>
   </PropertyGroup>
+  <ItemGroup>
+    <_LuaJitSource Include="*.c;*.h;*.dasc;msvcbuild.bat"
+      Exclude="lj_bcdef.h;lj_ffdef.h;lj_libdef.h;lj_recdef.h;lj_folddef.h" />
+    <_LuaJitHost Include="host\*.c;host\*.h" Exclude="host\buildvm_arch.h" />
+    <_LuaJitDynasm Include="..\dynasm\*.lua;..\dynasm\*.h" />
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+
+  <Target Name="_LuaJitToolchain" DependsOnTargets="PrepareForNMakeBuild">
+    <MakeDir Directories="$(_LuaJitStage)" />
+    <WriteLinesToFile File="$(_LuaJitStage)toolchain.txt"
+      Lines="$(Platform);$(Configuration);$(PlatformToolset);$(VCToolsVersion);$(WindowsTargetPlatformVersion)"
+      Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <Target Name="_BuildLuaJit" BeforeTargets="Build" DependsOnTargets="_LuaJitToolchain"
+    Inputs="$(MSBuildProjectFullPath);@(_LuaJitSource);@(_LuaJitHost);@(_LuaJitDynasm);$(_LuaJitStage)toolchain.txt"
+    Outputs="$(NMakeOutput)">
+    <ItemGroup>
+      <_LuaJitPreviousStage Include="$(_LuaJitStage)src\*.c;$(_LuaJitStage)src\*.h;$(_LuaJitStage)src\*.dasc;$(_LuaJitStage)src\*.obj;$(_LuaJitStage)src\host\*.c;$(_LuaJitStage)src\host\*.h;$(_LuaJitStage)dynasm\*.h;$(_LuaJitStage)dynasm\*.lua" />
+    </ItemGroup>
+    <Delete Files="@(_LuaJitPreviousStage)" />
+    <Copy SourceFiles="@(_LuaJitSource)" DestinationFolder="$(_LuaJitStage)src" />
+    <Copy SourceFiles="@(_LuaJitHost)" DestinationFolder="$(_LuaJitStage)src\host" />
+    <Copy SourceFiles="@(_LuaJitDynasm)" DestinationFolder="$(_LuaJitStage)dynasm" />
+    <Exec Command="call msvcbuild.bat $(PlatformShortName) static $(Configuration) LuaJIT.lib"
+      WorkingDirectory="$(_LuaJitStage)src" />
+    <Move SourceFiles="$(_LuaJitStage)src\LuaJIT.lib" DestinationFiles="$(NMakeOutput)" />
+  </Target>
+
+  <Target Name="_CleanLuaJit" BeforeTargets="CoreClean">
+    <Delete Files="$(NMakeOutput);$(_LuaJitStage)src\LuaJIT.lib" />
+  </Target>
+
+  <Target Name="_RebuildLuaJit" BeforeTargets="Rebuild" DependsOnTargets="_CleanLuaJit;_BuildLuaJit" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
 </Project>

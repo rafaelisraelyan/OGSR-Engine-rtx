@@ -13,6 +13,7 @@
 #include "GameDx12GameVisuals.h"
 #include "GameDx12Lighting.h"
 #include "GameDx12Water.h"
+#include "EngineFrameTelemetry.h"
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 #include "GameDx12ParticleCapture.h"
 #include "GameDx12ParticleMaterials.h"
@@ -229,10 +230,7 @@ struct BridgeStateData
         float position[3]{};
         gamelight12::FrameSnapshot lighting{};
         gamewater12::Frame water{};
-        // AUD-R4-01: detail shadow snapshot prepared before TTAPI submit so
-        // RecordNativeFrame does not read live level/collision state while
-        // worker threads may mutate it.
-        std::optional<gameaux12::DetailShadowSnapshot> pendingShadowSnapshot;
+        GameDx12StaticScene12::SunFrame sun;
         double prepareMs = 0.0;
         double lightCaptureMs = 0.0;
         NativeSample sample{};
@@ -1635,6 +1633,7 @@ void GameDx12Bridge_ApplyNativeVideoMode(uint32_t width, uint32_t height)
 
 // F4.1 evidence-only свободная камера (определение ниже, файловая область).
 bool FlyCameraMatrix(Matrix4& result, uint64_t sequence, float position[3]);
+void LogDynamicObjectInventory();
 
 namespace
 {
@@ -2450,23 +2449,9 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
                 CaptureNativeParticleDiagnostics(state.levelSession, state.captureEpoch);
             pending.water = CaptureWater();
             pending.captureOk = state.gameVisuals.Prepare(*g_pGameLevel, pending.position, state.staticScene, upload, pending.reason);
-            // AUD-R4-01: prepare detail shadow snapshot before TTAPI submit so
-            // RecordNativeFrame does not read live level/collision state while
-            // worker threads may mutate it.
-            if (pending.captureOk && state.gameVisuals.ShadowDetailSource())
-            {
-                DirectX::XMFLOAT3 sunDir{pending.lighting.sunDirection.x,
-                                         pending.lighting.sunDirection.y,
-                                         pending.lighting.sunDirection.z};
-                std::string shadowReason;
-                pendingNative.pendingShadowSnapshot.emplace();
-                if (!state.staticScene.PrepareDetailShadows(state.gameVisuals.ShadowDetailSource(),
-                    pending.viewProjection, pending.position, sunDir,
-                    *pendingNative.pendingShadowSnapshot, shadowReason))
-                {
-                    pendingNative.pendingShadowSnapshot.reset();
-                }
-            }
+            if (pending.captureOk)
+                pending.sun = state.staticScene.CaptureSunFrame(pending.recording, pending.viewProjection,
+                    pending.position, pending.lighting, state.gameVisuals.ShadowDetailSource());
             if (state.native.Measuring())
             {
                 pending.prepareMs = elapsed(pending.begin, FrameClock::now());
@@ -2519,10 +2504,8 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
     pending.valid = true;
     ++state.capturedFrames;
 
-    // F4.1-E: динамическая инвентарь уровня снимается до TTAPI submit,
-    // чтобы не читать живые CObject/visuals параллельно с второстепенными
-    // рабочими потоками.
-    if (!state.dynamicInventoryLogged && state.capturedFrames >= 30)
+    // Инвентарь относится к уровню и снимается на первом кадре после 30 успешных показов сцены.
+    if (!state.dynamicInventoryLogged && state.nativeScenePresents >= 30 && pending.sceneValid)
     {
         state.dynamicInventoryLogged = true;
         try
@@ -2576,8 +2559,7 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
             if (!pending.captureOk ||
                 !state.staticScene.RecordNativeFrame(
                     recording, owner, state.nativeMemoryAdapter.Get(), pending.viewProjection, pending.position,
-                    state.gameVisuals.Snapshot(),
-                    pendingNative.pendingShadowSnapshot.has_value() ? &*pendingNative.pendingShadowSnapshot : nullptr,
+                    state.gameVisuals.Snapshot(), pending.sun,
                     lighting, pending.water, sceneStats, auxDraws, reason))
                 hr = E_FAIL;
             else
@@ -3672,6 +3654,7 @@ void GameDx12Bridge_OnLevelReady(const char* levelName)
     state.cameraLogged = false;
     state.nativeGameplayStarted = false;
     state.nativeScenePresents = 0;
+    state.dynamicInventoryLogged = false;
     state.nativeSamples = {};
     state.previousNativePresent = {};
     state.nativePerf = {};

@@ -144,17 +144,6 @@ uint64_t Hash(std::span<const DirectX::XMFLOAT4X4> matrices)
 }
 }
 
-bool GameVisuals::LoadPending(IGame_Level& level, GameDx12StaticScene12& scene,
-                              const GameDx12StaticSceneOwner12& owner, std::string& reason)
-{
-    // Используется единый проход в Prepare; оставлено для совместимости интерфейса.
-    (void)level;
-    (void)scene;
-    (void)owner;
-    (void)reason;
-    return true;
-}
-
 bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12StaticScene12& scene,
                           const GameDx12StaticSceneOwner12& owner, std::string& reason)
 {
@@ -684,8 +673,8 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
             }
             else if (measure)
             {
-                Msg("ph_dx12_f42: gr_stats items=%u grain=%u completed=%u",
-                    itemCount, grGrain, grStats.completedRanges);
+                Msg("ph_dx12_f42: gr_stats items=%u grain=%u completed=%llu",
+                    itemCount, grGrain, static_cast<unsigned long long>(grStats.completed));
             }
         }
         else

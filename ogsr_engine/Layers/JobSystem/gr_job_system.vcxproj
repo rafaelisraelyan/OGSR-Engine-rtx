@@ -56,6 +56,8 @@
     <GRJobTestSuffix Condition="'$(GRJobTesting)'=='true'">testing\</GRJobTestSuffix>
     <OutDir>$(MSBuildThisFileDirectory)x64\$(Configuration)\$(GRJobTestSuffix)</OutDir>
     <IntDir>$(MSBuildThisFileDirectory)x64\$(Configuration)\$(GRJobTestSuffix)obj\</IntDir>
+    <OutDir Condition="'$(OgsrBuildRoot)' != ''">$([MSBuild]::EnsureTrailingSlash('$(OgsrBuildRoot)'))gr\$(Configuration)\$(Platform)\$(GRJobTestSuffix)</OutDir>
+    <IntDir Condition="'$(OgsrBuildRoot)' != ''">$(OutDir)obj\</IntDir>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>

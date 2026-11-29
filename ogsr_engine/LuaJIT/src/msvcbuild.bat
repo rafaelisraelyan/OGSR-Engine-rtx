@@ -30,6 +30,7 @@
 @set DASM=%DASMDIR%\dynasm.lua
 @set LJTARGETARCH=%1
 @set DASC=vm_%LJTARGETARCH%.dasc
+@if not "%~4"=="" goto :ISOLATED_STATIC
 @set LJBINPATH=..\bin\
 @if defined LJTARGETARCH (
   @set LJBINPATH=%LJBINPATH%%LJTARGETARCH%\
@@ -39,6 +40,11 @@
 )
 @set LJDLLNAME=%LJBINPATH%LuaJIT.dll
 @set LJLIBNAME=%LJBINPATH%LuaJIT.lib
+@goto :BUILD
+:ISOLATED_STATIC
+@if not "%~2"=="static" goto :BAD
+@set "LJLIBNAME=%~4"
+:BUILD
 @set ALL_LIB=lib_base.c lib_math.c lib_bit.c lib_string.c lib_table.c lib_io.c lib_os.c lib_package.c lib_debug.c lib_jit.c lib_ffi.c lib_buffer.c
 
 %LJCOMPILE% host\minilua.c
@@ -76,8 +82,10 @@ buildvm -m libdef -o lj_libdef.h %ALL_LIB%
 @if errorlevel 1 goto :BAD
 buildvm -m recdef -o lj_recdef.h %ALL_LIB%
 @if errorlevel 1 goto :BAD
+@if not "%~4"=="" goto :FOLDDEF
 buildvm -m vmdef -o jit\vmdef.lua %ALL_LIB%
 @if errorlevel 1 goto :BAD
+:FOLDDEF
 buildvm -m folddef -o lj_folddef.h lj_opt_fold.c
 @if errorlevel 1 goto :BAD
 
@@ -91,8 +99,9 @@ buildvm -m folddef -o lj_folddef.h lj_opt_fold.c
 :STATIC
 %LJCOMPILE% lj_*.c lib_*.c
 @if errorlevel 1 goto :BAD
-%LJLIB% /OUT:%LJLIBNAME% lj_*.obj lib_*.obj
+%LJLIB% /OUT:"%LJLIBNAME%" lj_*.obj lib_*.obj
 @if errorlevel 1 goto :BAD
+@if not "%~4"=="" exit /b 0
 @goto :MTDLL
 :AMALGDLL
 %LJCOMPILE% /DLUA_BUILD_AS_DLL ljamalg.c
@@ -123,13 +132,13 @@ copy /Y jit\*.* %LJBINPATH%lua\jit\
 @del lj_bcdef.h lj_ffdef.h lj_libdef.h lj_recdef.h lj_folddef.h
 @echo.
 @echo === Successfully built LuaJIT for Windows/%LJARCH% ===
-@goto :END
+@exit /b 0
 :BAD
 @echo.
 @echo *******************************************************
 @echo *** Build FAILED -- Please check the error messages ***
 @echo *******************************************************
-@goto :END
+@exit /b 1
 :FAIL
 @echo You must open a "Visual Studio .NET Command Prompt" to run this script
-:END
+@exit /b 1

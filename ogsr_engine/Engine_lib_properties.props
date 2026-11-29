@@ -1,18 +1,18 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <Import Project="..\OgsrBuildProps.props" />
 
   <PropertyGroup>
     <_OgsrLibConfigSuffix Condition="'$(OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE)'=='true'">_DX12Bridge</_OgsrLibConfigSuffix>
-    <OutDir>$(SolutionDir)\ogsr_engine\_LIB\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\</OutDir>
-    <IntDir>$(SolutionDir)\ogsr_engine\_TEMP\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\$(ProjectName)\</IntDir>
+    <OutDir>$(_OgsrBuildOutputRoot)ogsr_engine\_LIB\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\</OutDir>
+    <IntDir>$(_OgsrBuildOutputRoot)ogsr_engine\_TEMP\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\$(ProjectName)\</IntDir>
   </PropertyGroup>
 
   <ItemDefinitionGroup>
     <ClCompile>
-      <AssemblerListingLocation>$(SolutionDir)\ogsr_engine\_TEMP\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\$(ProjectName)\</AssemblerListingLocation>
-      <ObjectFileName>$(SolutionDir)\ogsr_engine\_TEMP\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\$(ProjectName)\</ObjectFileName>
-      <ProgramDataBaseFileName>$(SolutionDir)\ogsr_engine\_TEMP\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\$(ProjectName)\</ProgramDataBaseFileName>
+      <AssemblerListingLocation>$(_OgsrBuildOutputRoot)ogsr_engine\_TEMP\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\$(ProjectName)\</AssemblerListingLocation>
+      <ObjectFileName>$(_OgsrBuildOutputRoot)ogsr_engine\_TEMP\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\$(ProjectName)\</ObjectFileName>
+      <ProgramDataBaseFileName>$(_OgsrBuildOutputRoot)ogsr_engine\_TEMP\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\$(ProjectName)\</ProgramDataBaseFileName>
       <AdditionalOptions>/source-charset:utf-8 /we4566 /we4828 /we4715 /we4189 /we4595 /we4834 /we4018 /we4101 /we4552 /we4551 /we4477 /we4390 /we4806 /we4002 /we4302 %(AdditionalOptions)</AdditionalOptions>
       <AdditionalIncludeDirectories>$(SolutionDir)\3rd_party\Src\tracy\public;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <SDLCheck>true</SDLCheck>
@@ -23,9 +23,9 @@
       </PreprocessorDefinitions>
     </ClCompile>
     <Link>
-      <ImportLibrary>$(SolutionDir)\ogsr_engine\_LIB\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\$(TargetName).lib</ImportLibrary>
-      <AdditionalLibraryDirectories Condition="'$(OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE)'!='true'">$(SolutionDir)\3rd_party\Src\NVIDIA_DLSS\DLSS\lib\Windows_x86_64\x64;$(SolutionDir)\3rd_party\_LIB\$(Configuration)\$(Platform);$(SolutionDir)\ogsr_engine\_LIB\Engine\$(Configuration)\$(Platform);$(SolutionDir)\3rd_party\Src\OpenAL_Soft\libs\$(PlatformShortName);$(SolutionDir)\3rd_party\_LIB\Release\$(Platform);$(SolutionDir)\ogsr_engine\_LIB\Engine\Release\$(Platform);</AdditionalLibraryDirectories>
-      <AdditionalLibraryDirectories Condition="'$(OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE)'=='true'">$(SolutionDir)\3rd_party\Src\NVIDIA_DLSS\DLSS\lib\Windows_x86_64\x64;$(SolutionDir)\3rd_party\_LIB\$(Configuration)\$(Platform);$(SolutionDir)\ogsr_engine\_LIB\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform);$(SolutionDir)\3rd_party\Src\OpenAL_Soft\libs\$(PlatformShortName);$(SolutionDir)\3rd_party\_LIB\Release\$(Platform);</AdditionalLibraryDirectories>
+      <ImportLibrary>$(_OgsrBuildOutputRoot)ogsr_engine\_LIB\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform)\$(TargetName).lib</ImportLibrary>
+      <AdditionalLibraryDirectories Condition="'$(OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE)'!='true'">$(SolutionDir)\3rd_party\Src\NVIDIA_DLSS\DLSS\lib\Windows_x86_64\x64;$(_OgsrBuildOutputRoot)3rd_party\_LIB\$(Configuration)\$(Platform);$(_OgsrBuildOutputRoot)ogsr_engine\_LIB\Engine\$(Configuration)\$(Platform);$(SolutionDir)\3rd_party\Src\OpenAL_Soft\libs\$(PlatformShortName);$(_OgsrBuildOutputRoot)3rd_party\_LIB\Release\$(Platform);$(_OgsrBuildOutputRoot)ogsr_engine\_LIB\Engine\Release\$(Platform);</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories Condition="'$(OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE)'=='true'">$(SolutionDir)\3rd_party\Src\NVIDIA_DLSS\DLSS\lib\Windows_x86_64\x64;$(_OgsrBuildOutputRoot)3rd_party\_LIB\$(Configuration)\$(Platform);$(_OgsrBuildOutputRoot)ogsr_engine\_LIB\Engine\$(Configuration)$(_OgsrLibConfigSuffix)\$(Platform);$(SolutionDir)\3rd_party\Src\OpenAL_Soft\libs\$(PlatformShortName);$(_OgsrBuildOutputRoot)3rd_party\_LIB\Release\$(Platform);</AdditionalLibraryDirectories>
     </Link>
   </ItemDefinitionGroup>
 

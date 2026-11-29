@@ -11,6 +11,8 @@
 #include "GameDx12FrameStructuredUpload.h"
 #include "GameDx12LevelDetails.h"
 #include "GameDx12Surface.h"
+#include "GameDx12SunCascades.h"
+#include "GameDx12ShadowCullMask.h"
 #include "GameDx12Water.h"
 #include "dx12xrayasset.h"
 #include "dx12xraylevelgeometry.h"
@@ -19,6 +21,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -211,21 +214,30 @@ public:
               const std::vector<GameDx12StaticMaterial12>& materials,
               std::string& reason);
 
-    // AUD-R4-01: prepares detail shadow snapshot before TTAPI submit so that
-    // RecordNativeFrame does not read live level/collision state while worker
-    // threads may mutate it. Returns false if the sun plan cannot be fitted.
-    bool PrepareDetailShadows(gameaux12::LevelDetails* detailSource,
-                              const DirectX::XMFLOAT4X4& viewProjection,
-                              const float cameraPosition[3],
-                              const DirectX::XMFLOAT3& sunDirection,
-                              DetailShadowSnapshot& snapshot,
-                              std::string& reason);
+    // Владеет снимком одного кадра. Запись использует те же матрицы, которыми
+    // был ограничен сбор деталей на игровом потоке.
+    struct SunFrame
+    {
+        game_shadow12::SunPlan plan{};
+        std::array<std::array<game_shadow12::ShadowCullPlane, 6>, game_shadow12::MaxSunCascades> planes{};
+        std::optional<gameaux12::DetailShadowSnapshot> details;
+        uint64_t session = 0, epoch = 0, generation = 0, frame = 0;
+        uint32_t slot = 0, width = 0, height = 0;
+        uint32_t viewMode = 0, filter = 0, biasMask = 0;
+        bool fitted = false, detailRequested = false, receiverPlane = false;
+        const char* profile = "";
+        const char* detailReason = "disabled";
+    };
+
+    SunFrame CaptureSunFrame(const GameDx12NativeFrame12::Recording& recording,
+                            const DirectX::XMFLOAT4X4& viewProjection, const float cameraPosition[3],
+                            const gamelight12::FrameSnapshot& lighting, gameaux12::LevelDetails* details);
 
     bool RecordNativeFrame(GameDx12NativeFrame12::Recording recording,
                            const GameDx12NativeFrame12::Owner& owner, IDXGIAdapter3* adapter,
                            const DirectX::XMFLOAT4X4& logicalViewProjection,
                            const float cameraPosition[3], const gameaux12::Frame& extras,
-                           const gameaux12::DetailShadowSnapshot* detailShadowSnapshot,
+                           const SunFrame& sun,
                            const gamelight12::FrameSnapshot& lighting,
                            const gamewater12::Frame& water,
                            FrameStats12& stats, AuxStats& auxStats,

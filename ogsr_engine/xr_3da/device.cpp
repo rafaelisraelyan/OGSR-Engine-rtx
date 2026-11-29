@@ -291,6 +291,14 @@ void CRenderDevice::on_idle()
             frameTelemetry.SetDx12CaptureMs(dx12CapTimer.ElapsedMs());
         }
 
+        // Пока зависимости TTAPI не проверены, завершаем native-кадр до запуска вторичного потока.
+        if (hasDx12Prepared)
+        {
+            const ogsr_telemetry::ScopedTimerMs dx12RenderTimer(telemetryEnabled);
+            GameDx12Bridge_RenderPreparedFrame();
+            frameTelemetry.SetDx12BridgeMs(dx12RenderTimer.ElapsedMs());
+        }
+
         const auto SecondThreadStartTime = std::chrono::high_resolution_clock::now();
 
         // allow secondary thread to do its job
@@ -352,13 +360,6 @@ void CRenderDevice::on_idle()
             }
         });
         frameTelemetry.SetTtapiSubmitMs(submitTimer.ElapsedMs());
-
-        if (hasDx12Prepared)
-        {
-            const ogsr_telemetry::ScopedTimerMs dx12RenderTimer(telemetryEnabled);
-            GameDx12Bridge_RenderPreparedFrame();
-            frameTelemetry.SetDx12BridgeMs(dx12RenderTimer.ElapsedMs());
-        }
 
         Statistic->RenderTOTAL_Real.FrameStart();
         Statistic->RenderTOTAL_Real.Begin();

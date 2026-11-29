@@ -73,10 +73,6 @@ private:
         uint32_t levelIndex = UINT32_MAX;
     };
 
-    bool LoadPending(IGame_Level& level, GameDx12StaticScene12& scene,
-                     const GameDx12StaticSceneOwner12& owner, std::string& reason);
-    void Capture(IGame_Level& level, const float eye[3]);
-
     Frame m_frame;
     Counts m_rigidCounts;
     Counts m_skinnedCounts;

@@ -4014,48 +4014,87 @@ void GameDx12StaticScene12::FramePreparation::Clear()
     }
 }
 
-bool GameDx12StaticScene12::PrepareDetailShadows(
-    gameaux12::LevelDetails* detailSource,
-    const DirectX::XMFLOAT4X4& viewProjection,
-    const float cameraPosition[3],
-    const DirectX::XMFLOAT3& sunDirection,
-    DetailShadowSnapshot& snapshot,
-    std::string& reason)
+GameDx12StaticScene12::SunFrame GameDx12StaticScene12::CaptureSunFrame(
+    const GameDx12NativeFrame12::Recording& recording, const DirectX::XMFLOAT4X4& viewProjection,
+    const float cameraPosition[3], const gamelight12::FrameSnapshot& lighting,
+    gameaux12::LevelDetails* detailSource)
 {
-    snapshot = {};
-    if (!detailSource || !cameraPosition ||
-        !std::isfinite(cameraPosition[0]) || !std::isfinite(cameraPosition[1]) ||
-        !std::isfinite(cameraPosition[2]))
+    SunFrame sun;
+    sun.session = LevelSession();
+    sun.epoch = LevelEpoch();
+    sun.generation = Generation();
+    sun.frame = lighting.frame;
+    sun.slot = recording.slot;
+    sun.width = recording.width;
+    sun.height = recording.height;
+    sun.viewMode = SceneViewMode();
+    const auto filter = SceneSunFilter();
+    const auto& settings = SceneSunSettings();
+    sun.receiverPlane = SceneReceiverPlaneSunRequested();
+    sun.filter = filter != 0 ? filter : !sun.receiverPlane ? 3u : m_sunShadowSlices > 1 ? 2u : 7u;
+    sun.biasMask = settings.biasMask & 3u;
+    sun.profile = settings.profile;
+    sun.detailRequested = SceneDetailSunShadowsRequested();
+    if (!m_sunShadow || !lighting.enabled || !lighting.sunEnabled || !lighting.shadowsEnabled ||
+        lighting.levelSession != sun.session || lighting.levelEpoch != sun.epoch ||
+        (sun.viewMode != 0 && sun.viewMode < 4))
     {
-        reason = "invalid detail source or camera";
-        return false;
+        sun.detailReason = "sun_disabled";
+        return sun;
+    }
+    if (!FiniteMatrix(viewProjection) || !cameraPosition || !std::isfinite(cameraPosition[0]) ||
+        !std::isfinite(cameraPosition[1]) || !std::isfinite(cameraPosition[2]))
+    {
+        sun.detailReason = "invalid_camera";
+        return sun;
     }
 
-    const uint32_t sunFilter = SceneSunFilter();
-    const auto& sunSettings = SceneSunSettings();
-
-    game_shadow12::SunPlan sunPlan{};
-    bool fitted = game_shadow12::MakeSunPlan(viewProjection, cameraPosition, sunDirection,
-        m_sunShadowSlices, m_sunShadowResolution, static_cast<float>(sunSettings.distance), sunPlan,
-        sunFilter >= game_shadow12::FirstContinuousSunMode);
-    if (!fitted)
+    const bool fitRequested = settings.distance != 0 && m_sunShadowSlices == settings.count;
+    sun.fitted = fitRequested && game_shadow12::MakeSunPlan(viewProjection, cameraPosition,
+        {lighting.sunDirection.x, lighting.sunDirection.y, lighting.sunDirection.z},
+        m_sunShadowSlices, m_sunShadowResolution, static_cast<float>(settings.distance), sun.plan,
+        filter >= game_shadow12::FirstContinuousSunMode);
+    for (uint32_t i = 0; i < sun.plan.count; ++i)
+        sun.fitted &= BuildFrustum(sun.plan.cascades[i].viewProjection, sun.planes[i].data());
+    if (!sun.fitted)
     {
-        sunPlan = {};
+        sun.plan = {};
+        auto& fallback = sun.plan.cascades[0];
+        fallback.viewProjection = SunShadowViewProjection(cameraPosition, viewProjection,
+            lighting.sunDirection, m_sunShadowResolution);
+        fallback.depthSpan = 192.0f - 0.1f;
+        fallback.radius = kSunShadowRadius;
+        fallback.texelWorld = 2.0f * kSunShadowRadius / m_sunShadowResolution;
+        if (FiniteMatrix(fallback.viewProjection) && BuildFrustum(fallback.viewProjection, sun.planes[0].data()))
+            sun.plan.count = 1;
+        if (fitRequested && lighting.frame % 120 == 0)
+            Msg("ph_dx12_csm: fallback=invalid_cascade_plan active=%u", sun.plan.count);
+    }
+    if (!sun.detailRequested)
+        return sun;
+    if (!sun.plan.count || !detailSource || !m_sunShadowAuxPipeline)
+    {
+        sun.detailReason = !sun.plan.count ? "no_cascade" : !detailSource ? "no_detail_source" : "no_pipeline";
+        return sun;
     }
 
     std::array<gameaux12::DetailShadowRegion, game_shadow12::MaxSunCascades> regions{};
-    bool valid = true;
-    for (uint32_t i = 0; i < sunPlan.count; ++i)
-        valid &= gameaux12::DetailCasterRegion(sunPlan.cascades[i].viewProjection, regions[i]);
-    if (!valid)
-    {
-        reason = "invalid shadow region";
-        return false;
-    }
+    for (uint32_t i = 0; i < sun.plan.count; ++i)
+        if (!gameaux12::DetailCasterRegion(sun.plan.cascades[i].viewProjection, regions[i]))
+        {
+            sun.detailReason = "invalid_region";
+            return sun;
+        }
 
-    detailSource->CollectShadow(std::span(regions).first(sunPlan.count),
-        kDetailShadowBudget, cameraPosition, snapshot);
-    return true;
+    sun.details.emplace();
+    detailSource->CollectShadow(std::span(regions).first(sun.plan.count), kDetailShadowBudget,
+        cameraPosition, *sun.details);
+    if (!gameaux12::ValidDetailShadowCoverage(*sun.details, sun.plan.count))
+    {
+        sun.detailReason = "invalid_coverage";
+        sun.details.reset();
+    }
+    return sun;
 }
 
 bool GameDx12StaticScene12::RecordNativeFrame(
@@ -4063,7 +4102,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     const GameDx12NativeFrame12::Owner& owner, IDXGIAdapter3* adapter,
     const DirectX::XMFLOAT4X4& logicalViewProjection,
     const float cameraPosition[3], const gameaux12::Frame& extras,
-    gameaux12::LevelDetails* detailSource,
+    const SunFrame& sun,
     const gamelight12::FrameSnapshot& lighting,
     const gamewater12::Frame& water,
     FrameStats12& stats, AuxStats& auxStats, std::string& reason)
@@ -4078,6 +4117,10 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         return Fail(reason, "static scene is not available");
     if (frameSlot >= kFrameConstantsSlots)
         return Fail(reason, "static scene frame slot out of range");
+    if (sun.session != LevelSession() || sun.epoch != LevelEpoch() || sun.generation != Generation() ||
+        sun.frame != lighting.frame || sun.slot != frameSlot || sun.width != recording.width ||
+        sun.height != recording.height)
+        return Fail(reason, "stale static scene sun snapshot");
     if (!FiniteMatrix(logicalViewProjection) || cameraPosition == nullptr ||
         !std::isfinite(cameraPosition[0]) || !std::isfinite(cameraPosition[1]) ||
         !std::isfinite(cameraPosition[2]))
@@ -4095,8 +4138,8 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         for (uint32_t slice=0;slice<m_localShadowSlices;++slice)
             localProjections[slice].address = game_shadow12::LegacyShadowAddress(slice,kLocalShadowSize);
     }
-    game_shadow12::SunPlan sunPlan;
-    std::array<std::array<FrustumPlane, 6>, game_shadow12::MaxSunCascades> sunPlanes{};
+    const auto& sunPlan = sun.plan;
+    const auto& sunPlanes = sun.planes;
     LocalShadowViews localShadowViews;
     game_shadow12::ShadowAddressPlan adaptiveAddresses;
     game_shadow12::ShadowDescriptors::Binding adaptiveBinding;
@@ -4110,18 +4153,16 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     if (stats.adaptiveRequested)
         stats.adaptive.fallback = !SceneLocalShadowsRequested() ? "local_shadows_disabled" :
             !m_shadowDescriptors ? "descriptor_heap_unavailable" : !adapter ? "dxgi_adapter_unavailable" : "lighting_inactive";
-    const uint32_t viewMode = SceneViewMode();
+    const uint32_t viewMode = sun.viewMode;
     static const bool legacyWaterSsr = gamewater12::Enabled("OGSR_DX12_GAME_LEGACY_WATER_SSR");
     constants.legacyWaterSsr = legacyWaterSsr ? 1u : 0u;
-    const uint32_t sunFilter = SceneSunFilter();
-    const auto& sunSettings = SceneSunSettings();
-    constants.sunFilter = sunFilter != 0 ? sunFilter : !SceneReceiverPlaneSunRequested() ? 3u : m_sunShadowSlices > 1 ? 2u : 7u;
+    constants.sunFilter = sun.filter;
     constants.localFilterRadius = SceneLocalFilterRadius();
     constants.pointFaceBlendStart = game_shadow12::PointFaceBlendStart(game_shadow12::MinShadowMapResolution);
     stats.sunFilter = constants.sunFilter;
     stats.localFilterRadius = constants.localFilterRadius;
-    stats.detailSunShadows = SceneDetailSunShadowsRequested();
-    constants.sunReceiverBiasMask = sunSettings.biasMask & 3u;
+    stats.detailSunShadows = sun.detailRequested;
+    constants.sunReceiverBiasMask = sun.biasMask;
     constants.sunShadowResolution = m_sunShadowResolution;
     constants.localShadowConfig[0] = m_localShadow ? m_localShadowSlices : 0;
     constants.localShadowConfig[1] = m_localShadow ? 1u : 0u;
@@ -4143,42 +4184,20 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             constants.hemiColor = {lighting.hemi.x, lighting.hemi.y, lighting.hemi.z, 1.0f};
         constants.sunDirection = {lighting.sunDirection.x, lighting.sunDirection.y, lighting.sunDirection.z, 0.0f};
         constants.sunColor = {lighting.sunColor.x, lighting.sunColor.y, lighting.sunColor.z,
-            SceneReceiverPlaneSunRequested() ? 1.0f : 0.0f};
-        if (m_sunShadow != nullptr && (viewMode == 0 || viewMode >= 4) &&
-            lighting.sunEnabled && lighting.shadowsEnabled)
+            sun.receiverPlane ? 1.0f : 0.0f};
+        if (sunPlan.count)
         {
             const auto start = Clock::now();
-            const bool fitRequested = sunSettings.distance != 0 && m_sunShadowSlices == sunSettings.count;
-            bool fitted = fitRequested && game_shadow12::MakeSunPlan(logicalViewProjection, cameraPosition,
-                {lighting.sunDirection.x, lighting.sunDirection.y, lighting.sunDirection.z},
-                m_sunShadowSlices, m_sunShadowResolution, static_cast<float>(sunSettings.distance), sunPlan,
-                sunFilter >= game_shadow12::FirstContinuousSunMode);
-            for (uint32_t slice = 0; slice < sunPlan.count; ++slice)
-                fitted &= BuildFrustum(sunPlan.cascades[slice].viewProjection, sunPlanes[slice].data());
-            if (!fitted)
-            {
-                sunPlan = {};
-                auto& fallback = sunPlan.cascades[0];
-                fallback.viewProjection = SunShadowViewProjection(cameraPosition, logicalViewProjection,
-                    lighting.sunDirection, m_sunShadowResolution);
-                fallback.depthSpan = 192.0f - 0.1f;
-                fallback.radius = kSunShadowRadius;
-                fallback.texelWorld = 2.0f * kSunShadowRadius / m_sunShadowResolution;
-                if (FiniteMatrix(fallback.viewProjection) && BuildFrustum(fallback.viewProjection, sunPlanes[0].data()))
-                    sunPlan.count = 1;
-                if (fitRequested && lighting.frame % 120 == 0)
-                    Msg("ph_dx12_csm: fallback=invalid_cascade_plan active=%u", sunPlan.count);
-            }
             constants.lightingFlags[3] = sunPlan.count;
             constants.sunCameraForward = {sunPlan.cameraForward.x, sunPlan.cameraForward.y,
-                sunPlan.cameraForward.z, fitted ? 1.0f : 0.0f};
+                sunPlan.cameraForward.z, sun.fitted ? 1.0f : 0.0f};
             for (uint32_t slice = 0; slice < sunPlan.count; ++slice)
             {
                 const auto& cascade = sunPlan.cascades[slice];
                 constants.sunShadowViewProjection[slice] = Transpose(cascade.viewProjection);
                 constants.sunCascadeData[slice] = {cascade.splitNear, cascade.splitFar, cascade.blendStart, cascade.texelWorld};
                 // Сохраняем смещение в метрах при изменении глубины ортообъёма.
-                constants.sunDepthBias[slice] = (sunSettings.biasMask & 2u) != 0
+                constants.sunDepthBias[slice] = (sun.biasMask & 2u) != 0
                     ? 0.000015f * (192.0f - 0.1f) / cascade.depthSpan : 0.0f;
             }
             stats.shadowCpuMs += Ms(start);
@@ -5105,18 +5124,17 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     D3D12_GPU_VIRTUAL_ADDRESS detailShadowSrv = 0;
     const bool logDetails = lighting.diagnosticBurst || lighting.frame == 1 || lighting.frame % 120 == 0;
     if (stats.detailSunShadows && logDetails &&
-        (sunPlan.count == 0 || !validExtras || !detailSource || !m_sunShadowAuxPipeline))
+        (!validExtras || !sun.details))
         Msg("ph_dx12_shadow_details: frame=%llu slot=%u requested=1 actual=off complete=0 retained=0 placements=0 instances=0 pending_slots=0 reason=%s",
             static_cast<unsigned long long>(lighting.frame), frameSlot,
-            !sunPlan.count ? "no_cascade" : !validExtras ? "invalid_snapshot" :
-            !detailSource ? "no_detail_source" : "no_pipeline");
+            !validExtras ? "invalid_snapshot" : sun.detailReason);
     if (!stats.detailSunShadows && logDetails)
         Msg("ph_dx12_shadow_details: frame=%llu slot=%u requested=0 actual=off complete=0 retained=0 placements=0 instances=0 pending_slots=0 reason=disabled",
             static_cast<unsigned long long>(lighting.frame), frameSlot);
-    if (sunPlan.count != 0 && validExtras && detailShadowSnapshot && stats.detailSunShadows && m_sunShadowAuxPipeline)
+    if (validExtras && sun.details)
     {
         const char* detailStatus = "invalid_region";
-        const gameaux12::DetailShadowSnapshot& candidate = *detailShadowSnapshot;
+        const gameaux12::DetailShadowSnapshot& candidate = *sun.details;
         std::vector<DirectX::XMFLOAT4X4> transforms;
         auto& upload = m_detailShadowUploads[frameSlot];
         try
@@ -5188,7 +5206,6 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                                 preparedDetailCoverage &= ~(1u << i);
                     }
                 }
-            }
         }
         catch (const std::bad_alloc&)
         {
@@ -5799,7 +5816,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         const float distance = constants.sunCameraForward.w != 0.0f ? sunPlan.cascades[sunPlan.count - 1].splitFar : 0.0f;
         Msg("ph_dx12_csm: frame=%llu profile=%s cascade_count=%u active_cascades=%u resolution=%u shadow_distance=%.3f "
             "total_draws=%u cpu_prep_ms=%.4f cpu_record_ms=%.4f memory_bytes=%llu",
-            static_cast<unsigned long long>(lighting.frame), sunSettings.profile, m_sunShadowSlices, sunPlan.count,
+            static_cast<unsigned long long>(lighting.frame), sun.profile, m_sunShadowSlices, sunPlan.count,
             m_sunShadowResolution, distance, stats.staticShadowDraws + stats.dynamicShadowDraws,
             stats.cull_ms, Ms(shadowRecordStart), static_cast<unsigned long long>(m_sunShadowBytes));
         for (uint32_t slice = 0; slice < sunPlan.count; ++slice)
