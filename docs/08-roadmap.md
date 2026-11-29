@@ -1,10 +1,65 @@
 # 08 — План работ
 
 > **Актуальная рабочая ветка DX12:** `experiment/f43-csm-r2-c`.
-> **Дата сверки:** 2026-11-27. Проверенный HEAD перед docs-only обновлением: `58d921785e631c9676c3367f8cb717d19fceb224`. Jupiter loading recovered; adaptive hardware GBV observed-window PASS and non-validation Banked/Adaptive A/B PASS WITH NOTES. Banked remains default; performance optimization active.
+> **Историческая сверка:** 2026-11-27 (текущая координация и SHA — в новых checkpoint ниже). Проверенный HEAD перед docs-only обновлением: `58d921785e631c9676c3367f8cb717d19fceb224`. Jupiter loading recovered; adaptive hardware GBV observed-window PASS and non-validation Banked/Adaptive A/B PASS WITH NOTES. Banked remains default; performance optimization active.
 > **Область сверки:** экспериментальная ветка DX12, не текущий production `prypiat`. На момент сверки ветки имеют 126/72 уникальных коммита соответственно (merge-base `01bcc0b7ad4ec858b5f72987248e747309c9beda`). Не выполнять автоматический merge/rebase. Это не разрешение на интеграцию в prypiat.
 > **Приоритет источника:** текущая сводка ниже и актуальная матрица F имеют приоритет над датированными историческими статусами и гейтами в этом файле. История сохраняется, но не используется как задание на повторную реализацию. Source-only, CPU PASS, WARP, hardware runtime и независимая приёмка — разные статусы.
 > **Параллельные треки:** V (clouds), P (PhysX), DX11 и другие направления сохранены с их последними документированными статусами; их отдельные рабочие ветки в этой сверке не проверялись. Не считать их состояния актуальными на 2026-11-27 без отдельной сверки.
+
+## Latest coordination checkpoint — 2026-11-29: R6 / ARCH / Engine Hardening / H-PERF
+
+**Docs-only reconciliation, base `c78c9465d08eb0da2df3b64799fdc5ce6ef37824`.** [Unified Rendering Architecture #50](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/50) and [Engine Hardening #51](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/51) remain strategic workstreams, not optional cleanup. GitHub inventory: 48 open Issues, 0 closed Issues (PRs excluded); open status includes partially corrected defects, historical validation gaps and planned architecture, not 48 newly confirmed bugs. Preserve [R4 parity #14](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/14), quality #41/#32 and GR #40; no duplicate tickets or automatic closure. The following coordination supersedes ambiguous historical NEXT labels, not their evidence.
+
+### Канонические обозначения для новых заданий
+
+| Track | Обозначение в новых заданиях и roadmap | Совместимость со старыми ссылками / назначение |
+|---|---|---|
+| Engine Hardening | **EH-0–EH-6 (#51)** | Алиасы существующих H0–H6 в #51; сквозная корректность, provenance, интеграция, CI, lifetime. Исходные номера в Issue #51 и его evidence не изменяются. |
+| Whole-engine performance | **H-PERF-0–H-PERF-3** | Исторический этап H0–H3 roadmap: ранние baseline-профили; затем аудит/оптимизация simulation, A-Life, AI, physics после G3 RT-теней и G5 RT-отражений. |
+| Unified Rendering Architecture | **ARCH-0–ARCH-8 (#50)** | Независимый архитектурный план native DX12; реализовывать контролируемыми slices, без wholesale rewrite. |
+| PhysX | **P / G5.0-H0 (all-human prep)** | Исторический H0 внутри PhysX G5.0 не относится ни к EH-0, ни к H-PERF-0. |
+| Historical standalone audit | **F3.5 / H1 fence finding** | Исторический идентификатор дефекта, не новый этап работ. |
+
+**Правило для Codex и review:** не использовать голые H0/H1/H2/H3 в новых заданиях. Писать, например, `EH-1 (#51 H1): Core/VFS correctness` либо `H-PERF-1 (historical roadmap H1): whole-engine threading audit`. Для прежних ссылок учитывать контекст и точный SHA; не менять исторические решения или начинать повторную реализацию из-за переименования.
+
+### Текущая последовательность и гейты
+
+- **F4.3-Q-R6 — ACTIVE, source candidate published:** `gemini/f43-quality-r6` HEAD [8f30d651bab7c047600ff72d4d11d36d8faa9c34](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/commit/8f30d651bab7c047600ff72d4d11d36d8faa9c34), [один коммит поверх R5](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/compare/230f5780fc066c6096fb1af724214d29f1d3abf1...8f30d651bab7c047600ff72d4d11d36d8faa9c34), 8 изменённых файлов (sun filter, StaticScene, launcher и целевые тесты). Это проверка remote SHA/diff inventory, **не** независимое ревью математики, build/GPU PASS или визуальная приёмка. NEXT: narrow R6 diff/evidence review, затем owner acceptance по существующему [R6 plan](dx12-f43-q-r6-ixray-solar-environment-plan.md). R5 остаётся контрольным диагностическим кандидатом; R6-C temporal/coverage и R6-D не считать завершёнными по названию коммита.
+- **Параллельно EH-1 и V:** продолжать уже разрешённые адресные проверки Core/VFS и облачной математики. Общий immutable Environment contract готовить сейчас; sky, cloud composition, ground attenuation и water parity принимать отдельно. Не менять concurrent cloud branch, не смешивать с R6 CSM, не откладывать текущие fixes до ARCH-1–8.
+- **После стабилизации критических дефектов — архитектурная миграция обязательна.** ARCH-0 read-only можно подготовить параллельно R6/EH-0, без повторного полного аудита и новых worktrees. До ARCH-1: выбрать точный контрольный SHA, получить доказательства корректности затронутых критических raster/CPU/GPU/lifetime путей, зафиксировать оставшиеся gaps/риски и regression baseline; завершить совместимый H0 inventory (#51, EH-0) и независимый design review ARCH-0, получить решение владельца о начале конкретного slice. Не требовать формального закрытия всех 48 Issues, но не обходить блокирующие дефекты и gates. Внедрять обязательный [Modular Production ADR](dx12-modular-production-adr.md) уже при текущих исправлениях; это не разрешение на большой рефакторинг.
+- **Далее:** ARCH-1–8 согласовывать с F4.4/F4.5/F5/F6 и EH-2/4/6; сохранять исходные R4 semantic contracts, legacy fallback, текущие NativeFrame/GR/queue/fence, shadow cache/adaptive/clustered components по фактическому source state. F4.2-SKY (#15/#21) — ранее согласованное раннее исключение. Не блокировать разрешённые параллельные parity задачи и не начинать G production DXR до соответствующих gates; G0–G2 research остаётся отдельным решением.
+
+### EH — Engine Hardening (#51)
+
+| Milestone | Scope / current documented gate |
+|---|---|
+| EH-0 (#51 H0) | ACTIVE: remote reconciliation documented; local Git/worktree, dependency/build/evidence matrix and reviewed integration plan pending. Один AS-IS inventory совместно с ARCH-0. |
+| EH-1 (#51 H1) | Core/VFS/AI graph. Verified remote HEAD [f896e08eac3354aa8fd6535568523046a4d47f91](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/commit/f896e08eac3354aa8fd6535568523046a4d47f91) on `feature/h1-core-vfs-hardening`; source corrections published; Windows/final evidence/compatibility acceptance HOLD. No merge. |
+| EH-2 (#51 H2) | NativeFrame error states, fences, resize, device loss, bounded quarantine, restart/reload/exit (#19; #2/#3/#7 historical symptoms); full acceptance open. |
+| EH-3 (#51 H3) | F4.3 hardware/visual acceptance (#49/#41/#32): production PSO fix history retained, R6 quality open; real gameplay and independent hardware/perf gates separate. |
+| EH-4 (#51 H4) | Build/dependency provenance, CI, diagnostics, licensing, scheduler competition and modular enforcement; coordinate ARCH-0/7 and #38/#39/#40. |
+| EH-5 (#51 H5) | PhysX/test integrity; retain ODE primary and opt-in ragdoll scope, no living-character backend replacement. |
+| EH-6 (#51 H6) | Reviewed integration slices and continued parity/features with #14/#50; separate owner approval for merge and production acceptance. |
+
+Detailed TD-01–17 / AUD-R3-01–09 mapping, evidence and acceptance remain in [#51](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/51); aliases do not reset gates or change priorities.
+
+### ARCH — Unified Rendering Architecture (#50)
+
+Target data flow: X-Ray Game Runtime → X-Ray Render Adapter (owner capture) → canonical Render Scene (stable identity/generation, geometry/material/light registries, object lighting/environment/visibility) → modular feature passes → minimal pass/resource dependency tracker → existing NativeFrame + GR → DX12 backend (optional future DXR). Preserve working implementations; no second device, queue, registry, frame owner or scheduler.
+
+| Milestone | Deliverable (planned; not formal acceptance) |
+|---|---|
+| ARCH-0 | Read-only AS-IS owner/dependency/resource/pass matrix; Known Issues, root-cause, R4 semantic parity, regression and technical-debt registers; TO-BE interfaces and incremental migration plan. Independent design review + owner decision required. |
+| ARCH-1 | Canonical Render Scene; geometry/objects, immutable inputs, stable handles and visibility/bounds. |
+| ARCH-2 | Unified Legacy-first material semantics and pass-specific depth/shadow/opaque/cutout/blend techniques, shader ABI. |
+| ARCH-3 | Object/environment lighting contract: directional hemi, sun/CSM, local lights, sky/cloud transmission, water and other consumers; linear color and validity. |
+| ARCH-4 | Feature-specific geometry/shadow passes and deterministic draw packets, reuse GR and existing owners. |
+| ARCH-5 | Minimal Render Graph / pass-resource dependency tracker: explicit reads/writes, transitions, resource lifetime, validation and deterministic scheduling; async compute/aliasing only after profiling and separate approval. |
+| ARCH-6 | OGSR Render Inspector (ImGui): passes, CPU/GPU timings, resources, draw/caster counts, rejection reasons and intermediate targets. |
+| ARCH-7 | Shared CI/preflight and visual regression infrastructure with EH-4, including real hardware production PSO gate. |
+| ARCH-8 | Integrated real-content acceptance: R4/DX11 fallback, Jupiter/Zaton, lifecycle, quality and measured performance. Tracker #50 closes only after ARCH-8 and owner agreement, not after writing design. |
+
+ARCH-0–8 scope and checklists: [#50](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/50). The 2026-11-27 [Modular Production ADR](dx12-modular-production-adr.md) remains normative; no arbitrary file-size limits, duplicate subsystems or bulk rewrite. Implementation steps must name existing owners, dependency direction, cancellation/fence/retirement policy and targeted test gates. Use the existing Code Knowledge Graph for bounded navigation and source impact analysis, not as a substitute for source review; no automatic issue closure, merge, game launch or code changes authorized by this checkpoint.
 
 ## Latest checkpoint — 2026-11-29: R5 owner diagnostic verdict / R6 IX-Ray reference and parallel environment
 
@@ -41,18 +96,18 @@ Identical recorded EXE/save/profile/archive hashes and launch mode except detail
 **Source review HOLD:** R4 candidate `eeeaddfc64495a840df78f02b303049ee678d386` (parent `f15d063e02c8fb327be297ad3fe43f4ea7c28e19`), 12 files +372/-101 verified. [Independent follow-up review and narrow Codex handoff](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/da40cab9457cdcd69ca209dc8a0b6aa7bb2f8561/docs/dx12-f43-q-r4-nvidia-followup-review.md). No Windows/GPU/runtime evidence for candidate. R3 baseline unchanged.
 
 - R4-B correction checkpoint: AUD-02/05 source-fixed with notes; AUD-01/03/06/07/08/09 partial, AUD-04 remains unfixed, AUD-10 build gate fails source inspection. Multiple compile blockers in Bridge/StaticScene/GR, LuaJIT producer/consumer mismatch. New skeletal bounds publication regression and unsafe invalid-pose trace; detail shadows preparation must share exact SunPlan and be gated by actual modes.
-- NEXT: build-capable Codex on existing Q:\\ checkout, current candidate, narrow compile and correctness closure first; no wholesale rewrite or repeated architecture audit. Then targeted production-path tests, feature-on/off provenance, run-wide telemetry, serial oracle/overlap opt-out, hardware validation and owner-controlled matched benchmark. No numerical speedup or runtime PASS, no merge/issue closure. H1/PhysX/clouds unchanged.
+- NEXT: build-capable Codex on existing Q:\\ checkout, current candidate, narrow compile and correctness closure first; no wholesale rewrite or repeated architecture audit. Then targeted production-path tests, feature-on/off provenance, run-wide telemetry, serial oracle/overlap opt-out, hardware validation and owner-controlled matched benchmark. No numerical speedup or runtime PASS, no merge/issue closure. H1 (EH-1, #51)/PhysX/clouds unchanged.
 
 ## Latest checkpoint — 2026-11-29: F4.3-Q-R4 Hydrogen recovery (source review)
 
 **Scope:** quality-recovery feature branches, not prypiat. R3 `0dfdcdc7dabfdbd8dca43279c680cd37efab8e5a` owner-tested Jupiter (two clean exits, Q-Balanced; detail sun shadows off); full parity remains open. R4 WIP `f15d063e02c8fb327be297ad3fe43f4ea7c28e19` on `gemini/f43-quality-r4` preserved after quota interruption. **HOLD for runtime acceptance**. [Independent architecture review and execution handoff](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/f20d1d83c3a5050c76ad64af0bce09baff9d3473/docs/dx12-f43-q-r4-hydrogen-wip-review.md). No final-WIP Windows/GPU validation or speedup evidence. R3 and R4 refs unchanged by this documentation review.
 
-- R4-A: source review of 16 modified files completed; AUD-R4-01–10 documented. P0: post-TTAPI live dependency boundary (#38/#50), model string lifetime and first-frame publication (#35/#47), independent detail registration and conservative culling (#46), telemetry validity (#48/#39), dependency/build isolation (#51 H4).
-- R4-B: close P0 with serial oracle/overlap opt-out; retain one native owner and one GR pool. No new H1 integration, DXR, PhysX or cloud scope.
+- R4-A: source review of 16 modified files completed; AUD-R4-01–10 documented. P0: post-TTAPI live dependency boundary (#38/#50), model string lifetime and first-frame publication (#35/#47), independent detail registration and conservative culling (#46), telemetry validity (#48/#39), dependency/build isolation (#51 H4 / EH-4).
+- R4-B: close P0 with serial oracle/overlap opt-out; retain one native owner and one GR pool. No new H1 (EH-1, #51) integration, DXR, PhysX or cloud scope.
 - R4-C: matched attribution and worker-scaling benchmark, then owner-controlled runtime validation (#38/#39/#49/#19). R3 previously measured ~15–18 ms frame / ~4 ms GPU; residual ~8–9 ms unassigned. Normal native path has no R4 swapchain; double Present hypothesis rejected. Measure remaining R4, TTAPI and full engine timeline. No numerical improvement claim.
 - R4-D/E/F: measured startup/runtime stutter recovery, Q-Details actual caster/coverage and quality/performance A/B (#41/#46/#47/#48); preserve R4/DX11 parity and actual scene membership. No issue closure or automatic merge.
 
-This checkpoint supersedes the older immediate-next status for the quality-recovery branch only. Historical matrix and parallel tracks retained. H1, PhysX and clouds not re-reviewed here. Detailed acceptance gates are in the linked report.
+This checkpoint supersedes the older immediate-next status for the quality-recovery branch only. Historical matrix and parallel tracks retained. H1 (EH-1, #51), PhysX and clouds not re-reviewed here. Detailed acceptance gates are in the linked report.
 
 ## Текущий статус и ближайшая работа — 2026-11-27
 
@@ -151,8 +206,8 @@ DXR. IX-Ray 1.6 STCoP — референс для архитектуры (см. 
   перенос игрового кадра и аппаратные лучи. Этап F0 можно начинать параллельно B2.
 - **E:** технический долг и воспроизводимость сборки, без автоматического
   расширения объёма правок.
-- **H:** поздний аудит и адресная оптимизация **всего игрового движка** после
-  RT-рубежей; не путать с архитектурным DX12 F3.5.
+- **H-PERF (исторический H):** поздний аудит и адресная оптимизация **всего игрового движка** после
+  RT-рубежей; не путать с архитектурным DX12 F3.5 или текущим EH (#51).
 - **I–L (новые планы, не реализованы):** секционный world streaming,
   высотная видимость, растительность/тени, бесшовные миры и возможность
   повторного использования DX12/DXR командой IX-Ray Platform.
@@ -299,7 +354,7 @@ F4.0** — `920a3f168d8820ffbb065c1027b739eaaac27788` (B3-B2A).
 | **F5/F6 и G0–G5 (DXR)** | ◻ Запланированы; рабочего игрового DXR PASS нет | F5 temporal/F6 perf после игровой базы; G0–G2 можно исследовать отдельно, G3 — RT-тени, G5 — отражения после принятого PBR raster/material path |
 | **V — Volumetric Clouds** | 🔴 V2.3h-A03b-R02: независимый CPU audit **BLOCKED / STOP** (2026-11-01); V2 NOT ACCEPTED | HCS1/HCS2 не портировать в HLSL; следующий **R03A architecture review (PLANNED)**; GPU/игровой PASS отсутствуют. V независим от F4/G; см. датированный срез ниже |
 | **P — PhysX ragdoll** | 🔎 ODE/скелетная архитектура исследованы; P0–P2 НЕ ПРИНЯТЫ | Один NPC ragdoll сначала в OGSR DX11/R4; ODE fallback; не блокировать F4 |
-| **H, I–L, VFX, AUDIO** | 📝 Запланировано или исследуется; новые runtime PASS не предъявлены | Гейты и зависимости указаны ниже; не считать roadmap-решения реализованными возможностями |
+| **H-PERF (исторический H), I–L, VFX, AUDIO** | 📝 Запланировано или исследуется; новые runtime PASS не предъявлены | Гейты и зависимости указаны ниже; не считать roadmap-решения реализованными возможностями |
 
 **Проверяемые артефакты, не опубликованные в `prypiat`:**
 
@@ -388,7 +443,7 @@ F4.0** — `920a3f168d8820ffbb065c1027b739eaaac27788` (B3-B2A).
 | F3.5 · Multithreaded Renderer Foundation | ✅ F3.5.1–F3.5.6B в Git; standalone CONDITIONAL PASS по независимому аудиту | Не выдавать за игровой runtime; закрыть непроверенные hardware fault/race/perf гейты |
 | F3.5.1 · Representative snapshot prototype | ✅ Закоммичен `84de634e` | Далее выполнены F3.5.2A/B: culling, compaction, draw ordering |
 | G · DXR | 🆕 План, зависит от F | G0: проверка возможностей GPU/драйвера; архитектурный ориентир Control + Metro закреплён 2026-10-22, реализация не начата |
-| H · Многопоточность | ⬜ План | H0: базовые профили, H1 после RT-теней и отражений |
+| H-PERF · Многопоточность (исторический H) | ⬜ План | H-PERF-0: базовые профили, H-PERF-1 после RT-теней и отражений |
 | I · World Streaming | ⬜ Концепция | I0: аудит X-Ray ресурсов/уровней и ownership |
 | J · Высота / LOD / растения / тени | ⬜ Концепция | J0: инвентаризация LOD/detail/CSM |
 | K · Seamless World | ⬜ Возможность на базе I/J | K0: формат регионов и A-Life/AI constraints |
@@ -902,7 +957,7 @@ VFS Readiness R2 — внешний evidence-пакет, а не production-из
 **Решение об области работ:** на текущем этапе **только собственный DX12 renderer /
 standalone `xrDX12Smoke.exe`** становится потребителем GR Job System.
 Физика, AI, анимация, streaming и фоновые задачи аудио **не интегрируются сейчас**:
-позднее, после измерений DX12 и отдельного аудита зависимостей, в направлении H.
+позднее, после измерений DX12 и отдельного аудита зависимостей, в направлении H-PERF.
 Специализированные realtime-потоки (особенно audio callback) не обязаны
 использовать общий пул; запрещено блокировать realtime audio callback ожиданием job.
 
@@ -957,7 +1012,7 @@ Multithreaded Renderer Foundation до F4. Ссылки F3.3/F3.4/F3.5 в таб
 
 ### F3.5 — Multithreaded Renderer Foundation: архитектура ДО массового переноса F4
 
-**Мотивация:** D3D12 позволяет записывать независимые command lists с нескольких CPU threads, но это не делает устаревший frame loop X-Ray автоматически многопоточным. После F3 достаточно рабочего 3D-пути, чтобы проверить модель владения состоянием; откладывание этих границ до H создаёт риск переписывать F4. **F3.5 — архитектурный минимальный прототип, не обещание прироста FPS и не переписывание simulation scheduler.**
+**Мотивация:** D3D12 позволяет записывать независимые command lists с нескольких CPU threads, но это не делает устаревший frame loop X-Ray автоматически многопоточным. После F3 достаточно рабочего 3D-пути, чтобы проверить модель владения состоянием; откладывание этих границ до H-PERF создаёт риск переписывать F4. **F3.5 — архитектурный минимальный прототип, не обещание прироста FPS и не переписывание simulation scheduler.**
 
 | Подэтап | Работа | Обязательный гейт |
 |---|---|---|
@@ -965,7 +1020,7 @@ Multithreaded Renderer Foundation до F4. Ссылки F3.3/F3.4/F3.5 в таб
 | **F3.5.1 — immutable snapshot** | На согласованной границе кадра после update собрать компактный read-only RenderSceneSnapshot (transform/bounds/material/resource references); без записи игровых сущностей из render workers. Owner и lifetime сохраняются до последнего потребителя, ограничить frames-in-flight и backpressure. | Snapshot непротиворечив; проверены изменения/удаления объектов и быстрое движение камеры без dangling references/data races. |
 | **F3.5.2 — work decomposition** | Минимальная независимая подготовка visibility/culling, sort/draw packets из snapshot; фиксированный порядок там, где нужна прозрачность или зависимости; исключить global mutex per draw. Мелкие сцены допускают последовательный путь. | Детерминированная либо визуально эквивалентная сборка тестовой сцены в serial и worker режимах, без нарушения порядка проходов. |
 | **F3.5.3 — D3D12 multi-list prototype** | Per-thread/per-frame command allocators & lists, per-frame descriptor/upload allocation и synchronization; reuse/reset лишь после завершения fence; command list ownership на одном worker во время записи, упорядоченный submission на direct queue. Ввести явные правила ресурсов/barriers (межлистовые зависимости согласуются при merge/submission). | Тестовые сцены без GPU validation, race, lifetime и barrier errors на 1/2/4/8 workers; resize/shutdown и быстрая смена сцены безопасны. |
-| **F3.5.4 — profiling & decision** | Одинаковые сцены/разрешения/сборки; CPU frame time отдельно от GPU time, render-thread time, p50/p95/p99 frametime, количество draw calls, lock/contention, worker overhead и scaling 1/2/4/8. Проверить CPU-bound и GPU-bound сцены. | Таблица результатов, reproducible capture/коммит, выбор разумного default (включая serial), чёткое решение: какой parallel path переносить в F4, что оставить F6/H. |
+| **F3.5.4 — profiling & decision** | Одинаковые сцены/разрешения/сборки; CPU frame time отдельно от GPU time, render-thread time, p50/p95/p99 frametime, количество draw calls, lock/contention, worker overhead и scaling 1/2/4/8. Проверить CPU-bound и GPU-bound сцены. | Таблица результатов, reproducible capture/коммит, выбор разумного default (включая serial), чёткое решение: какой parallel path переносить в F4, что оставить F6/H-PERF. |
 
 **Обязательные инварианты:**
 
@@ -1600,7 +1655,7 @@ F4-PBR.0 можно проводить параллельно F4.0, но F4-PBR.
 | **G2 — минимальный трассировочный проход** | DXC/SM6, raygen/miss/closest-hit, shader tables/RTPSO, `DispatchRays` в простую UAV-маску. | Предсказуемые hits/misses и стабильная работа без серьёзных ошибок. |
 | **G3 — RT-тени** | Начать с одного света/ограниченной геометрии, интеграция с существующим deferred lighting. Временная/пространственная фильтрация при необходимости. | Включаемые RT-тени рядом с текущим CSM, сопоставимые кадры и GPU ms. |
 | **G4 — динамика и материалы** | Skinned/dynamic objects, обновление/rebuild BLAS/TLAS, alpha-tested foliage, invalidation, emissive и material lookup. | Нет существенных артефактов при анимации NPC/растительности и движении камеры. |
-| **G5 — дополнительные эффекты (опц.)** | Только после G3/G4: **RT-отражения как отдельный проверяемый рубеж**, затем по отдельному решению diffuse GI и denoise; DLSS Ray Reconstruction — отдельная интеграция при проверенной поддержке SDK/API. | Для RT-отражений отдельно зафиксированы качество, GPU ms, CPU ms и frametime. После работающих RT-теней и отражений — переход к H1 (аудит многопоточности всего движка). Каждый дополнительный эффект имеет собственный performance budget. |
+| **G5 — дополнительные эффекты (опц.)** | Только после G3/G4: **RT-отражения как отдельный проверяемый рубеж**, затем по отдельному решению diffuse GI и denoise; DLSS Ray Reconstruction — отдельная интеграция при проверенной поддержке SDK/API. | Для RT-отражений отдельно зафиксированы качество, GPU ms, CPU ms и frametime. После работающих RT-теней и отражений — переход к H-PERF-1 (аудит многопоточности всего движка). Каждый дополнительный эффект имеет собственный performance budget. |
 
 ### G-CLAS — Clustered Geometry & Partitioned TLAS (решение 2026-11-03; PLANNED)
 
@@ -1786,7 +1841,7 @@ DX12 + DXR и DX11 сравниваются и тестируются разде
 
 **Оценка трудоёмкости (гипотеза до аудита):** IX.0 — 1–2 рабочих дня; IX.1 — 1–3; IX.2 — 3–7; IX.3 — 3–7. Всего **8–19 рабочих дней** при отсутствии серьёзной переделки существующей системы. Это не календарный срок и не обязательство реализовать все подпункты.
 
-**Дальнейшее развитие:** F6 — интеграция/оптимизация по реальным профилям игрового DX12 кадра; H0 — ранние baseline-замеры; H1–H3 — сквозной аудит и адресная оптимизация AI/A-Life/physics/simulation **после G3 RT-теней и G5 RT-отражений**.
+**Дальнейшее развитие:** F6 — интеграция/оптимизация по реальным профилям игрового DX12 кадра; H-PERF-0 — ранние baseline-замеры; H-PERF-1–H-PERF-3 — сквозной аудит и адресная оптимизация AI/A-Life/physics/simulation **после G3 RT-теней и G5 RT-отражений**.
 
 **Ограничения:** DX11 baseline не менять; не заменять рабочий scheduler без измерений; не вводить универсальный RHI или полный Render Graph; не менять текущий milestone; код IX-Ray напрямую не переносить без лицензионной проверки. Изменение этой записи не означает начала реализации.
 
@@ -1794,26 +1849,28 @@ DX12 + DXR и DX11 сравниваются и тестируются разде
 
 ## Этап H — Многопоточность и производительность всего X-Ray (после RT-теней и отражений)
 
+> **Каноническое обозначение: H-PERF-0–H-PERF-3.** Исторический заголовок сохранён для стабильности ссылок. Это поздний performance track, не EH-0–EH-6 (#51). Старые H0–H3 в контексте этой секции соответствуют H-PERF-0–H-PERF-3; исходные зависимости и статус не изменены.
+
 **Цель:** после работающих **G3 RT-теней** и **G5 RT-отражений**
 проверить, насколько эффективно OGSR использует многоядерный CPU и
 готовит кадры для DX12/DXR. Оптимизировать реальные узкие места, а не
 распараллеливать код по предположениям. **DX11 baseline сохранить.**
 
-**Различие между F3.5 / F6 / H:** F3.5 заранее определяет безопасные границы
+**Различие между F3.5 / F6 / H-PERF:** F3.5 заранее определяет безопасные границы
 многопоточного **CPU-side DX12 renderer** и испытывает минимальный parallel
 recording prototype **до F4**. F6 стабилизирует и оптимизирует готовый игровой
-рендер по измерениям. H — **сквозной аудит simulation/A-Life/physics/AI и
+рендер по измерениям. H-PERF — **сквозной аудит simulation/A-Life/physics/AI и
 игрового движка** после затратных RT-эффектов; не откладывает фундамент F3.5.
 
 | Подэтап | Работа | Гейт / проверяемый результат |
 |---|---|---|
-| **H0 — исходные профили** | Ещё до DXR сохранить воспроизводимые CPU/GPU frametime, 1% low, загрузку потоков, draw calls и накладные расходы синхронизации в одинаковых сценах/настройках DX11 и DX12. Инструменты — Tracy, Visual Studio Profiler, PIX/ETW по применимости. | Есть baseline, методика и конфигурация замеров, чтобы отделять регрессии DXR от старых ограничений X-Ray. |
-| **H1 — аудит многопоточности** | **После G3 и подтверждённых RT-отражений G5** исследовать реальный frame loop, main/render threads, A-Life/AI, физику, анимации, culling, очереди рендера, загрузку ресурсов, создание PSO, worker/job systems, mutex/lock contention, ожидания CPU↔GPU и распределение задач по ядрам. Сначала составить карту существующих потоков и зависимостей, затем снять профили тяжёлых игровых сцен. | Markdown-отчёт с картой потоков, горячими участками, величиной блокировок и перечнем приоритетных проблем **с измеренным вкладом в frametime**; никаких архитектурных переписываний на стадии аудита. |
-| **H2 — адресная оптимизация** | По результатам H1 выносить независимые задачи simulation/A-Life/AI/physics в workers, уменьшать блокировки и main-thread stalls, улучшать сквозной streaming и связку игры с рендером. Развивать, но не изобретать заново, F3.5/F6 parallel D3D12 recording; дальнейшее масштабирование только по измеренной выгоде. | Для каждой правки — изолированный diff, до/после CPU ms, GPU ms, frametime/1% low, отсутствие новых race/deadlock, validation errors и потери корректности игрового поведения. |
-| **H3 — масштабирование и регрессии** | Проверить несколько сцен (NPC/A-Life, тяжёлая геометрия, RT-тени/отражения), разные нагрузки и число доступных CPU-потоков; сравнить DX11/DX12, проверить стабильность длительных сессий. | Воспроизводимый regression suite и таблица выигрыша/потерь; откат изменений без пользы; DX11 fallback и корректность игровой логики сохранены. |
+| **H-PERF-0 — исходные профили** | Ещё до DXR сохранить воспроизводимые CPU/GPU frametime, 1% low, загрузку потоков, draw calls и накладные расходы синхронизации в одинаковых сценах/настройках DX11 и DX12. Инструменты — Tracy, Visual Studio Profiler, PIX/ETW по применимости. | Есть baseline, методика и конфигурация замеров, чтобы отделять регрессии DXR от старых ограничений X-Ray. |
+| **H-PERF-1 — аудит многопоточности** | **После G3 и подтверждённых RT-отражений G5** исследовать реальный frame loop, main/render threads, A-Life/AI, физику, анимации, culling, очереди рендера, загрузку ресурсов, создание PSO, worker/job systems, mutex/lock contention, ожидания CPU↔GPU и распределение задач по ядрам. Сначала составить карту существующих потоков и зависимостей, затем снять профили тяжёлых игровых сцен. | Markdown-отчёт с картой потоков, горячими участками, величиной блокировок и перечнем приоритетных проблем **с измеренным вкладом в frametime**; никаких архитектурных переписываний на стадии аудита. |
+| **H-PERF-2 — адресная оптимизация** | По результатам H-PERF-1 выносить независимые задачи simulation/A-Life/AI/physics в workers, уменьшать блокировки и main-thread stalls, улучшать сквозной streaming и связку игры с рендером. Развивать, но не изобретать заново, F3.5/F6 parallel D3D12 recording; дальнейшее масштабирование только по измеренной выгоде. | Для каждой правки — изолированный diff, до/после CPU ms, GPU ms, frametime/1% low, отсутствие новых race/deadlock, validation errors и потери корректности игрового поведения. |
+| **H-PERF-3 — масштабирование и регрессии** | Проверить несколько сцен (NPC/A-Life, тяжёлая геометрия, RT-тени/отражения), разные нагрузки и число доступных CPU-потоков; сравнить DX11/DX12, проверить стабильность длительных сессий. | Воспроизводимый regression suite и таблица выигрыша/потерь; откат изменений без пользы; DX11 fallback и корректность игровой логики сохранены. |
 
-**Правила H:**
-- H1 начинается **после рабочих RT-теней и RT-отражений**, а не после одного
+**Правила H-PERF:**
+- H-PERF-1 начинается **после рабочих RT-теней и RT-отражений**, а не после одного
   DX12 Clear/Present. **Это не запрещает ранний F3.5 — архитектуру и
   тестирование многопоточного DX12 до F4.** RTGI и прочие тяжёлые эффекты
   можно планировать отдельно по итогам замеров.
@@ -1824,8 +1881,8 @@ recording prototype **до F4**. F6 стабилизирует и оптимиз
 - Все изменения вносить поэтапно: **профиль → гипотеза → минимальная правка
   → измерения → регрессия → решение оставить/откатить**.
 
-**Статус:** ⬜ **NOT STARTED**. H0 — запланирован как ранний baseline;
-H1–H3 — после указанных RT-рубежей. Реализованных оптимизаций этапа H пока нет.
+**Статус:** ⬜ **NOT STARTED**. H-PERF-0 — запланирован как ранний baseline;
+H-PERF-1–H-PERF-3 — после указанных RT-рубежей. Реализованных оптимизаций этапа H-PERF пока нет.
 
 ## Порядок выполнения и зависимости
 
@@ -1867,11 +1924,11 @@ H1–H3 — после указанных RT-рубежей. Реализова�
          ↓
     G5: RT-отражения (PBR PASS); RTGI позднее по отдельному ADR
           ↓
-    H1: аудит многопоточности ВСЕГО X-Ray → H2: точечные оптимизации
+    H-PERF-1: аудит многопоточности ВСЕГО X-Ray → H-PERF-2: точечные оптимизации
           ↓
-    H3: масштабирование/регрессии; G5 (опц.): diffuse GI/denoise — отдельно
+    H-PERF-3: масштабирование/регрессии; G5 (опц.): diffuse GI/denoise — отдельно
 
-    H0: ранние baseline-замеры CPU/GPU до G3/G5 (параллельно F4–F6)
+    H-PERF-0: ранние baseline-замеры CPU/GPU до G3/G5 (параллельно F4–F6)
 
 E: отдельные согласованные исправления техдолга, без bulk-cleanup.
 ```
@@ -1894,7 +1951,7 @@ E: отдельные согласованные исправления техд
 | Безусловная замена FSR3 на NIS как DLSS fallback | Нужны сравнительные тесты качества и latency |
 | Полный RTX GI, path tracing и FG одновременно | Сначала RT shadows и GPU performance budget |
 | Тотальная миграция всех шейдеров на SM6 сразу | Не является обязательным первым шагом DX12 raster |
-| Перенос всей simulation/A-Life/job system в F3.5 | В F3.5 только рендер-границы и минимальный parallel prototype; оптимизация игрового движка остаётся H |
+| Перенос всей simulation/A-Life/job system в F3.5 | В F3.5 только рендер-границы и минимальный parallel prototype; оптимизация игрового движка остаётся H-PERF |
 
 ### Внешние технические ссылки для новых F/G (не результат локальной сборки)
 
