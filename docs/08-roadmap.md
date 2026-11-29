@@ -6,6 +6,13 @@
 > **Приоритет источника:** текущая сводка ниже и актуальная матрица F имеют приоритет над датированными историческими статусами и гейтами в этом файле. История сохраняется, но не используется как задание на повторную реализацию. Source-only, CPU PASS, WARP, hardware runtime и независимая приёмка — разные статусы.
 > **Параллельные треки:** V (clouds), P (PhysX), DX11 и другие направления сохранены с их последними документированными статусами; их отдельные рабочие ветки в этой сверке не проверялись. Не считать их состояния актуальными на 2026-11-27 без отдельной сверки.
 
+## Latest checkpoint — 2026-11-29: NVIDIA R4 closure candidate
+
+**Source review HOLD:** R4 candidate `eeeaddfc64495a840df78f02b303049ee678d386` (parent `f15d063e02c8fb327be297ad3fe43f4ea7c28e19`), 12 files +372/-101 verified. [Independent follow-up review and narrow Codex handoff](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/da40cab9457cdcd69ca209dc8a0b6aa7bb2f8561/docs/dx12-f43-q-r4-nvidia-followup-review.md). No Windows/GPU/runtime evidence for candidate. R3 baseline unchanged.
+
+- R4-B correction checkpoint: AUD-02/05 source-fixed with notes; AUD-01/03/06/07/08/09 partial, AUD-04 remains unfixed, AUD-10 build gate fails source inspection. Multiple compile blockers in Bridge/StaticScene/GR, LuaJIT producer/consumer mismatch. New skeletal bounds publication regression and unsafe invalid-pose trace; detail shadows preparation must share exact SunPlan and be gated by actual modes.
+- NEXT: build-capable Codex on existing Q:\\ checkout, current candidate, narrow compile and correctness closure first; no wholesale rewrite or repeated architecture audit. Then targeted production-path tests, feature-on/off provenance, run-wide telemetry, serial oracle/overlap opt-out, hardware validation and owner-controlled matched benchmark. No numerical speedup or runtime PASS, no merge/issue closure. H1/PhysX/clouds unchanged.
+
 ## Latest checkpoint — 2026-11-29: F4.3-Q-R4 Hydrogen recovery (source review)
 
 **Scope:** quality-recovery feature branches, not prypiat. R3 `0dfdcdc7dabfdbd8dca43279c680cd37efab8e5a` owner-tested Jupiter (two clean exits, Q-Balanced; detail sun shadows off); full parity remains open. R4 WIP `f15d063e02c8fb327be297ad3fe43f4ea7c28e19` on `gemini/f43-quality-r4` preserved after quota interruption. **HOLD for runtime acceptance**. [Independent architecture review and execution handoff](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/f20d1d83c3a5050c76ad64af0bce09baff9d3473/docs/dx12-f43-q-r4-hydrogen-wip-review.md). No final-WIP Windows/GPU validation or speedup evidence. R3 and R4 refs unchanged by this documentation review.
