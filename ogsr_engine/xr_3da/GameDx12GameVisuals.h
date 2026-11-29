@@ -7,6 +7,7 @@
 #include "GameDx12StaticScene.h"
 
 #include <memory>
+#include <string_view>
 
 class CObject;
 class IGame_Level;
@@ -27,7 +28,7 @@ public:
     void Reset();
     void InvalidateFrame(uint64_t epoch);
     const Frame& Snapshot() const { return m_frame; }
-    LevelDetails* ShadowDetailSource() { return m_detailsLoaded ? &m_details : nullptr; }
+    LevelDetails* ShadowDetailSource() { return m_detailsRegistered ? &m_details : nullptr; }
     void LogPresent(uint64_t present, uint64_t fence, const GameDx12StaticScene12::AuxStats& draws,
                     const GameDx12StaticScene12::AuxStats& resources) const;
 
@@ -57,21 +58,24 @@ private:
         uint32_t rawBoneOffset = 0;
         uint32_t firstMesh = 0;
         uint32_t meshCount = 0;
-        uint32_t objectIndex = 0;
-        // AUD-R4-06: original level iteration index for hemi fairness and
-        // stable ordering (not the compact captured index).
         uint32_t levelIndex = UINT32_MAX;
     };
-    // AUD-R4-03: object deferred because its visual model was pending mesh
-    // registration; re-enqueued after registration in the same frame.
-    struct DeferredCapture
+    struct PoseResult
     {
-        CObject* object = nullptr;
-        IRenderVisual* visual = nullptr;
-        std::string visualKey;
-        bool skinned = false;
-        uint32_t levelIndex = UINT32_MAX;
+        float center[3]{};
+        float radius = 0.0f;
+        bool valid = false;
+        bool animated = false;
     };
+    PoseResult ResolvePose(const CaptureItem& item, std::span<DirectX::XMFLOAT4X4> poses) const;
+    void FinalizePoses(uint32_t& finalized, bool sample);
+
+    struct ModelNameHash
+    {
+        using is_transparent = void;
+        size_t operator()(std::string_view name) const noexcept { return std::hash<std::string_view>{}(name); }
+    };
+    using ModelMap = std::unordered_map<std::string, Model, ModelNameHash, std::equal_to<>>;
 
     Frame m_frame;
     Counts m_rigidCounts;
@@ -83,25 +87,19 @@ private:
     LevelDetails m_details;
     DetailStats m_detailStats;
     std::vector<std::vector<DetailInstance>> m_detailInstances;
-    std::unordered_map<std::string, Model> m_models;
-    // AUD-R4-03: models loaded this frame but not yet mesh-registered.
-    // Objects encountering a pending model are deferred and re-enqueued after
-    // registration to avoid same-visual instances seeing empty parts.
-    std::unordered_map<std::string, Model*> m_pendingModels;
-    std::unordered_map<std::string, Model*> m_modelsByStr;
+    std::array<ModelMap, 2> m_models;
+    uint32_t m_modelIdentity = 0;
     std::vector<std::vector<BoneLocalBounds>> m_meshBoneBounds;
     std::vector<std::span<const BoneLocalBounds>> m_meshBoneBoundSpans;
     std::unique_ptr<HemiScratch> m_hemiScratch;
     std::vector<CaptureItem> m_captureItems;
     std::vector<CObject*> m_capturedObjects;
-    std::vector<const void*> m_capturedVisualPtrs;
-    // AUD-R4-03: objects deferred because their visual model was pending
-    // mesh registration in the current frame.
-    std::vector<DeferredCapture> m_deferredCaptures;
     std::vector<Fmatrix> m_rawBones;
-    std::vector<uint8_t> m_captureValid;
+    std::vector<PoseResult> m_poseResults;
     bool m_detailsAttempted = false;
     bool m_detailsLoaded = false;
+    bool m_detailsRegistered = false;
+    uint32_t m_prepareFrames = 0;
     uint32_t m_discoveryFrames = 0;
     uint32_t m_skinnedDiscoveryFrames = 0;
     uint32_t m_rigidWarnings = 0;

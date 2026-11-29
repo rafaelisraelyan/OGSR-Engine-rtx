@@ -9,7 +9,7 @@
 #include "GameDx12NativeFrame.h"
 #include "GameDx12AdaptiveShadowRuntime.h"
 #include "GameDx12FrameStructuredUpload.h"
-#include "GameDx12LevelDetails.h"
+#include "GameDx12DetailShadowSnapshot.h"
 #include "GameDx12Surface.h"
 #include "GameDx12SunCascades.h"
 #include "GameDx12ShadowCullMask.h"
@@ -32,6 +32,8 @@
 #include <wrl/client.h>
 
 using Microsoft::WRL::ComPtr;
+
+namespace gameaux12 { class LevelDetails; }
 
 // F4.1: полная статическая геометрия уровня в native DX12.
 //
@@ -254,6 +256,7 @@ public:
     void SetPuddles(std::vector<gamewater12::Puddle> puddles) { m_puddles.swap(puddles); }
     const AuxStats& AuxResources() const noexcept { return m_auxResources; }
     uint64_t TextureFootprintBytes(std::span<const uint32_t> meshes) const;
+    size_t AuxMeshCount() const noexcept { return m_auxMeshes.size(); }
 
     void OnLevelTeardown(uint64_t nextEpoch);
     void OnDeviceReset(uint64_t nextEpoch);

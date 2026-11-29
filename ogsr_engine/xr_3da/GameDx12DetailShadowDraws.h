@@ -1,7 +1,8 @@
 #pragma once
 
 #include "GameDx12DetailShadowMembership.h"
-#include "GameDx12LevelDetails.h"
+#include "GameDx12AuxGeometry.h"
+#include "GameDx12DetailShadowSnapshot.h"
 
 #include <limits>
 

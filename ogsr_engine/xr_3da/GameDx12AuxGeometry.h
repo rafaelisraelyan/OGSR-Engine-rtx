@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstring>
+
 #include "GameDx12AnimatedBounds.h"
 #include "GameDx12Surface.h"
 
@@ -85,4 +87,25 @@ struct Frame
     std::vector<DirectX::XMFLOAT4X4> poses;
     std::vector<DetailDraw> details;
 };
+
+inline bool ObjectPoseRangeValid(const ObjectDraw& object, size_t size) noexcept
+{
+    return object.boneCount != 0 && object.poseOffset <= size && object.boneCount <= size - object.poseOffset;
+}
+
+// Вызывается для валидных диапазонов слева направо. Курсоры указывают на
+// первый свободный элемент после предыдущих принятых объектов.
+inline void PackObjectRanges(Frame& frame, ObjectDraw& object, uint32_t& poses, uint32_t& meshes) noexcept
+{
+    if (poses != object.poseOffset)
+        std::memmove(frame.poses.data() + poses, frame.poses.data() + object.poseOffset,
+            object.boneCount * sizeof(frame.poses.front()));
+    if (meshes != object.firstMesh)
+        std::memmove(frame.objectMeshes.data() + meshes, frame.objectMeshes.data() + object.firstMesh,
+            object.meshCount * sizeof(frame.objectMeshes.front()));
+    object.poseOffset = poses;
+    object.firstMesh = meshes;
+    poses += object.boneCount;
+    meshes += object.meshCount;
+}
 }

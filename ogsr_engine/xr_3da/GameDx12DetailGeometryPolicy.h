@@ -4,10 +4,33 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <string>
 
 namespace gameaux12
 {
+struct DetailPlacementBounds
+{
+    float minX = (std::numeric_limits<float>::max)(), maxX = -(std::numeric_limits<float>::max)();
+    float minZ = minX, maxZ = maxX;
+
+    void Include(float x, float z) noexcept
+    {
+        minX = (std::min)(minX, x);
+        maxX = (std::max)(maxX, x);
+        minZ = (std::min)(minZ, z);
+        maxZ = (std::max)(maxZ, z);
+    }
+
+    bool InRange(float eyeX, float eyeZ, float fadeSquared) const noexcept
+    {
+        // Экстремумы взяты из готовых float-координат, включая jitter и округление.
+        const float dx = (std::max)({0.0f, minX - eyeX, eyeX - maxX});
+        const float dz = (std::max)({0.0f, minZ - eyeZ, eyeZ - maxZ});
+        return dx * dx + dz * dz <= fadeSquared;
+    }
+};
+
 // Геометрическое состояние placement вычисляется одинаково для color и
 // shadow из одного eye и настроек кадра. Frustum camera сюда не входит:
 // внекамерный caster остаётся кандидатом для теневой проекции.

@@ -144,6 +144,127 @@ uint64_t Hash(std::span<const DirectX::XMFLOAT4X4> matrices)
 }
 }
 
+GameVisuals::PoseResult GameVisuals::ResolvePose(const CaptureItem& item,
+    std::span<DirectX::XMFLOAT4X4> poses) const
+{
+    PoseResult result;
+    for (uint32_t bone = 0; bone < item.boneCount; ++bone)
+    {
+        Fmatrix pose;
+        pose.mul_43(item.world, m_rawBones[item.rawBoneOffset + bone]);
+        if (!CopyTransform(pose, poses[bone]))
+            return result;
+    }
+    result.valid = true;
+    constexpr float kAnimatedBoundsPadding = 0.05f;
+    result.animated = ComputeAnimatedWorldBounds(
+        std::span(m_frame.objectMeshes).subspan(item.firstMesh, item.meshCount),
+        m_meshBoneBoundSpans, poses, kAnimatedBoundsPadding, result.center, result.radius);
+    return result;
+}
+
+void GameVisuals::FinalizePoses(uint32_t& finalized, bool sample)
+{
+    const uint32_t end = static_cast<uint32_t>(m_captureItems.size());
+    if (finalized == end)
+        return;
+    static const char* mode = std::getenv("OGSR_DX12_GAME_GR");
+    static const bool verify = mode && std::strcmp(mode, "verify") == 0;
+    static const bool parallel = verify || (mode && std::strcmp(mode, "parallel") == 0);
+    static const uint32_t grain = []
+    {
+        const char* value = std::getenv("OGSR_DX12_GAME_GR_GRAIN");
+        if (!value || !*value)
+            return uint32_t{32};
+        const unsigned long parsed = std::strtoul(value, nullptr, 10);
+        return parsed >= 4 && parsed <= 4096 ? static_cast<uint32_t>(parsed) : uint32_t{32};
+    }();
+
+    const uint32_t count = end - finalized;
+    m_poseResults.resize(count);
+    auto compute = [this, first = finalized](uint32_t begin, uint32_t stop, uint32_t)
+    {
+        for (uint32_t i = begin; i < stop; ++i)
+        {
+            const auto& item = m_captureItems[first + i];
+            auto poses = std::span(m_frame.poses).subspan(item.poseOffset, item.boneCount);
+            m_poseResults[i] = ResolvePose(item, poses);
+        }
+    };
+    bool parallelOk = false;
+    if (parallel && (count >= 16 || verify))
+    {
+        GameDx12GRRangeStats12 stats{};
+        std::string reason;
+        // RunRanges присоединяет группу и при ошибке отправки/выполнения.
+        parallelOk = GameDx12GR_RunRanges(count, grain, compute, stats, reason);
+        if (!parallelOk)
+            Msg("ph_dx12_f42: gr_fallback reason='%s' items=%u grain=%u", reason.c_str(), count, grain);
+        else if (sample)
+            Msg("ph_dx12_f42: gr_stats items=%u grain=%u completed=%llu", count, grain,
+                static_cast<unsigned long long>(stats.completed));
+    }
+    if (!parallelOk)
+        compute(0, count, 0);
+
+    if (verify && parallelOk)
+    {
+        uint32_t mismatches = 0;
+        std::array<DirectX::XMFLOAT4X4, kMaxBones> serialPoses;
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const auto& item = m_captureItems[finalized + i];
+            const auto serial = std::span(serialPoses).first(item.boneCount);
+            auto poses = std::span(m_frame.poses).subspan(item.poseOffset, item.boneCount);
+            auto& result = m_poseResults[i];
+            const auto reference = ResolvePose(item, serial);
+            const bool equal = result.valid == reference.valid && result.animated == reference.animated &&
+                (!reference.animated || (std::ranges::equal(result.center, reference.center) &&
+                    result.radius == reference.radius)) &&
+                (!reference.valid || std::memcmp(poses.data(), serial.data(), serial.size_bytes()) == 0);
+            if (equal)
+                continue;
+            ++mismatches;
+            result = reference;
+            if (reference.valid)
+                std::ranges::copy(serial, poses.begin());
+        }
+        if (sample || mismatches)
+            Msg("ph_dx12_f42: gr_verify items=%u mismatches=%u", count, mismatches);
+    }
+
+    uint32_t write = finalized;
+    uint32_t poses = m_captureItems[finalized].poseOffset;
+    uint32_t meshes = m_captureItems[finalized].firstMesh;
+    for (uint32_t index = finalized; index < end; ++index)
+    {
+        auto entry = m_frame.objects[index];
+        const auto& result = m_poseResults[index - finalized];
+        if (!result.valid)
+        {
+            ++(entry.skinned ? m_skinnedCounts : m_rigidCounts).invalidPose;
+            continue;
+        }
+        if (result.animated)
+        {
+            std::ranges::copy(result.center, entry.center);
+            entry.radius = result.radius;
+        }
+        PackObjectRanges(m_frame, entry, poses, meshes);
+        m_frame.objects[write] = entry;
+        m_captureItems[write] = m_captureItems[index];
+        m_capturedObjects[write] = m_capturedObjects[index];
+        ++write;
+    }
+    m_frame.objects.resize(write);
+    m_captureItems.resize(write);
+    m_capturedObjects.resize(write);
+    m_frame.poses.resize(poses);
+    m_frame.objectMeshes.resize(meshes);
+    m_rawBones.clear();
+    finalized = write;
+}
+
 bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12StaticScene12& scene,
                           const GameDx12StaticSceneOwner12& owner, std::string& reason)
 {
@@ -175,20 +296,6 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
         const char* lighting = std::getenv("OGSR_DX12_GAME_LIGHTING");
         return hemi && lighting && std::strcmp(hemi, "1") == 0 && std::strcmp(lighting, "1") == 0;
     }();
-    static const bool grParallel = []
-    {
-        const char* gr = std::getenv("OGSR_DX12_GAME_GR");
-        return gr && (std::strcmp(gr, "parallel") == 0 || std::strcmp(gr, "verify") == 0);
-    }();
-    static const uint32_t grGrain = []
-    {
-        const char* value = std::getenv("OGSR_DX12_GAME_GR_GRAIN");
-        if (!value || !*value)
-            return uint32_t{32};
-        const unsigned long parsed = std::strtoul(value, nullptr, 10);
-        return parsed >= 4 && parsed <= 4096 ? static_cast<uint32_t>(parsed) : uint32_t{32};
-    }();
-
     double loadPendingMs = 0.0;
     double loadIoMs = 0.0;
     double registerMeshesMs = 0.0;
@@ -197,17 +304,38 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
     double hemiMs = 0.0;
     double detailsCollectMs = 0.0;
 
-    const ogsr_telemetry::ScopedTimerMs loadStageTimer(measure);
     const bool loadDetails = !m_detailsAttempted && detailsEnabled;
     if (loadDetails)
     {
-        m_detailsAttempted = true;
         std::string detailReason;
         const ogsr_telemetry::ScopedTimerMs ioTimer(measure);
         m_detailsLoaded = m_details.Load(detailReason);
+        m_detailsAttempted = true;
         loadIoMs += ioTimer.ElapsedMs();
         Msg("ph_dx12_f42: details_load status=%s reason='%s' models=%zu",
             m_detailsLoaded ? "loaded" : "skipped", detailReason.c_str(), m_details.Models().size());
+    }
+
+
+    // Регистрация деталей не зависит от присутствия скелетных объектов.
+    if (m_detailsLoaded && !m_detailsRegistered)
+    {
+        const auto& models = m_details.Models();
+        std::vector<const Mesh*> sources;
+        sources.reserve(models.size());
+        for (const auto& model : models)
+            sources.push_back(&model);
+        std::vector<DetailDraw> groups(models.size());
+        std::vector<uint32_t> handles;
+        const ogsr_telemetry::ScopedTimerMs regTimer(measure);
+        if (!sources.empty() && !scene.RegisterMeshes(owner, sources, handles, reason))
+            return false;
+        registerMeshesMs += regTimer.ElapsedMs();
+        for (size_t i = 0; i < handles.size(); ++i)
+            groups[i].mesh = handles[i];
+        m_frame.details = std::move(groups);
+        m_detailsRegistered = true;
+        m_detailTextureBytes = scene.TextureFootprintBytes(handles);
     }
 
     struct PendingLoad
@@ -215,11 +343,21 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
         const std::string* name;
         Model* model;
         SkeletalModelSource source;
-        CObject* object;
         bool skinned;
-        uint32_t levelIndex = UINT32_MAX;
     };
+    struct CaptureRequest
+    {
+        CObject* object;
+        IRenderVisual* visual;
+        const Model* model;
+        uint32_t levelIndex;
+        bool skinned;
+        bool reused;
+    };
+    std::array<ModelMap, 2> newModels;
     std::vector<PendingLoad> pendingLoads;
+    std::vector<CaptureRequest> requests;
+    uint32_t nextIdentity = m_modelIdentity;
     uint64_t batchBytes = 0;
     uint32_t reads = 0;
 
@@ -231,9 +369,7 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
 
     m_captureItems.clear();
     m_capturedObjects.clear();
-    m_capturedVisualPtrs.clear();
     m_rawBones.clear();
-    m_captureValid.clear();
     if (!m_hemiScratch)
         m_hemiScratch = std::make_unique<HemiScratch>();
     m_hemiScratch->updates.clear();
@@ -241,11 +377,21 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
     m_hemiScratch->plan.clear();
 
     const ogsr_telemetry::ScopedTimerMs scanTimer(measure);
+    ++m_prepareFrames;
+    const bool sampleGr = measure && (m_prepareFrames == 1 || m_prepareFrames % 120 == 0);
+    uint32_t finalized = 0;
+    double poseMs = 0.0;
+    auto finalizePoses = [&]
+    {
+        const ogsr_telemetry::ScopedTimerMs timer(measure);
+        FinalizePoses(finalized, sampleGr);
+        poseMs += timer.ElapsedMs();
+    };
     if (rigidEnabled || skinnedEnabled)
     {
         m_objects = level.Objects.o_count();
         auto enqueueCapture = [&](CObject* object, IRenderVisual* visual, const Model& modelData,
-                                  const void* visualStrPtr, bool skinned, Counts& counts,
+                                  bool skinned, Counts& counts,
                                   uint32_t levelIndex)
         {
             auto* skeleton = visual->dcast_PKinematics();
@@ -256,6 +402,8 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
                 ++counts.invalidPose;
                 return;
             }
+            if (bones > kMaxFrameTransforms - m_frame.poses.size())
+                finalizePoses();
             if (bones > kMaxFrameTransforms - m_frame.poses.size())
             {
                 ++counts.poseBudget;
@@ -318,7 +466,6 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
                 m_rawBones[rawBoneOffset + bone] = skeleton->LL_GetTransform_R(bone);
 
             m_frame.poses.resize(entry.poseOffset + bones);
-            const uint32_t objectIndex = static_cast<uint32_t>(m_frame.objects.size());
             m_frame.objects.push_back(entry);
 
             CaptureItem item{};
@@ -328,11 +475,9 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
             item.rawBoneOffset = rawBoneOffset;
             item.firstMesh = entry.firstMesh;
             item.meshCount = entry.meshCount;
-            item.objectIndex = objectIndex;
             item.levelIndex = levelIndex;
             m_captureItems.push_back(item);
             m_capturedObjects.push_back(object);
-            m_capturedVisualPtrs.push_back(visualStrPtr);
         };
 
         for (uint32_t i = 0; i < m_objects; ++i)
@@ -370,132 +515,79 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
                 continue;
             }
 
-            const std::string visualKey(visualName.c_str());
-            const void* strPtr = visualName._get();
-            Model* modelPtr = nullptr;
-            if (m_pendingModels.find(visualKey) != m_pendingModels.end())
+
+            const std::string_view visualKey(visualName.c_str());
+            auto& ready = m_models[skinned];
+            auto& staged = newModels[skinned];
+            if (const auto it = ready.find(visualKey); it != ready.end())
             {
-                // Model is loaded this frame but mesh registration has not run yet.
-                // Defer this object; it will be re-enqueued after registration.
+                requests.push_back({object, visual, &it->second, i, skinned, true});
+                continue;
+            }
+            if (const auto it = staged.find(visualKey); it != staged.end())
+            {
+                requests.push_back({object, visual, &it->second, i, skinned, false});
+                continue;
+            }
+
+            if (reads >= kMaxReadsPerFrame || nextIdentity >= kMaxAssets || batchBytes >= kMaxBatchBytes)
+            {
                 ++counts.waitingModel;
-                m_deferredCaptures.push_back({object, visual, visualKey, skinned, i});
                 continue;
             }
-            if (const auto byStr = m_modelsByStr.find(visualKey); byStr != m_modelsByStr.end())
+            ++reads;
+            const ogsr_telemetry::ScopedTimerMs ioTimer(measure);
+            SkeletalModelSource source;
+            std::string rejected;
+            const bool loaded = ReadSkeletalModel(visualName.c_str(), skinned, source, rejected);
+            loadIoMs += ioTimer.ElapsedMs();
+
+            uint64_t sourceBytes = 0;
+            for (const auto& part : source.parts)
+                if (part.materialRejection.empty())
+                    sourceBytes += part.mesh.vertices.size() * sizeof(Vertex) +
+                        part.mesh.indices.size() * sizeof(uint16_t);
+            if (sourceBytes > kMaxBatchBytes)
+                rejected = "ogf_geometry_budget";
+            else if (sourceBytes > kMaxBatchBytes - batchBytes)
             {
-                modelPtr = byStr->second;
+                ++counts.waitingModel;
+                continue;
             }
-            else if (const auto byName = m_models.find(visualKey); byName != m_models.end())
+
+            const auto it = staged.try_emplace(std::string(visualKey)).first;
+            auto& model = it->second;
+            model.identity = ++nextIdentity;
+            model.boneCount = source.boneCount;
+            if (!loaded || !rejected.empty())
             {
-                modelPtr = &byName->second;
-                m_modelsByStr.emplace(visualKey, modelPtr);
+                model.reason = rejected.empty() ? "ogf_unavailable" : std::move(rejected);
+                if (*tracedVisual && visualName == tracedVisual)
+                    Msg("ph_dx12_r1: object_asset id=%u visual='%s' state=skipped reason='%s'",
+                        R1ObjectId(), visualName.c_str(), model.reason.c_str());
+                auto& warnings = skinned ? m_skinnedWarnings : m_rigidWarnings;
+                if (warnings < 36)
+                {
+                    ++warnings;
+                    Msg(skinned ? "ph_dx12_f44: skinned_asset skipped visual='%s' reason='%s'" :
+                                  "ph_dx12_f42: rigid_asset skipped visual='%s' reason='%s'",
+                        visualName.c_str(), model.reason.c_str());
+                }
             }
-
-            if (!modelPtr)
+            else
             {
-                if (reads >= kMaxReadsPerFrame || m_models.size() >= kMaxAssets || batchBytes >= kMaxBatchBytes)
-                {
-                    ++counts.waitingModel;
-                    continue;
-                }
-
-                ++reads;
-                const ogsr_telemetry::ScopedTimerMs ioTimer(measure);
-                SkeletalModelSource source;
-                std::string rejected;
-                const bool loaded = ReadSkeletalModel(visualName.c_str(), skinned, source, rejected);
-                loadIoMs += ioTimer.ElapsedMs();
-
-                uint64_t sourceBytes = 0;
-                for (const auto& part : source.parts)
-                    if (part.materialRejection.empty())
-                        sourceBytes += part.mesh.vertices.size() * sizeof(Vertex) +
-                            part.mesh.indices.size() * sizeof(uint16_t);
-                if (sourceBytes > kMaxBatchBytes)
-                    rejected = "ogf_geometry_budget";
-                else if (sourceBytes > kMaxBatchBytes - batchBytes)
-                {
-                    ++counts.waitingModel;
-                    continue;
-                }
-
-                const auto it = m_models.try_emplace(visualKey).first;
-                auto& model = it->second;
-                model.identity = static_cast<uint32_t>(m_models.size());
-                model.boneCount = source.boneCount;
-                m_modelsByStr.emplace(visualKey, &model);
-                if (!loaded || !rejected.empty())
-                {
-                    model.reason = std::move(rejected);
-                    if (*tracedVisual && visualName == tracedVisual)
-                        Msg("ph_dx12_r1: object_asset id=%u visual='%s' state=skipped reason='%s'",
-                            R1ObjectId(), visualName.c_str(), model.reason.c_str());
-                    auto& warnings = skinned ? m_skinnedWarnings : m_rigidWarnings;
-                    if (warnings < 36)
-                    {
-                        ++warnings;
-                        Msg(skinned ? "ph_dx12_f44: skinned_asset skipped visual='%s' reason='%s'" :
-                                      "ph_dx12_f42: rigid_asset skipped visual='%s' reason='%s'",
-                            visualName.c_str(), model.reason.c_str());
-                    }
-                    ++counts.missingModel;
-                    ++counts.rejections[model.reason];
-                    continue;
-                }
                 batchBytes += sourceBytes;
-                // AUD-R4-03: mark model as pending until mesh registration runs.
-                m_pendingModels.emplace(visualKey, &model);
-                pendingLoads.push_back({&it->first, &model, std::move(source), object, skinned, i});
-                continue;
+                model.parts.resize(source.parts.size());
+                model.reason = "mesh_or_material_unavailable";
+                pendingLoads.push_back({&it->first, &model, std::move(source), skinned});
             }
-
-            if (!modelPtr->reason.empty())
-            {
-                ++counts.missingModel;
-                ++counts.rejections[modelPtr->reason];
-                continue;
-            }
-            ++counts.reused;
-            enqueueCapture(object, visual, *modelPtr, strPtr, skinned, counts, i);
+            requests.push_back({object, visual, &model, i, skinned, false});
         }
 
-        // AUD-R4-04: details registration is independent of rigid/skinned flags.
-        // Details must publish mesh handles even when both skeletal modes are disabled.
-        if (loadDetails && m_detailsLoaded)
-        {
-            std::vector<const Mesh*> detailSources;
-            for (const auto& model : m_details.Models())
-                detailSources.push_back(&model);
-
-            if (!detailSources.empty())
-            {
-                std::vector<uint32_t> detailHandles;
-                const ogsr_telemetry::ScopedTimerMs regTimer(measure);
-                if (!scene.RegisterMeshes(owner, detailSources, detailHandles, reason))
-                    return false;
-                registerMeshesMs += regTimer.ElapsedMs();
-
-                bool updatedBounds = false;
-                for (size_t i = 0; i < detailSources.size(); ++i)
-                {
-                    if (detailHandles[i] == kInvalidMesh)
-                        continue;
-                    if (detailHandles[i] >= m_meshBoneBounds.size())
-                        m_meshBoneBounds.resize(detailHandles[i] + 1);
-                    m_meshBoneBounds[detailHandles[i]] = detailSources[i]->boneBounds;
-                    updatedBounds = true;
-                }
-                if (updatedBounds)
-                {
-                    m_meshBoneBoundSpans.resize(m_meshBoneBounds.size());
-                    for (size_t i = 0; i < m_meshBoneBounds.size(); ++i)
-                        m_meshBoneBoundSpans[i] = m_meshBoneBounds[i];
-                }
-                for (size_t index = 0; index < detailSources.size(); ++index)
-                    m_frame.details.push_back({detailHandles[index], {}});
-                m_detailTextureBytes = scene.TextureFootprintBytes(std::span(detailHandles).first(detailSources.size()));
-            }
-        }
+        // Резервируем память для публикации до регистрации геометрии.
+        for (size_t kind = 0; kind < newModels.size(); ++kind)
+            if (!newModels[kind].empty())
+                m_models[kind].reserve(m_models[kind].size() + newModels[kind].size());
 
         if (!pendingLoads.empty())
         {
@@ -505,6 +597,12 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
                     if (part.materialRejection.empty())
                         sources.push_back(&part.mesh);
 
+
+            const size_t boundCapacity = scene.AuxMeshCount() + sources.size();
+            m_meshBoneBounds.reserve(boundCapacity);
+            m_meshBoneBoundSpans.reserve(boundCapacity);
+            m_meshBoneBounds.resize(boundCapacity);
+            m_meshBoneBoundSpans.resize(boundCapacity);
             std::vector<uint32_t> handles;
             const bool registerPending = !sources.empty();
             if (registerPending)
@@ -515,18 +613,40 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
                 registerMeshesMs += regTimer.ElapsedMs();
             }
 
+            size_t next = 0;
+            for (auto& entry : pendingLoads)
+            {
+                auto& model = *entry.model;
+                for (size_t i = 0; i < entry.source.parts.size(); ++i)
+                {
+                    auto& part = entry.source.parts[i];
+                    const uint32_t handle = part.materialRejection.empty() ? handles[next++] : kInvalidMesh;
+                    if (handle == kInvalidMesh)
+                        continue;
+                    model.parts[i] = {handle, RequiredBones(part.mesh)};
+                    m_meshBoneBounds[handle] = std::move(part.mesh.boneBounds);
+                    m_meshBoneBoundSpans[handle] = m_meshBoneBounds[handle];
+                    model.reason.clear();
+                }
+            }
+        }
+        for (size_t kind = 0; kind < newModels.size(); ++kind)
+            m_models[kind].merge(newModels[kind]);
+        m_modelIdentity = nextIdentity;
+
+        if (!pendingLoads.empty())
+        {
             const char* sceneLog = std::getenv("OGSR_DX12_GAME_SCENE_LOG");
             const bool logMaterials = sceneLog && std::strcmp(sceneLog, "1") == 0;
-            size_t next = 0;
             for (const auto& entry : pendingLoads)
             {
                 auto& model = *entry.model;
                 const bool skinned = entry.skinned;
                 uint32_t published = 0;
+                uint32_t partIndex = 0;
                 for (const auto& part : entry.source.parts)
                 {
-                    const uint32_t handle = registerPending && part.materialRejection.empty() ? handles[next++] : kInvalidMesh;
-                    const uint32_t partIndex = static_cast<uint32_t>(model.parts.size());
+                    const uint32_t handle = model.parts[partIndex].mesh;
                     if (*tracedVisual && *entry.name == tracedVisual.c_str())
                         Msg("ph_dx12_r1: object_part id=%u visual='%s' child=%u shader='%s' texture='%s' "
                             "surface=%s mesh=%u vertices=%zu indices=%zu state=%s reason='%s'",
@@ -547,7 +667,6 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
                             handle != kInvalidMesh ? "" : part.materialRejection.empty() ?
                                 "mesh_or_material_unavailable" : part.materialRejection.c_str());
                     }
-                    model.parts.push_back({handle, handle == kInvalidMesh ? 0u : RequiredBones(part.mesh)});
                     if (handle != kInvalidMesh)
                         ++published;
                     else if (skinned && m_skinnedWarnings < 36)
@@ -557,6 +676,7 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
                             entry.name->c_str(), partIndex, part.materialRejection.empty() ?
                                 "mesh_or_material_unavailable" : part.materialRejection.c_str());
                     }
+                    ++partIndex;
                 }
                 auto& counts = skinned ? m_skinnedCounts : m_rigidCounts;
                 if (published)
@@ -568,121 +688,32 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
                         Msg("ph_dx12_f44: skinned_asset loaded visual='%s' bones=%u parts=%u gpu_parts=%u",
                             entry.name->c_str(), model.boneCount, static_cast<uint32_t>(model.parts.size()), published);
                     }
-                    if (entry.object && entry.object->Visual())
-                    {
-                        const shared_str vn = SourceVisualName(*entry.object, skinned);
-                        enqueueCapture(entry.object, entry.object->Visual(), model, vn._get(), skinned, counts, entry.levelIndex);
-                    }
-                }
-                else
-                {
-                    model.reason = "mesh_or_material_unavailable";
-                    ++counts.missingModel;
-                    ++counts.rejections[model.reason];
                 }
             }
+        }
 
-            // AUD-R4-03: second capture pass — re-enqueue objects deferred because
-            // their visual model was pending mesh registration. All same-visual
-            // instances are now published with populated parts, matching R3 behavior.
-            for (const auto& deferred : m_deferredCaptures)
+        // Порядок списка уровня одинаков для готовых и впервые загруженных моделей.
+        for (const auto& request : requests)
+        {
+            auto& counts = request.skinned ? m_skinnedCounts : m_rigidCounts;
+            if (!request.model->reason.empty())
             {
-                if (const auto byStr = m_modelsByStr.find(deferred.visualKey); byStr != m_modelsByStr.end())
-                {
-                    Model* deferredModel = byStr->second;
-                    auto& counts = deferred.skinned ? m_skinnedCounts : m_rigidCounts;
-                    if (!deferredModel->reason.empty())
-                    {
-                        ++counts.missingModel;
-                        ++counts.rejections[deferredModel->reason];
-                        continue;
-                    }
-                    enqueueCapture(deferred.object, deferred.visual, *deferredModel,
-                                   deferred.visualKey.c_str(), deferred.skinned, counts, deferred.levelIndex);
-                }
+                ++counts.missingModel;
+                ++counts.rejections[request.model->reason];
+                continue;
             }
-            m_pendingModels.clear();
-            m_deferredCaptures.clear();
+            if (request.reused)
+                ++counts.reused;
+            enqueueCapture(request.object, request.visual, *request.model, request.skinned,
+                counts, request.levelIndex);
         }
     }
-    captureScanMs = scanTimer.ElapsedMs();
+    captureScanMs = std::max(0.0, scanTimer.ElapsedMs() - poseMs);
     loadPendingMs = loadIoMs + registerMeshesMs;
 
-    // Этап 2: вычисление матриц костей и границ (чистый CPU, не пересекающиеся выходы).
-    const ogsr_telemetry::ScopedTimerMs poseTimer(measure);
-    const uint32_t itemCount = static_cast<uint32_t>(m_captureItems.size());
-    if (itemCount > 0)
-    {
-        m_captureValid.assign(itemCount, 1);
-        auto computeRange = [&](uint32_t beginIdx, uint32_t endIdx, uint32_t)
-        {
-            constexpr float kAnimatedBoundsPadding = 0.05f;
-            for (uint32_t idx = beginIdx; idx < endIdx; ++idx)
-            {
-                const CaptureItem& item = m_captureItems[idx];
-                bool valid = true;
-                for (uint32_t bone = 0; bone < item.boneCount; ++bone)
-                {
-                    Fmatrix pose;
-                    pose.mul_43(item.world, m_rawBones[item.rawBoneOffset + bone]);
-                    DirectX::XMFLOAT4X4 composed;
-                    if (!CopyTransform(pose, composed))
-                    {
-                        valid = false;
-                        break;
-                    }
-                    m_frame.poses[item.poseOffset + bone] = composed;
-                }
-                if (!valid)
-                {
-                    m_captureValid[idx] = 0;
-                    continue;
-                }
-
-                auto& entry = m_frame.objects[item.objectIndex];
-                const std::span<const uint32_t> partHandles(
-                    m_frame.objectMeshes.data() + item.firstMesh, item.meshCount);
-                const std::span<const DirectX::XMFLOAT4X4> objectPoses(
-                    m_frame.poses.data() + item.poseOffset, item.boneCount);
-                float animCenter[3]{};
-                float animRadius = 0.0f;
-                if (ComputeAnimatedWorldBounds(partHandles, m_meshBoneBoundSpans, objectPoses,
-                                               kAnimatedBoundsPadding, animCenter, animRadius))
-                {
-                    entry.center[0] = animCenter[0];
-                    entry.center[1] = animCenter[1];
-                    entry.center[2] = animCenter[2];
-                    entry.radius = animRadius;
-                }
-            }
-        };
-
-        if (grParallel && itemCount >= 16)
-        {
-            GameDx12GRRangeStats12 grStats{};
-            std::string grReason;
-            const bool grOk = GameDx12GR_RunRanges(itemCount, grGrain, computeRange, grStats, grReason);
-            if (!grOk)
-            {
-                // GR failure: fall back to serial owner computation and log
-                // so silent degradation is visible in telemetry.
-                computeRange(0, itemCount, 0);
-                if (measure)
-                    Msg("ph_dx12_f42: gr_fallback reason='%s' items=%u grain=%u",
-                        grReason.c_str(), itemCount, grGrain);
-            }
-            else if (measure)
-            {
-                Msg("ph_dx12_f42: gr_stats items=%u grain=%u completed=%llu",
-                    itemCount, grGrain, static_cast<unsigned long long>(grStats.completed));
-            }
-        }
-        else
-        {
-            computeRange(0, itemCount, 0);
-        }
-    }
-    poseBoundsMs = poseTimer.ElapsedMs();
+    finalizePoses();
+    const uint32_t itemCount = static_cast<uint32_t>(m_frame.objects.size());
+    poseBoundsMs = poseMs;
 
     // Этап 3: HemiCube, crow-контракт и discovery-логи (только главный поток).
     const ogsr_telemetry::ScopedTimerMs hemiTimer(measure);
@@ -698,21 +729,6 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
 
         for (uint32_t idx = 0; idx < itemCount; ++idx)
         {
-            if (!m_captureValid[idx])
-            {
-                auto& entry = m_frame.objects[idx];
-                auto& counts = entry.skinned ? m_skinnedCounts : m_rigidCounts;
-                ++counts.invalidPose;
-                // AUD-R4-06: full rollback like R3 — invalidate pose ranges and
-                // exclude from rendering entirely, rather than retaining
-                // allocated pose/bone/mesh ranges with meshCount=0.
-                entry.poseOffset = UINT32_MAX;
-                entry.boneCount = 0;
-                entry.firstMesh = UINT32_MAX;
-                entry.meshCount = 0;
-                continue;
-            }
-
             auto& entry = m_frame.objects[idx];
             auto& counts = entry.skinned ? m_skinnedCounts : m_rigidCounts;
             ++counts.validPose;
@@ -767,7 +783,7 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
             auto& discoveryCount = entry.skinned ? discoveredSkinned : discovered;
             if ((entry.skinned ? discoverSkinned : discover) && discoveryCount < 80 && distance < 25.0f)
             {
-                const char* vName = m_capturedVisualPtrs[idx] ? object->cNameVisual().c_str() : "";
+                const char* vName = object->cNameVisual().c_str();
                 Msg(entry.skinned ? "ph_dx12_f44: skinned_nearby id=%u generation=%llu section='%s' visual='%s' "
                                     "bones=%u parts=%u distance=%.3f position=(%.3f,%.3f,%.3f)" :
                                     "ph_dx12_f42: nearby id=%u generation=%llu section='%s' visual='%s' "
@@ -863,7 +879,7 @@ void GameVisuals::LogPresent(uint64_t present, uint64_t fence,
         const uint32_t id = m_frame.traceId;
         const auto it = std::find_if(m_frame.objects.begin(), m_frame.objects.end(),
             [id](const ObjectDraw& entry) { return entry.id == id; });
-        if (it == m_frame.objects.end())
+        if (it == m_frame.objects.end() || !ObjectPoseRangeValid(*it, m_frame.poses.size()))
             Msg(SkinnedEnabled() && std::getenv("OGSR_DX12_GAME_F44_TRACE_ID") ?
                     "ph_dx12_f44: skinned_trace present=%llu fence=%llu session=%llu id=%u state=absent" :
                     "ph_dx12_f42: trace present=%llu fence=%llu session=%llu id=%u state=absent",

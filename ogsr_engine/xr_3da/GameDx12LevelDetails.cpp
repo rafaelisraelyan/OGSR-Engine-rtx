@@ -429,8 +429,6 @@ LevelDetails::CachedSlot LevelDetails::Decompress(uint32_t index, const Placemen
     const float xBase = static_cast<float>(sx) * DETAIL_SLOT_SIZE;
     const float zBase = static_cast<float>(sz) * DETAIL_SLOT_SIZE;
     constexpr float halfSlot = DETAIL_SLOT_SIZE * 0.5f;
-    output.centerX = xBase + halfSlot;
-    output.centerZ = zBase + halfSlot;
     const float yBase = static_cast<float>(slot.yBase) * 0.2f - 200.f;
     const float yHeight = static_cast<float>(slot.yHeight) * 0.1f;
     const Fvector boxCenter{xBase + halfSlot, yBase + yHeight * 0.5f, zBase + halfSlot};
@@ -511,6 +509,7 @@ LevelDetails::CachedSlot LevelDetails::Decompress(uint32_t index, const Placemen
             const float yaw = random() * PI_MUL_2;
             const float pos[3]{point.x, point.y, point.z};
             const float upArr[3]{up.x, up.y, up.z};
+            output.bounds.Include(point.x, point.z);
             placements[placementCount++] = {
                 {point.x, point.y, point.z},
                 {up.x, up.y, up.z},
@@ -963,12 +962,6 @@ void LevelDetails::Collect(const float eye[3],
     stats.pendingSlots = static_cast<uint32_t>(m_pending.size() - loaded);
 
     const float fadeSquared = lod.fade * lod.fade;
-    // AUD-R4-05: conservative slot distance bound must contain all placements,
-    // including jitter (±density/1.7) and EPS_L offset. Using only halfSlot + 0.05f
-    // can false-negative cull slots near the fade boundary, diverging from the
-    // per-placement shadow path.
-    const float maxJitter = settings.density / 1.7f;
-    const float halfSlot = DETAIL_SLOT_SIZE * 0.5f + maxJitter + EPS_L;
     size_t emitted = 0;
     for (const CachedSlot* slotPtr : m_readySlots)
     {
@@ -977,9 +970,7 @@ void LevelDetails::Collect(const float eye[3],
         stats.slopeRejected += slot.slopeRejected;
         stats.eligible += static_cast<uint32_t>(slot.placements.size());
 
-        const float dxMin = (std::max)(0.0f, std::abs(eye[0] - slot.centerX) - halfSlot);
-        const float dzMin = (std::max)(0.0f, std::abs(eye[2] - slot.centerZ) - halfSlot);
-        if (dxMin * dxMin + dzMin * dzMin > fadeSquared)
+        if (!slot.bounds.InRange(eye[0], eye[2], fadeSquared))
         {
             stats.distanceCulled += static_cast<uint32_t>(slot.placements.size());
             continue;

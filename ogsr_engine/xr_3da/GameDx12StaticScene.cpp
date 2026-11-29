@@ -14,6 +14,7 @@
 
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 
+#include "GameDx12LevelDetails.h"
 #include "GameDx12PsoDiagnostics.h"
 #include "../Layers/xrRender/xrRender_console.h"
 
@@ -3943,12 +3944,14 @@ bool GameDx12StaticScene12::RegisterMeshes(
     {
         const uint32_t i = candidate.source;
         const auto& source = *sources[i];
-        const uint32_t texture = m_textureKeys.at(source.texture);
-        if (m_textures[texture].image == nullptr)
+        const auto textureKey = m_textureKeys.find(source.texture);
+        if (textureKey == m_textureKeys.end() || textureKey->second >= m_textures.size() ||
+            m_textures[textureKey->second].image == nullptr)
         {
             ++m_auxResources.missingMaterial;
             continue;
         }
+        const uint32_t texture = textureKey->second;
         const uint32_t vbBytes = static_cast<uint32_t>(
             source.vertices.size() * sizeof(gameaux12::Vertex));
         const uint32_t ibBytes = static_cast<uint32_t>(
