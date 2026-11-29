@@ -6,6 +6,26 @@
 > **Приоритет источника:** текущая сводка ниже и актуальная матрица F имеют приоритет над датированными историческими статусами и гейтами в этом файле. История сохраняется, но не используется как задание на повторную реализацию. Source-only, CPU PASS, WARP, hardware runtime и независимая приёмка — разные статусы.
 > **Параллельные треки:** V (clouds), P (PhysX), DX11 и другие направления сохранены с их последними документированными статусами; их отдельные рабочие ветки в этой сверке не проверялись. Не считать их состояния актуальными на 2026-11-27 без отдельной сверки.
 
+## Latest checkpoint — 2026-11-29: R4 owner Jupiter baseline / visual defects
+
+Tested R4 `e4cb090cecd780a3a7132719db08a0af7f8a27d4`, branch gemini/f43-quality-r4; verified remote. [Independent baseline, source review and acceptance gates](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/706d5fdf6da87cc817052b3ff63cee4d61282c53/docs/dx12-f43-q-r4-owner-jupiter-baseline.md). Both uploaded ZIPs CRC OK, exact SHA-256 provenance and full CSV stats retained in report. Two scoped gameplay exits PASS, actual adaptive mode, no visual/performance or integration acceptance. This supersedes source-only NVIDIA HOLD for the newer candidate, not production prypiat.
+
+| Gameplay interval metric | Q-Balanced | Q-Details |
+|---|---:|---:|
+| Successful scene presents | 17933 | 17214 |
+| FPS (from mean interval) | 67.27 | 41.69 |
+| P50/P95/P99 ms | 14.439/19.482/23.712 | 23.393/30.380/35.456 |
+| Capture / bridge ms | 4.313 / 2.670 | 11.455 / 4.898 |
+| TTAPI wait / GPU valid mean ms | 5.601 / 3.970 | 5.716 / 3.240 |
+
+Identical recorded EXE/save/profile/archive hashes and launch mode except detail sun flag. Different actual routes/time/weather; observational baseline only. No limiter/fence wait bottleneck indicated. 143/144 sampled detail submits cover all 3 cascades, mean 26028 instances summed across cascades; follow-up video confirms shadows exist but pixelated and shimmer. Door leaking in SunVisibility, large opaque edges noisy. Owner water/sky unacceptable.
+
+- P0 CSM temporal stability (#25/#44/#46/#47): actual depth/cascade/membership and point/PCF diagnostic separation; fix source-confirmed ineffective raster/slope bias switches first. Exact visual root cause remains open. No global bias changes or TAA masking.
+- P0 Detail CPU recovery (#46/#48/#39): capture outside GameVisuals 0.085 vs 7.416 ms. Instrument actual repeat work, preserve coverage and exact placement membership; no quality cuts.
+- P0 Sky/environment (#15/#50): restore native R4 weather skybox and directional cubemap resources; current background is clear color, water fallback RGB. No new weather system or raymarch cloud integration yet.
+- P1 Water parity (#29): compare source water and original R4 at matched view after sky. Native vertex displacement already exists; don't reimplement as absent.
+- P1 scheduling/spikes (#38/#48): preserve serial TTAPI safety until dependency proof; FrameMove/TTAPI/startup spikes localized. No new integration, no cleanup without owner agreement. Small focused agent tasks; manual owner visual tests and matched short telemetry runs.
+
 ## Latest checkpoint — 2026-11-29: NVIDIA R4 closure candidate
 
 **Source review HOLD:** R4 candidate `eeeaddfc64495a840df78f02b303049ee678d386` (parent `f15d063e02c8fb327be297ad3fe43f4ea7c28e19`), 12 files +372/-101 verified. [Independent follow-up review and narrow Codex handoff](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/da40cab9457cdcd69ca209dc8a0b6aa7bb2f8561/docs/dx12-f43-q-r4-nvidia-followup-review.md). No Windows/GPU/runtime evidence for candidate. R3 baseline unchanged.
