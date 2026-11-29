@@ -211,11 +211,21 @@ public:
               const std::vector<GameDx12StaticMaterial12>& materials,
               std::string& reason);
 
+    // AUD-R4-01: prepares detail shadow snapshot before TTAPI submit so that
+    // RecordNativeFrame does not read live level/collision state while worker
+    // threads may mutate it. Returns false if the sun plan cannot be fitted.
+    bool PrepareDetailShadows(gameaux12::LevelDetails* detailSource,
+                              const DirectX::XMFLOAT4X4& viewProjection,
+                              const float cameraPosition[3],
+                              const DirectX::XMFLOAT3& sunDirection,
+                              DetailShadowSnapshot& snapshot,
+                              std::string& reason);
+
     bool RecordNativeFrame(GameDx12NativeFrame12::Recording recording,
                            const GameDx12NativeFrame12::Owner& owner, IDXGIAdapter3* adapter,
                            const DirectX::XMFLOAT4X4& logicalViewProjection,
                            const float cameraPosition[3], const gameaux12::Frame& extras,
-                           gameaux12::LevelDetails* detailSource,
+                           const gameaux12::DetailShadowSnapshot* detailShadowSnapshot,
                            const gamelight12::FrameSnapshot& lighting,
                            const gamewater12::Frame& water,
                            FrameStats12& stats, AuxStats& auxStats,

@@ -4014,6 +4014,50 @@ void GameDx12StaticScene12::FramePreparation::Clear()
     }
 }
 
+bool GameDx12StaticScene12::PrepareDetailShadows(
+    gameaux12::LevelDetails* detailSource,
+    const DirectX::XMFLOAT4X4& viewProjection,
+    const float cameraPosition[3],
+    const DirectX::XMFLOAT3& sunDirection,
+    DetailShadowSnapshot& snapshot,
+    std::string& reason)
+{
+    snapshot = {};
+    if (!detailSource || !cameraPosition ||
+        !std::isfinite(cameraPosition[0]) || !std::isfinite(cameraPosition[1]) ||
+        !std::isfinite(cameraPosition[2]))
+    {
+        reason = "invalid detail source or camera";
+        return false;
+    }
+
+    const uint32_t sunFilter = SceneSunFilter();
+    const auto& sunSettings = SceneSunSettings();
+
+    game_shadow12::SunPlan sunPlan{};
+    bool fitted = game_shadow12::MakeSunPlan(viewProjection, cameraPosition, sunDirection,
+        m_sunShadowSlices, m_sunShadowResolution, static_cast<float>(sunSettings.distance), sunPlan,
+        sunFilter >= game_shadow12::FirstContinuousSunMode);
+    if (!fitted)
+    {
+        sunPlan = {};
+    }
+
+    std::array<gameaux12::DetailShadowRegion, game_shadow12::MaxSunCascades> regions{};
+    bool valid = true;
+    for (uint32_t i = 0; i < sunPlan.count; ++i)
+        valid &= gameaux12::DetailCasterRegion(sunPlan.cascades[i].viewProjection, regions[i]);
+    if (!valid)
+    {
+        reason = "invalid shadow region";
+        return false;
+    }
+
+    detailSource->CollectShadow(std::span(regions).first(sunPlan.count),
+        kDetailShadowBudget, cameraPosition, snapshot);
+    return true;
+}
+
 bool GameDx12StaticScene12::RecordNativeFrame(
     GameDx12NativeFrame12::Recording recording,
     const GameDx12NativeFrame12::Owner& owner, IDXGIAdapter3* adapter,
@@ -5069,24 +5113,16 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     if (!stats.detailSunShadows && logDetails)
         Msg("ph_dx12_shadow_details: frame=%llu slot=%u requested=0 actual=off complete=0 retained=0 placements=0 instances=0 pending_slots=0 reason=disabled",
             static_cast<unsigned long long>(lighting.frame), frameSlot);
-    if (sunPlan.count != 0 && validExtras && detailSource && stats.detailSunShadows && m_sunShadowAuxPipeline)
+    if (sunPlan.count != 0 && validExtras && detailShadowSnapshot && stats.detailSunShadows && m_sunShadowAuxPipeline)
     {
         const char* detailStatus = "invalid_region";
-        gameaux12::DetailShadowSnapshot candidate;
+        const gameaux12::DetailShadowSnapshot& candidate = *detailShadowSnapshot;
         std::vector<DirectX::XMFLOAT4X4> transforms;
         auto& upload = m_detailShadowUploads[frameSlot];
         try
         {
-            std::array<gameaux12::DetailShadowRegion, game_shadow12::MaxSunCascades> regions{};
-            bool valid = true;
-            for (uint32_t i = 0; i < sunPlan.count; ++i)
-                valid &= gameaux12::DetailCasterRegion(sunPlan.cascades[i].viewProjection, regions[i]);
-            if (valid)
-            {
-                detailSource->CollectShadow(std::span(regions).first(sunPlan.count),
-                    kDetailShadowBudget, cameraPosition, candidate);
-                detailStatus = candidate.complete ? "complete" : candidate.deniedSlots ? "budget_denied" :
-                    candidate.pendingSlots ? "pending" : "incomplete_source";
+            detailStatus = candidate.complete ? "complete" : candidate.deniedSlots ? "budget_denied" :
+                candidate.pendingSlots ? "pending" : "incomplete_source";
 
                 std::vector<uint32_t> meshes;
                 meshes.reserve(extras.details.size());

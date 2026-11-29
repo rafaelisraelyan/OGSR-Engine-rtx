@@ -963,7 +963,12 @@ void LevelDetails::Collect(const float eye[3],
     stats.pendingSlots = static_cast<uint32_t>(m_pending.size() - loaded);
 
     const float fadeSquared = lod.fade * lod.fade;
-    constexpr float halfSlot = DETAIL_SLOT_SIZE * 0.5f + 0.05f;
+    // AUD-R4-05: conservative slot distance bound must contain all placements,
+    // including jitter (±density/1.7) and EPS_L offset. Using only halfSlot + 0.05f
+    // can false-negative cull slots near the fade boundary, diverging from the
+    // per-placement shadow path.
+    const float maxJitter = settings.density / 1.7f;
+    const float halfSlot = DETAIL_SLOT_SIZE * 0.5f + maxJitter + EPS_L;
     size_t emitted = 0;
     for (const CachedSlot* slotPtr : m_readySlots)
     {

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 
 namespace ogsr_telemetry
 {
@@ -124,7 +125,7 @@ void EngineFrameTelemetry::EndFrame(bool isPrecache)
         m_current.ttapiWaitMs +
         m_current.d3d11DebugLogMs;
 
-    m_current.unattributedMs = std::max(0.0, totalMs - attributedMainMs);
+    m_current.unattributedMs = totalMs - attributedMainMs;
     m_lastCompleted = m_current;
 
     if (isPrecache)
@@ -134,6 +135,8 @@ void EngineFrameTelemetry::EndFrame(bool isPrecache)
     m_ringCursor = (m_ringCursor + 1) % kRingCapacity;
 
     ++m_totalSamples;
+    if (m_current.successfulScenePresent)
+        ++m_successfulScenePresents;
     if (m_current.dx12BridgeMs > 0.0)
         ++m_gameplaySamples;
     m_sumTotalMs += totalMs;
@@ -198,7 +201,7 @@ void EngineFrameTelemetry::EndFrame(bool isPrecache)
 
 bool EngineFrameTelemetry::ShouldBenchmarkQuit() const noexcept
 {
-    return m_benchmarkExitFrames > 0 && m_gameplaySamples >= m_benchmarkExitFrames;
+    return m_benchmarkExitFrames > 0 && m_successfulScenePresents >= m_benchmarkExitFrames;
 }
 
 void EngineFrameTelemetry::FlushSummaryAndReset()
@@ -207,7 +210,7 @@ void EngineFrameTelemetry::FlushSummaryAndReset()
         return;
 
     const double n = static_cast<double>(m_totalSamples);
-    Msg("ph_frame_attribution_summary: samples=%llu gameplay=%llu max_ms=%.3f max_frame=%llu "
+    Msg("ph_frame_attribution_summary: samples=%llu gameplay=%llu successful_presents=%llu max_ms=%.3f max_frame=%llu "
         "over_33ms=%llu over_50ms=%llu over_100ms=%llu "
         "mean_total_ms=%.3f win32_ms=%.3f frame_move_ms=%.3f cam_ms=%.3f "
         "dx12_cap_ms=%.3f dx12_render_ms=%.3f ttapi_submit_ms=%.3f r4_begin_ms=%.3f r4_render_ms=%.3f r4_end_ms=%.3f "
@@ -215,6 +218,7 @@ void EngineFrameTelemetry::FlushSummaryAndReset()
         "ttapi_exec_ms=%.3f sound_ms=%.3f par_ms=%.3f lua_gc_ms=%.3f seq_mt_ms=%.3f | "
         "gv_total_ms=%.3f gv_load_ms=%.3f gv_cap_ms=%.3f gv_hemi_ms=%.3f gv_det_ms=%.3f",
         static_cast<unsigned long long>(m_totalSamples), static_cast<unsigned long long>(m_gameplaySamples),
+        static_cast<unsigned long long>(m_successfulScenePresents),
         m_maxFrameMs, static_cast<unsigned long long>(m_maxFrameIndex),
         static_cast<unsigned long long>(m_over33Ms), static_cast<unsigned long long>(m_over50Ms), static_cast<unsigned long long>(m_over100Ms),
         m_sumTotalMs / n, m_sumWin32MsgMs / n, m_sumFrameMoveMs / n, m_sumCameraMs / n,
@@ -225,6 +229,7 @@ void EngineFrameTelemetry::FlushSummaryAndReset()
 
     m_totalSamples = 0;
     m_gameplaySamples = 0;
+    m_successfulScenePresents = 0;
     m_spikeCount = 0;
     m_over33Ms = 0;
     m_over50Ms = 0;
@@ -254,5 +259,69 @@ void EngineFrameTelemetry::FlushSummaryAndReset()
     m_sumGvDetailsMs = 0.0;
     m_maxFrameMs = 0.0;
     m_maxFrameIndex = 0;
+}
+
+double EngineFrameTelemetry::PercentileTotalMs(double p) const noexcept
+{
+    if (m_totalSamples == 0)
+        return 0.0;
+    size_t n = 0;
+    for (size_t i = 0; i < kRingCapacity; ++i)
+    {
+        const auto& s = m_ring[i];
+        if (s.totalFrameMs > 0.0)
+            ++n;
+    }
+    if (n == 0)
+        return 0.0;
+    std::vector<double> values;
+    values.reserve(n);
+    for (size_t i = 0; i < kRingCapacity; ++i)
+    {
+        const auto& s = m_ring[i];
+        if (s.totalFrameMs > 0.0)
+            values.push_back(s.totalFrameMs);
+    }
+    std::sort(values.begin(), values.end());
+    const size_t idx = (size_t)((p / 100.0) * (values.size() - 1));
+    return values[idx];
+}
+
+double EngineFrameTelemetry::PercentileGameplayMs(double p) const noexcept
+{
+    if (m_successfulScenePresents == 0)
+        return 0.0;
+    size_t n = 0;
+    for (size_t i = 0; i < kRingCapacity; ++i)
+    {
+        const auto& s = m_ring[i];
+        if (s.successfulScenePresent && s.totalFrameMs > 0.0)
+            ++n;
+    }
+    if (n == 0)
+        return 0.0;
+    std::vector<double> values;
+    values.reserve(n);
+    for (size_t i = 0; i < kRingCapacity; ++i)
+    {
+        const auto& s = m_ring[i];
+        if (s.successfulScenePresent && s.totalFrameMs > 0.0)
+            values.push_back(s.totalFrameMs);
+    }
+    std::sort(values.begin(), values.end());
+    const size_t idx = (size_t)((p / 100.0) * (values.size() - 1));
+    return values[idx];
+}
+
+size_t EngineFrameTelemetry::ExportSamples(EngineFrameSample* out, size_t maxCount) const noexcept
+{
+    size_t count = 0;
+    size_t available = (m_totalSamples >= kRingCapacity) ? kRingCapacity : m_totalSamples;
+    size_t start = (m_ringCursor + kRingCapacity - available) % kRingCapacity;
+    for (size_t i = 0; i < available && count < maxCount; ++i)
+    {
+        out[count++] = m_ring[(start + i) % kRingCapacity];
+    }
+    return count;
 }
 } // namespace ogsr_telemetry

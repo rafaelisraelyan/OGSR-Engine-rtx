@@ -58,6 +58,19 @@ private:
         uint32_t firstMesh = 0;
         uint32_t meshCount = 0;
         uint32_t objectIndex = 0;
+        // AUD-R4-06: original level iteration index for hemi fairness and
+        // stable ordering (not the compact captured index).
+        uint32_t levelIndex = UINT32_MAX;
+    };
+    // AUD-R4-03: object deferred because its visual model was pending mesh
+    // registration; re-enqueued after registration in the same frame.
+    struct DeferredCapture
+    {
+        CObject* object = nullptr;
+        IRenderVisual* visual = nullptr;
+        std::string visualKey;
+        bool skinned = false;
+        uint32_t levelIndex = UINT32_MAX;
     };
 
     bool LoadPending(IGame_Level& level, GameDx12StaticScene12& scene,
@@ -75,13 +88,20 @@ private:
     DetailStats m_detailStats;
     std::vector<std::vector<DetailInstance>> m_detailInstances;
     std::unordered_map<std::string, Model> m_models;
-    std::unordered_map<const void*, Model*> m_modelsByStr;
+    // AUD-R4-03: models loaded this frame but not yet mesh-registered.
+    // Objects encountering a pending model are deferred and re-enqueued after
+    // registration to avoid same-visual instances seeing empty parts.
+    std::unordered_map<std::string, Model*> m_pendingModels;
+    std::unordered_map<std::string, Model*> m_modelsByStr;
     std::vector<std::vector<BoneLocalBounds>> m_meshBoneBounds;
     std::vector<std::span<const BoneLocalBounds>> m_meshBoneBoundSpans;
     std::unique_ptr<HemiScratch> m_hemiScratch;
     std::vector<CaptureItem> m_captureItems;
     std::vector<CObject*> m_capturedObjects;
     std::vector<const void*> m_capturedVisualPtrs;
+    // AUD-R4-03: objects deferred because their visual model was pending
+    // mesh registration in the current frame.
+    std::vector<DeferredCapture> m_deferredCaptures;
     std::vector<Fmatrix> m_rawBones;
     std::vector<uint8_t> m_captureValid;
     bool m_detailsAttempted = false;

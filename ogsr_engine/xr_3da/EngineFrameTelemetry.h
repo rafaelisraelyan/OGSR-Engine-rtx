@@ -29,6 +29,9 @@ struct EngineFrameSample
     double d3d11DebugLogMs = 0.0;
     double unattributedMs = 0.0;
 
+    // Successful native scene Present (not merely bridge activity).
+    bool successfulScenePresent = false;
+
     // Вторичный поток (TTAPI)
     double ttapiExecTotalMs = 0.0;
     double ttapiSoundMs = 0.0;
@@ -78,6 +81,8 @@ public:
     void SetTtapiWaitMs(double ms) noexcept { m_current.ttapiWaitMs = ms; }
     void SetD3D11DebugLogMs(double ms) noexcept { m_current.d3d11DebugLogMs = ms; }
 
+    void SetSuccessfulScenePresent(bool success) noexcept { m_current.successfulScenePresent = success; }
+
     // Потокобезопасная запись из TTAPI-воркеров (читается главным потоком после awaiter.wait())
     void SetTtapiWorkerTimings(double totalMs, double soundMs, double seqParallelMs, double seqFrameMtMs) noexcept;
     void SetTtapiLuaGcMs(double ms) noexcept;
@@ -89,6 +94,13 @@ public:
 
     void FlushSummaryAndReset();
     bool ShouldBenchmarkQuit() const noexcept;
+
+    // Percentile computation over the live ring (P50/P95/P99/max).
+    double PercentileTotalMs(double p) const noexcept;
+    double PercentileGameplayMs(double p) const noexcept;
+
+    // Raw sample export (bounded by ring capacity).
+    size_t ExportSamples(EngineFrameSample* out, size_t maxCount) const noexcept;
 
     const EngineFrameSample& LastCompleted() const noexcept { return m_lastCompleted; }
 
@@ -118,6 +130,7 @@ private:
     size_t m_ringCursor = 0;
     uint64_t m_totalSamples = 0;
     uint64_t m_gameplaySamples = 0;
+    uint64_t m_successfulScenePresents = 0;
     uint64_t m_benchmarkExitFrames = 0;
     bool m_benchmarkQuitTriggered = false;
     uint64_t m_spikeCount = 0;

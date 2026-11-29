@@ -1136,6 +1136,9 @@ HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame)
         effective.fpsLimit = static_cast<uint32_t>(parsed);
     }
 
+    // AUD-R4-07/08: dedicated limiter wait measurement (sleep+spin), separate
+    // from swapchain Present CPU time. Effective mode logged once per present.
+    double limiterWaitMs = 0.0;
     if (!effective.uncapped && effective.fpsLimit > 0)
     {
         const auto nowTp = Clock::now();
@@ -1145,6 +1148,7 @@ HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame)
             const int64_t elapsedUs = std::chrono::duration_cast<std::chrono::microseconds>(nowTp - m_lastPresentTimestamp).count();
             if (elapsedUs < targetUs)
             {
+                const auto limiterStart = now();
                 const int64_t remainUs = targetUs - elapsedUs;
                 const int64_t sleepMs = remainUs / 1000ll;
                 if (sleepMs > 2ll)
@@ -1152,6 +1156,7 @@ HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame)
                 const auto spinEnd = m_lastPresentTimestamp + std::chrono::microseconds(targetUs);
                 while (Clock::now() < spinEnd)
                     YieldProcessor();
+                limiterWaitMs = ms(limiterStart, now());
             }
         }
     }
@@ -1167,6 +1172,7 @@ HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame)
     const auto presenting = now();
     const HRESULT hr = m_swapchain->Present(syncInterval, presentFlags);
     m_cpuTiming.presentMs = ms(presenting, now());
+    m_cpuTiming.limiterWaitMs = limiterWaitMs;
     m_lastPresentTimestamp = Clock::now();
     if (hr == S_OK)
     {
@@ -1190,6 +1196,18 @@ HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame)
     }
     else if (captured)
         m_captureCount = 0;
+
+    // AUD-R4-07/08: effective presentation mode log on every 120th present.
+    if (m_presentCount % 120 == 0)
+    {
+        Msg("ph_dx12_present: present=%llu vsync=%d tearing=%d uncapped=%d fps_limit=%u "
+            "limiter_wait_ms=%.3f present_ms=%.3f fullscreen=%d",
+            static_cast<unsigned long long>(m_presentCount),
+            useVsync ? 1 : 0, (presentFlags & DXGI_PRESENT_ALLOW_TEARING) ? 1 : 0,
+            effective.uncapped ? 1 : 0, effective.fpsLimit,
+            limiterWaitMs, m_cpuTiming.presentMs, fullscreen ? 1 : 0);
+    }
+
     return hr;
 }
 

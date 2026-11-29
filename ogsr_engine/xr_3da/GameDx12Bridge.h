@@ -19,6 +19,7 @@
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 
 #include "GameDx12ReadbackCoverage.h"
+#include "GameDx12LevelDetails.h"
 
 #include <DirectXMath.h>
 #include <string>

@@ -74,6 +74,9 @@ public:
     struct CpuTiming
     {
         double resetMs = 0, closeMs = 0, executeMs = 0, signalMs = 0, presentMs = 0;
+        // AUD-R4-07/08: dedicated limiter wait measurement (sleep+spin), separate
+        // from swapchain Present CPU time.
+        double limiterWaitMs = 0;
     };
 
     struct PresentationConfig

@@ -58,6 +58,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -228,6 +229,10 @@ struct BridgeStateData
         float position[3]{};
         gamelight12::FrameSnapshot lighting{};
         gamewater12::Frame water{};
+        // AUD-R4-01: detail shadow snapshot prepared before TTAPI submit so
+        // RecordNativeFrame does not read live level/collision state while
+        // worker threads may mutate it.
+        std::optional<gameaux12::DetailShadowSnapshot> pendingShadowSnapshot;
         double prepareMs = 0.0;
         double lightCaptureMs = 0.0;
         NativeSample sample{};
@@ -2445,6 +2450,23 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
                 CaptureNativeParticleDiagnostics(state.levelSession, state.captureEpoch);
             pending.water = CaptureWater();
             pending.captureOk = state.gameVisuals.Prepare(*g_pGameLevel, pending.position, state.staticScene, upload, pending.reason);
+            // AUD-R4-01: prepare detail shadow snapshot before TTAPI submit so
+            // RecordNativeFrame does not read live level/collision state while
+            // worker threads may mutate it.
+            if (pending.captureOk && state.gameVisuals.ShadowDetailSource())
+            {
+                DirectX::XMFLOAT3 sunDir{pending.lighting.sunDirection.x,
+                                         pending.lighting.sunDirection.y,
+                                         pending.lighting.sunDirection.z};
+                std::string shadowReason;
+                pendingNative.pendingShadowSnapshot.emplace();
+                if (!state.staticScene.PrepareDetailShadows(state.gameVisuals.ShadowDetailSource(),
+                    pending.viewProjection, pending.position, sunDir,
+                    *pendingNative.pendingShadowSnapshot, shadowReason))
+                {
+                    pendingNative.pendingShadowSnapshot.reset();
+                }
+            }
             if (state.native.Measuring())
             {
                 pending.prepareMs = elapsed(pending.begin, FrameClock::now());
@@ -2495,6 +2517,24 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
     }
 
     pending.valid = true;
+    ++state.capturedFrames;
+
+    // F4.1-E: динамическая инвентарь уровня снимается до TTAPI submit,
+    // чтобы не читать живые CObject/visuals параллельно с второстепенными
+    // рабочими потоками.
+    if (!state.dynamicInventoryLogged && state.capturedFrames >= 30)
+    {
+        state.dynamicInventoryLogged = true;
+        try
+        {
+            LogDynamicObjectInventory();
+        }
+        catch (...)
+        {
+            Msg("ph_cmp: dyn summary objects=unavailable");
+        }
+    }
+
     return true;
 }
 
@@ -2536,7 +2576,8 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
             if (!pending.captureOk ||
                 !state.staticScene.RecordNativeFrame(
                     recording, owner, state.nativeMemoryAdapter.Get(), pending.viewProjection, pending.position,
-                    state.gameVisuals.Snapshot(), state.gameVisuals.ShadowDetailSource(),
+                    state.gameVisuals.Snapshot(),
+                    pendingNative.pendingShadowSnapshot.has_value() ? &*pendingNative.pendingShadowSnapshot : nullptr,
                     lighting, pending.water, sceneStats, auxDraws, reason))
                 hr = E_FAIL;
             else
@@ -2605,6 +2646,11 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
         return;
     }
     const auto count = state.native.PresentCount();
+
+    // AUD-R4-09: count successful scene presents (not just bridge activity) for
+    // telemetry gameplay sample tracking and benchmark quit condition.
+    if (hr == S_OK && sceneRecorded)
+        ogsr_telemetry::EngineFrameTelemetry::Instance().SetSuccessfulScenePresent(true);
     if (hr == S_OK && sceneRecorded && sceneStats.detailSunShadows &&
         (lighting.diagnosticBurst || count == 1 || count % 120 == 0))
         Msg("ph_dx12_shadow_detail_submit: frame=%llu present=%llu slot=%u fence=%llu coverage_mask=0x%x empty_mask=0x%x instances=%u",
@@ -2767,8 +2813,8 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
                 static_cast<unsigned long long>(frames), static_cast<unsigned long long>(count),
                 static_cast<unsigned long long>(state.fenceValue), recording.slot, draws,
                 static_cast<unsigned long long>(state.lastMatrixHash),
-                Device.vCameraPosition.x, Device.vCameraPosition.y, Device.vCameraPosition.z,
-                Device.vCameraDirection.x, Device.vCameraDirection.y, Device.vCameraDirection.z,
+                sample.camera.x, sample.camera.y, sample.camera.z,
+                sample.forward.x, sample.forward.y, sample.forward.z,
                 timings.mode, frameMs, elapsed(start, begin),
                 timings.snapshotMs, timings.serialMs, timings.parallelMs, timings.recordMs,
                 elapsed(presentStart, presentEnd), static_cast<unsigned long long>(gpu.present), gpu.milliseconds,
@@ -2834,7 +2880,7 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
                 "record_ms=%.6f local_usage=%llu local_budget=%llu",
                 static_cast<unsigned long long>(frames), timings.mode, draws,
                 static_cast<unsigned long long>(state.lastMatrixHash),
-                Device.vCameraPosition.x, Device.vCameraPosition.y, Device.vCameraPosition.z,
+                pending.position[0], pending.position[1], pending.position[2],
                 timings.snapshotMs, timings.serialMs, timings.parallelMs, timings.recordMs,
                 static_cast<unsigned long long>(memory.CurrentUsage),
                 static_cast<unsigned long long>(memory.Budget));
@@ -4423,21 +4469,6 @@ void GameDx12Bridge_RenderPreparedFrame()
     if (!state.pendingNative.valid)
         return;
     RenderPreparedNativeFrame(state);
-
-    // F4.1-E: мир уже заспавнен (несколько кадров прошло), снимаем инвентарь
-    // динамики один раз на сессию уровня.
-    if (!state.dynamicInventoryLogged && state.nativeScenePresents >= 30)
-    {
-        state.dynamicInventoryLogged = true;
-        try
-        {
-            LogDynamicObjectInventory();
-        }
-        catch (...)
-        {
-            Msg("ph_cmp: dyn summary objects=unavailable");
-        }
-    }
 }
 
 void GameDx12Bridge_OnFrame()
