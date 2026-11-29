@@ -180,9 +180,10 @@ struct BridgeStateData
     uint64_t capturedFrames = 0;
     uint64_t rejectedFrames = 0;
     uint64_t nativeScenePresents = 0;
+    uint64_t nativeDiagnosticPresents = 0;
     struct NativeSample
     {
-        uint64_t present = 0;
+        uint64_t present = 0, frame = 0;
         gamelight12::Vec3 camera{}, forward{}, sunDirection{}, sunColor{}, ambient{}, hemi{};
         uint32_t sunFilter = 0, localRadius = 0, localCount = 0;
         const char* shadowMode = "unavailable";
@@ -204,6 +205,7 @@ struct BridgeStateData
         double waterCpuMs = 0;
         double gpuWaitMs = 0;
         double presentMs = 0;
+        double limiterMs = 0;
         double gpuMs = 0;
         uint64_t staticShadowDraws = 0;
         uint64_t dynamicShadowDraws = 0;
@@ -222,6 +224,9 @@ struct BridgeStateData
         bool sceneValid = false;
         bool m23Valid = false;
         bool flyCamera = false;
+        bool gameplayEligible = false;
+        uint64_t gameFrame = 0;
+        uint64_t session = 0, epoch = 0;
         HRESULT beginHr = S_FALSE;
         GameDx12NativeFrame12::Recording recording{};
         std::chrono::steady_clock::time_point start{};
@@ -1637,6 +1642,19 @@ void LogDynamicObjectInventory();
 
 namespace
 {
+bool CancelPendingNative(BridgeStateData& state, const char* stage)
+{
+    if (!state.pendingNative.valid)
+        return true;
+    state.pendingNative = {};
+    const HRESULT hr = state.native.Cancel();
+    if (SUCCEEDED(hr))
+        return true;
+    Msg("ph_dx12_native: pending cancel failed stage=%s hr=0x%08X", stage, static_cast<unsigned>(hr));
+    QuarantineForGeometryUnknown(stage);
+    return false;
+}
+
 bool DrainNative(BridgeStateData& state, const char* stage)
 {
     if (state.native.CompletionUnknown())
@@ -1646,6 +1664,8 @@ bool DrainNative(BridgeStateData& state, const char* stage)
     }
     if (!state.native.IsInitialized())
         return true;
+    if (!CancelPendingNative(state, stage))
+        return false;
     const GameDx12NativeFrame12::Owner owner{
         *state.device.Get(), *state.queue.Get(), *state.fence.Get(),
         state.fenceEvent, state.fenceValue};
@@ -2392,6 +2412,8 @@ struct NativeMetricsWindow
 
 bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransform)
 {
+    if (!CancelPendingNative(state, "abandoned_capture"))
+        return false;
     state.pendingNative = {};
     if (state.nativeFailed || (state.staticSceneRequested && !state.staticSceneBound))
         return false;
@@ -2404,15 +2426,29 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
         return std::chrono::duration<double, std::milli>(end - start).count();
     };
     auto& pending = state.pendingNative;
+    pending.gameFrame = Device.dwFrame;
+    pending.session = state.levelSession;
+    pending.epoch = state.captureEpoch;
     pending.start = FrameClock::now();
     pending.beginHr = state.native.Begin(Device.m_hWnd, owner, pending.recording);
     pending.begin = FrameClock::now();
     if (pending.beginHr == S_FALSE)
+    {
+        ogsr_telemetry::NativeFrameSample skipped;
+        skipped.active = true;
+        skipped.session = state.levelSession;
+        skipped.epoch = state.captureEpoch;
+        skipped.bridgeResult = S_FALSE;
+        ogsr_telemetry::EngineFrameTelemetry::Instance().SetNativeFrame(skipped);
         return false;
+    }
     pending.fullTransform = fullTransform;
     pending.presConfig.vsync = psDeviceFlags.test(rsVSync) != 0;
     pending.presConfig.allowTearing = true;
-    pending.presConfig.fpsLimit = IsMainMenuActive() ? 60u : Device.Paused() ? 60u : g_dwFPSlimit;
+    const bool menu = IsMainMenuActive();
+    const bool paused = Device.Paused();
+    pending.presConfig.fpsLimit = menu || paused ? 60u : g_dwFPSlimit;
+    pending.gameplayEligible = state.levelActive && Device.dwPrecacheFrame == 0 && !menu && !paused;
 
     if (SUCCEEDED(pending.beginHr) && state.staticSceneBound && state.staticScene.IsLoaded() &&
         state.staticScene.LevelSession() == state.levelSession &&
@@ -2424,6 +2460,7 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
         pending.position[1] = Device.vCameraPosition.y;
         pending.position[2] = Device.vCameraPosition.z;
         pending.flyCamera = FlyCameraMatrix(flyTransform, state.captureSequence, pending.position);
+        pending.gameplayEligible &= !pending.flyCamera;
         if (pending.flyCamera)
             std::memcpy(&pending.viewProjection, flyTransform.m, sizeof(pending.viewProjection));
         else
@@ -2526,6 +2563,11 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
     auto& pending = state.pendingNative;
     if (!pending.valid)
         return;
+    if (pending.gameFrame != Device.dwFrame || pending.session != state.levelSession || pending.epoch != state.captureEpoch)
+    {
+        CancelPendingNative(state, "stale_capture");
+        return;
+    }
     pending.valid = false;
 
     const GameDx12NativeFrame12::Owner owner{
@@ -2538,6 +2580,7 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
     };
     const auto start = pending.start;
     const auto begin = pending.begin;
+    const auto renderStart = FrameClock::now();
     auto recording = pending.recording;
     HRESULT hr = pending.beginHr;
     uint32_t draws = 0;
@@ -2612,9 +2655,74 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
     if (SUCCEEDED(hr))
     {
         state.native.SetPresentationConfig(pending.presConfig);
-        hr = state.native.Present(owner, draws != 0 ? state.nativeScenePresents + 1 : 0);
+        const uint64_t sceneFrame = sceneRecorded ? state.nativeScenePresents + 1 : state.nativeDiagnosticPresents + 1;
+        hr = state.native.Present(owner, draws != 0 ? sceneFrame : 0);
     }
     const auto presentEnd = FrameClock::now();
+    const auto& present = state.native.LastPresentation();
+    const auto& cpu = state.native.LastCpuTiming();
+    const auto& completedGpu = state.native.LastGpuTiming();
+    const auto count = state.native.PresentCount();
+    const bool accepted = present.attempt != 0 && present.result == S_OK;
+    const bool gameplay = ogsr_telemetry::CountsScenePresent(accepted && hr == S_OK, sceneRecorded,
+        draws, pending.gameplayEligible);
+    const bool diagnostic = hr == S_OK && pending.m23Valid && draws != 0;
+    if (gameplay)
+        ++state.nativeScenePresents;
+    if (diagnostic)
+        ++state.nativeDiagnosticPresents;
+
+    BridgeStateData::NativeSample gpuSample;
+    if (state.native.Measuring() && recording.slot < state.nativeSamples.size())
+    {
+        auto& slot = state.nativeSamples[recording.slot];
+        if (ogsr_telemetry::MatchesGpuPresent(completedGpu.present, slot.present))
+            gpuSample = slot;
+        if (accepted && sceneRecorded && draws != 0)
+        {
+            sample.present = count;
+            sample.frame = lighting.frame;
+        }
+        slot = sample;
+    }
+    ogsr_telemetry::NativeFrameSample attribution;
+    attribution.active = true;
+    attribution.session = state.levelSession;
+    attribution.epoch = state.captureEpoch;
+    attribution.attempt = present.attempt;
+    attribution.present = accepted ? count : 0;
+    attribution.gpuPresent = completedGpu.present;
+    attribution.gpuFrame = gpuSample.frame;
+    attribution.gpuValid = gpuSample.present != 0;
+    attribution.width = recording.width;
+    attribution.height = recording.height;
+    attribution.slot = recording.slot;
+    attribution.draws = draws;
+    attribution.syncInterval = present.syncInterval;
+    attribution.presentFlags = present.flags;
+    attribution.fpsLimit = present.fpsLimit;
+    attribution.refreshHz = present.refreshHz;
+    attribution.bridgeResult = hr;
+    attribution.presentResult = present.result;
+    attribution.fullscreenResult = present.fullscreenResult;
+    attribution.sceneRecorded = sceneRecorded;
+    attribution.diagnostic = pending.m23Valid;
+    attribution.eligible = pending.gameplayEligible;
+    attribution.accepted = accepted && hr == S_OK;
+    attribution.uncapped = present.uncapped;
+    attribution.fullscreen = present.fullscreen;
+    attribution.recordMs = elapsed(renderStart, presentStart);
+    attribution.submitMs = cpu.closeMs + cpu.executeMs + cpu.signalMs;
+    attribution.slotWaitMs = recording.slotFenceWaitMs;
+    attribution.limiterMs = cpu.limiterWaitMs;
+    attribution.presentMs = cpu.presentMs;
+    if (attribution.gpuValid)
+    {
+        attribution.gpuMs = completedGpu.milliseconds;
+        attribution.gpuShadowMs = completedGpu.shadowMilliseconds;
+        attribution.gpuSceneMs = completedGpu.sceneMilliseconds;
+    }
+    ogsr_telemetry::EngineFrameTelemetry::Instance().SetNativeFrame(attribution);
     if (FAILED(hr))
     {
         state.nativeFailed = true;
@@ -2627,29 +2735,12 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
         }
         return;
     }
-    const auto count = state.native.PresentCount();
-
-    // AUD-R4-09: count successful scene presents (not just bridge activity) for
-    // telemetry gameplay sample tracking and benchmark quit condition.
-    if (hr == S_OK && sceneRecorded)
-        ogsr_telemetry::EngineFrameTelemetry::Instance().SetSuccessfulScenePresent(true);
     if (hr == S_OK && sceneRecorded && sceneStats.detailSunShadows &&
         (lighting.diagnosticBurst || count == 1 || count % 120 == 0))
         Msg("ph_dx12_shadow_detail_submit: frame=%llu present=%llu slot=%u fence=%llu coverage_mask=0x%x empty_mask=0x%x instances=%u",
             static_cast<unsigned long long>(lighting.frame), static_cast<unsigned long long>(count), recording.slot,
             static_cast<unsigned long long>(state.fenceValue), sceneStats.detailShadowCoverage,
             sceneStats.detailShadowEmptyCoverage, sceneStats.detailShadowInstances);
-    const auto& completedGpu = state.native.LastGpuTiming();
-    BridgeStateData::NativeSample gpuSample;
-    if (hr == S_OK && state.native.Measuring())
-    {
-        auto& slot = state.nativeSamples[recording.slot];
-        if (completedGpu.present != 0 && slot.present == completedGpu.present)
-            gpuSample = slot;
-        if (sceneRecorded && draws != 0)
-            sample.present = count;
-        slot = sample;
-    }
     if (hr == S_OK && sceneRecorded && (count == 1 || count % 120 == 0))
     {
         auto t = sceneStats.adaptive;
@@ -2701,7 +2792,7 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
                         static_cast<unsigned long long>(completedGpu.present), timing.projection, timing.milliseconds);
             }
     }
-    if (hr == S_OK && sceneRecorded && (sceneDetail || state.native.Measuring()))
+    if (gameplay && (sceneDetail || state.native.Measuring()))
     {
         auto& perf = state.nativePerf;
         if (perf.frames == 0)
@@ -2713,9 +2804,10 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
         perf.sceneCpuMs += sceneStats.sceneCpuMs;
         perf.waterCpuMs += sceneStats.waterCpuMs;
         perf.gpuWaitMs += recording.slotFenceWaitMs;
-        perf.presentMs += elapsed(presentStart, presentEnd);
+        perf.presentMs += cpu.presentMs;
+        perf.limiterMs += cpu.limiterWaitMs;
         const auto& gpu = state.native.LastGpuTiming();
-        if (gpu.present != 0)
+        if (attribution.gpuValid)
         {
             ++perf.gpuFrames;
             perf.gpuMs += gpu.milliseconds;
@@ -2737,13 +2829,14 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
                 "shadow_cpu_ms=%.3f scene_cpu_ms=%.3f water_cpu_ms=%.3f static_shadow_draws=%.2f "
                 "dynamic_shadow_draws=%.2f spot_shadow_maps=%.2f point_shadow_faces=%.2f "
                 "visible_lights=%.2f shadowed_lights=%.2f light_candidates=%.2f shadow_candidates=%.2f "
-                "scene_copies=%.2f command_lists=%.2f gpu_wait_ms=%.3f present_ms=%.3f gpu_ms=%.3f gpu_samples=%u validation=%d",
+                "scene_copies=%.2f command_lists=%.2f gpu_wait_ms=%.3f present_ms=%.3f limiter_ms=%.3f gpu_ms=%.3f gpu_samples=%u validation=%d",
                 perf.frames, elapsed(perf.start, presentEnd) / frames, perf.frameCpuMs / frames,
                 perf.prepareCpuMs / frames, perf.shadowCpuMs / frames, perf.sceneCpuMs / frames,
                 perf.waterCpuMs / frames, perf.staticShadowDraws / frames, perf.dynamicShadowDraws / frames,
                 perf.spotShadowMaps / frames, perf.pointShadowFaces / frames, perf.visibleLights / frames,
                 perf.shadowedLights / frames, perf.lightCandidates / frames, perf.shadowCandidates / frames,
                 perf.sceneCopies / frames, perf.commandLists / frames, perf.gpuWaitMs / frames, perf.presentMs / frames,
+                perf.limiterMs / frames,
                 perf.gpuFrames == 0 ? 0.0 : perf.gpuMs / perf.gpuFrames, perf.gpuFrames, state.gbvEnabled ? 1 : 0);
             perf = {};
         }
@@ -2773,9 +2866,9 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
             sceneStats.detailSunShadows);
     if (hr == S_OK && sceneRecorded)
         state.gameVisuals.LogPresent(count, state.fenceValue, auxDraws, state.staticScene.AuxResources());
-    if (hr == S_OK && draws != 0)
+    if (gameplay || diagnostic)
     {
-        const uint64_t frames = ++state.nativeScenePresents;
+        const uint64_t frames = gameplay ? state.nativeScenePresents : state.nativeDiagnosticPresents;
         const double frameMs = state.previousNativePresent == FrameClock::time_point{}
             ? 0.0 : elapsed(state.previousNativePresent, presentEnd);
         state.previousNativePresent = presentEnd;
@@ -2791,7 +2884,7 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
             Msg("ph_dx12_metrics: frame=%llu present=%llu fence=%llu slot=%u draws=%u camera_hash=%016llX "
                 "position=(%.3f,%.3f,%.3f) direction=(%.3f,%.3f,%.3f) mode=%s frame_ms=%.6f begin_wait_ms=%.6f "
                 "snapshot_ms=%.6f serial_ms=%.6f parallel_ms=%.6f record_ms=%.6f "
-                "present_ms=%.6f gpu_present=%llu gpu_ms=%.6f gpu_shadow_ms=%.6f gpu_scene_ms=%.6f",
+                "present_ms=%.6f limiter_ms=%.6f gpu_present=%llu gpu_ms=%.6f gpu_shadow_ms=%.6f gpu_scene_ms=%.6f diagnostic=%d",
                 static_cast<unsigned long long>(frames), static_cast<unsigned long long>(count),
                 static_cast<unsigned long long>(state.fenceValue), recording.slot, draws,
                 static_cast<unsigned long long>(state.lastMatrixHash),
@@ -2799,15 +2892,14 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
                 sample.forward.x, sample.forward.y, sample.forward.z,
                 timings.mode, frameMs, elapsed(start, begin),
                 timings.snapshotMs, timings.serialMs, timings.parallelMs, timings.recordMs,
-                elapsed(presentStart, presentEnd), static_cast<unsigned long long>(gpu.present), gpu.milliseconds,
-                gpu.shadowMilliseconds, gpu.sceneMilliseconds);
-            const auto& cpu = state.native.LastCpuTiming();
+                cpu.presentMs, cpu.limiterWaitMs, static_cast<unsigned long long>(gpu.present), gpu.milliseconds,
+                gpu.shadowMilliseconds, gpu.sceneMilliseconds, diagnostic);
             Msg("ph_dx12_perf_detail: frame=%llu present=%llu gpu_present=%llu shadow_mode=%s "
                 "frame_ms=%.6f gpu_frame_ms=%.6f cache_hits=%u cache_dirty=%u skipped_draws=%llu "
                 "local_views=%u batches=%u command_lists=%u "
                 "capture_ms=%.6f prepare_ms=%.6f scene_prepare_ms=%.6f light_plan_ms=%.6f page_preview_ms=%.6f "
                 "page_prepare_ms=%.6f descriptor_stage_ms=%.6f cache_ms=%.6f reset_ms=%.6f close_work_ms=%.6f "
-                "shadow_record_ms=%.6f gr_wait_ms=%.6f execute_ms=%.6f signal_ms=%.6f swapchain_present_ms=%.6f "
+                "shadow_record_ms=%.6f gr_wait_ms=%.6f execute_ms=%.6f signal_ms=%.6f swapchain_present_ms=%.6f limiter_ms=%.6f "
                 "slot_wait_ms=%.6f cluster_build_ms=%.6f csm_gpu_ms=%.6f local_gpu_ms=%.6f opaque_gpu_ms=%.6f "
                 "water_gpu_ms=%.6f water_gpu_valid=%d caster_prep_ms=%.6f "
                 "local_static_gpu_ms=%.6f local_copy_gpu_ms=%.6f local_dynamic_gpu_ms=%.6f local_phases_valid=%d "
@@ -2820,7 +2912,9 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
                 "gpu_sun_dir=(%.6f,%.6f,%.6f) gpu_sun_rgb=(%.6f,%.6f,%.6f) "
                 "gpu_ambient=(%.6f,%.6f,%.6f) gpu_hemi=(%.6f,%.6f,%.6f) "
                 "gpu_sun_active=%d gpu_hemi_active=%d gpu_local_count=%u gpu_shadow_mode=%s "
-                "gpu_sun_filter=%u gpu_local_filter_radius=%u gpu_cache_active=%d gpu_clustered_active=%d",
+                "gpu_sun_filter=%u gpu_local_filter_radius=%u gpu_cache_active=%d gpu_clustered_active=%d "
+                "device_frame=%llu gpu_device_frame=%llu accepted=%d sync_interval=%u present_flags=%u fps_limit=%u "
+                "refresh_hz=%u diagnostic=%d",
                 static_cast<unsigned long long>(frames), static_cast<unsigned long long>(count),
                 static_cast<unsigned long long>(gpu.present), sceneStats.shadowMode,
                 frameMs, gpu.milliseconds, sceneStats.cache.hits, sceneStats.cache.dirty,
@@ -2828,7 +2922,7 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
                 sceneStats.shadowBatches, sceneStats.commandLists, lightCaptureMs, prepareMs, sceneStats.cull_ms, sceneStats.adaptive.lightPlanMs,
                 sceneStats.adaptive.pagePlanMs, sceneStats.adaptive.pagePrepareMs, sceneStats.adaptive.descriptorStageMs,
                 sceneStats.cacheValidationMs, cpu.resetMs, cpu.closeMs, sceneStats.shadowCpuMs, sceneStats.grRecordWaitMs,
-                cpu.executeMs, cpu.signalMs, cpu.presentMs, recording.slotFenceWaitMs,
+                cpu.executeMs, cpu.signalMs, cpu.presentMs, cpu.limiterWaitMs, recording.slotFenceWaitMs,
                 sceneStats.clusterBuildMs, gpu.csmMilliseconds, gpu.localMilliseconds, gpu.opaqueMilliseconds,
                 gpu.waterMilliseconds, gpu.waterMeasured, sceneStats.grParallelMs,
                 gpu.localPhaseMilliseconds[0], gpu.localPhaseMilliseconds[1], gpu.localPhaseMilliseconds[2],
@@ -2849,7 +2943,9 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
                 gpuSample.ambient.x, gpuSample.ambient.y, gpuSample.ambient.z,
                 gpuSample.hemi.x, gpuSample.hemi.y, gpuSample.hemi.z,
                 gpuSample.sun, gpuSample.hemisphere, gpuSample.localCount, gpuSample.shadowMode,
-                gpuSample.sunFilter, gpuSample.localRadius, gpuSample.cache, gpuSample.clustered);
+                gpuSample.sunFilter, gpuSample.localRadius, gpuSample.cache, gpuSample.clustered,
+                static_cast<unsigned long long>(pending.gameFrame), static_cast<unsigned long long>(gpuSample.frame),
+                accepted, present.syncInterval, present.flags, present.fpsLimit, present.refreshHz, diagnostic);
         }
         if (frames == 1 || frames == 30 || frames % 120 == 0)
         {
@@ -3654,6 +3750,7 @@ void GameDx12Bridge_OnLevelReady(const char* levelName)
     state.cameraLogged = false;
     state.nativeGameplayStarted = false;
     state.nativeScenePresents = 0;
+    state.nativeDiagnosticPresents = 0;
     state.dynamicInventoryLogged = false;
     state.nativeSamples = {};
     state.previousNativePresent = {};

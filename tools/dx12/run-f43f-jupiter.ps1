@@ -48,6 +48,11 @@ param(
     [Nullable[uint32]]$GeometryObjectId,
     [switch]$SceneLog,
     [switch]$Metrics,
+    [switch]$NoMetrics,
+    [switch]$FrameTelemetryCsv,
+    [switch]$DisableFrameTelemetry,
+    [ValidateRange(1,1000000)][uint32]$FrameSampleLimit = 120000,
+    [ValidateRange(1,1000000)][uint32]$BenchmarkExitFrames,
     [ValidateSet('A','B','C','D','E','F')][string]$PerformanceMode,
     [switch]$ShadowCache,
     [switch]$StaticShadowCache,
@@ -124,6 +129,11 @@ if ($DetailShadowValidation) {
 if ($NoShadowCache) { $ShadowCache = $false; $StaticShadowCache = $false }
 if ($NoClusteredLighting) { $ClusteredLighting = $false }
 if ($ShadowPhaseTiming) { $Metrics = $true }
+if ($NoMetrics) { $Metrics = $false }
+if ($FrameTelemetryCsv -and $DisableFrameTelemetry) { throw 'CSV требует включённую телеметрию кадра.' }
+if ($BenchmarkExitFrames -and ($R4 -or $DisableFrameTelemetry)) {
+    throw 'Автозавершение по успешным Present поддерживается в native DX12 с телеметрией.'
+}
 $filterTiers = @{ Performance = 'Subtexel3'; Balanced = 'Subtexel5'; Quality = 'Subtexel7' }
 if ($SunFilterQuality) {
     if ($SunShadowFilter -ne 'Auto') { throw 'Выберите один способ задать солнечный фильтр.' }
@@ -206,6 +216,25 @@ $start.FileName = (Resolve-Path -LiteralPath $Exe).Path
 $start.WorkingDirectory = $gameRoot
 $start.Arguments = $arguments -join ' '
 $start.UseShellExecute = $false
+if ($DisableFrameTelemetry) {
+    $start.EnvironmentVariables['OGSR_FRAME_TELEMETRY'] = '0'
+    $start.EnvironmentVariables.Remove('OGSR_FRAME_TELEMETRY_CSV')
+}
+if ($FrameTelemetryCsv) {
+    $start.EnvironmentVariables['OGSR_FRAME_TELEMETRY'] = '1'
+    $start.EnvironmentVariables['OGSR_FRAME_TELEMETRY_MAX_SAMPLES'] = [string]$FrameSampleLimit
+}
+if ($BenchmarkExitFrames) {
+    $start.EnvironmentVariables['OGSR_BENCHMARK_EXIT_FRAMES'] = [string]$BenchmarkExitFrames
+}
+$frameEnvNames = @('OGSR_FRAME_TELEMETRY','OGSR_FRAME_TELEMETRY_CSV','OGSR_FRAME_TELEMETRY_MAX_SAMPLES',
+    'OGSR_FRAME_LOG_SPIKES','OGSR_FRAME_SPIKE_MS','OGSR_BENCHMARK_EXIT_FRAMES',
+    'OGSR_DX12_VSYNC','OGSR_DX12_UNCAPPED','OGSR_DX12_FPS_LIMIT')
+function Get-FrameEnvironment {
+    $settings = [ordered]@{}
+    foreach ($name in $frameEnvNames) { $settings[$name] = $start.EnvironmentVariables[$name] }
+    $settings
+}
 
 $features = @{
     STATIC_SCENE = '1'
@@ -336,6 +365,7 @@ if ($Preflight) {
     [pscustomobject]@{
         GameRoot = $gameRoot
         Exe = $start.FileName
+        ExeSHA256 = (Get-FileHash -LiteralPath $start.FileName).Hash
         Save = $save
         SaveSha256 = (Get-FileHash -LiteralPath $save).Hash
         Profile = $profile
@@ -352,6 +382,8 @@ if ($Preflight) {
         Batching = $ShadowBatching.IsPresent
         CasterPreparation = $ShadowCasterPreparation.IsPresent
         ClusteredLighting = $ClusteredLighting.IsPresent
+        FrameTelemetryCsv = $FrameTelemetryCsv.IsPresent
+        FrameEnvironment = Get-FrameEnvironment
         VerifiedArchives = $verifiedArchives
     } | ConvertTo-Json -Depth 3
     return
@@ -360,10 +392,13 @@ $temporaryConfig = $null
 $engine = $null
 $isolatedAppData = $null
 try {
-    if (!$R4 -or $RunDirectory) {
+    if (!$R4 -or $RunDirectory -or $FrameTelemetryCsv) {
         if (!$RunDirectory) { $RunDirectory = Join-Path $PSScriptRoot '../../artifacts/f43-performance-evolution/game-runs' }
         $runId = '{0}-{1}-{2}' -f $PerformanceMode, (Get-Date -Format 'yyyyMMdd-HHmmss'), ([guid]::NewGuid().ToString('N').Substring(0,8))
         $run = New-Item -ItemType Directory -Path (Join-Path $RunDirectory $runId) -Force
+        if ($FrameTelemetryCsv) {
+            $start.EnvironmentVariables['OGSR_FRAME_TELEMETRY_CSV'] = Join-Path $run.FullName 'frame-telemetry.csv'
+        }
         $isolatedAppData = (New-Item -ItemType Directory -Path (Join-Path $run.FullName 'appdata')).FullName + '\'
         $isolatedSaves = New-Item -ItemType Directory -Path (Join-Path $isolatedAppData 'savedgames')
         Copy-Item -LiteralPath (Join-Path $appData 'user_ogsr.ltx') -Destination $isolatedAppData
@@ -391,6 +426,7 @@ try {
             ProfileSHA256 = (Get-FileHash -LiteralPath (Join-Path $appData 'user_ogsr.ltx')).Hash
             Args = $start.Arguments
             Requested = $features
+            FrameEnvironment = Get-FrameEnvironment
             Archives = $verifiedArchives
         } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $run.FullName 'launch.json') -Encoding UTF8
     }

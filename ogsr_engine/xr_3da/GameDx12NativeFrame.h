@@ -87,6 +87,15 @@ public:
         uint32_t fpsLimit = 0;
     };
 
+    struct PresentationTiming
+    {
+        uint64_t attempt = 0;
+        HRESULT result = S_FALSE;
+        HRESULT fullscreenResult = E_UNEXPECTED;
+        uint32_t syncInterval = 0, flags = 0, fpsLimit = 0, refreshHz = 0;
+        bool uncapped = false, fullscreen = false;
+    };
+
     struct GpuTiming
     {
         uint64_t present = 0;
@@ -121,6 +130,7 @@ public:
     uint64_t PresentCount() const noexcept { return m_presentCount; }
     const GpuTiming& LastGpuTiming() const noexcept { return m_lastGpuTiming; }
     const CpuTiming& LastCpuTiming() const noexcept { return m_cpuTiming; }
+    const PresentationTiming& LastPresentation() const noexcept { return m_lastPresentation; }
     void SetPresentationConfig(const PresentationConfig& config) noexcept { m_presentationConfig = config; }
     bool TearingSupported() const noexcept { return m_tearingSupported; }
     uint32_t RefreshHz() const noexcept { return m_refreshHz; }
@@ -129,6 +139,10 @@ public:
     void Quarantine() noexcept;
 
 private:
+    void UpdateRefreshRate(HWND window) noexcept;
+    PresentationTiming m_lastPresentation{};
+    uint64_t m_presentAttempts = 0;
+    HMONITOR m_monitor = nullptr;
     HRESULT CloseRecording() noexcept;
     game_shadow12::ShadowDescriptors* m_pendingShadowDescriptors = nullptr;
     std::array<game_shadow12::ShadowContentCache*, 2> m_pendingShadowContent{};

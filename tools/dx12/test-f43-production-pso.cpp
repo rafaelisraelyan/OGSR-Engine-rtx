@@ -257,6 +257,15 @@ int wmain(int argc, wchar_t** argv)
         FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory))))
         return 3;
     debug->EnableDebugLayer();
+    const auto* gbvOption = _wgetenv(L"OGSR_DX12_PSO_TEST_GBV");
+    const bool gbv = gbvOption && std::wcscmp(gbvOption, L"1") == 0;
+    if (gbv)
+    {
+        ComPtr<ID3D12Debug1> validation;
+        if (FAILED(debug.As(&validation)))
+            return 3;
+        validation->SetEnableGPUBasedValidation(TRUE);
+    }
     ComPtr<IDXGIAdapter1> adapter;
     if (std::wcscmp(argv[1], L"warp") == 0)
     {
@@ -299,6 +308,6 @@ int wmain(int argc, wchar_t** argv)
         Msg("InfoQueue severity=%u id=%u %s", message->Severity, message->ID, message->pDescription);
         errors |= message->Severity <= D3D12_MESSAGE_SEVERITY_WARNING;
     }
-    Msg("%s production PSOs, SM5.1 page table, Debug Layer", created && !errors ? "PASS" : "FAIL");
+    Msg("%s production PSOs, SM5.1 page table, Debug Layer, GBV=%d", created && !errors ? "PASS" : "FAIL", gbv);
     return created && !errors ? 0 : 1;
 }

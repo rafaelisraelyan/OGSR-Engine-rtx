@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "GameDx12NativeFrame.h"
+#include "GameDx12PresentationPolicy.h"
 #include "GameDx12Water.h"
 
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
@@ -47,6 +48,22 @@ D3D12_RESOURCE_BARRIER ColorBarrier(ID3D12Resource* resource,
 GameDx12NativeFrame12::~GameDx12NativeFrame12()
 {
     Release();
+}
+
+void GameDx12NativeFrame12::UpdateRefreshRate(HWND window) noexcept
+{
+    m_monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+    m_refreshHz = 0;
+    Microsoft::WRL::ComPtr<IDXGIOutput> output;
+    if (FAILED(m_swapchain->GetContainingOutput(output.GetAddressOf())) || !output)
+        return;
+    DXGI_OUTPUT_DESC desc{};
+    if (FAILED(output->GetDesc(&desc)))
+        return;
+    DEVMODEW mode{};
+    mode.dmSize = sizeof(mode);
+    if (EnumDisplaySettingsW(desc.DeviceName, ENUM_CURRENT_SETTINGS, &mode) && mode.dmDisplayFrequency > 1)
+        m_refreshHz = mode.dmDisplayFrequency;
 }
 
 HRESULT GameDx12NativeFrame12::Initialize(HWND window, IDXGIFactory2& factory,
@@ -103,22 +120,9 @@ HRESULT GameDx12NativeFrame12::Initialize(HWND window, IDXGIFactory2& factory,
     if (FAILED(hr))
         return hr;
 
-    {
-        Microsoft::WRL::ComPtr<IDXGIOutput> output;
-        if (SUCCEEDED(m_swapchain->GetContainingOutput(output.GetAddressOf())) && output)
-        {
-            DXGI_OUTPUT_DESC outputDesc{};
-            if (SUCCEEDED(output->GetDesc(&outputDesc)))
-            {
-                DEVMODEW devMode{};
-                devMode.dmSize = sizeof(devMode);
-                if (EnumDisplaySettingsW(outputDesc.DeviceName, ENUM_CURRENT_SETTINGS, &devMode))
-                    m_refreshHz = devMode.dmDisplayFrequency;
-            }
-        }
-        Msg("ph_dx12_native: display_diagnostics tearing_supported=%d refresh_hz=%u size=%ux%u",
-            m_tearingSupported ? 1 : 0, m_refreshHz, desc.Width, desc.Height);
-    }
+    UpdateRefreshRate(window);
+    Msg("ph_dx12_native: display_diagnostics tearing_supported=%d refresh_hz=%u size=%ux%u",
+        m_tearingSupported ? 1 : 0, m_refreshHz, desc.Width, desc.Height);
     D3D12_DESCRIPTOR_HEAP_DESC descriptors{};
     descriptors.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
     descriptors.NumDescriptors = kFrameCount;
@@ -164,8 +168,9 @@ HRESULT GameDx12NativeFrame12::Initialize(HWND window, IDXGIFactory2& factory,
     const char* measure = std::getenv("OGSR_DX12_GAME_METRICS");
     const char* sceneLog = std::getenv("OGSR_DX12_GAME_SCENE_LOG");
     const char* shadowPhases = std::getenv("OGSR_DX12_GAME_SHADOW_PHASE_TIMING");
+    const char* telemetryCsv = std::getenv("OGSR_FRAME_TELEMETRY_CSV");
     m_measureFrame = (measure != nullptr && std::strcmp(measure, "1") == 0) ||
-        (sceneLog != nullptr && std::strcmp(sceneLog, "1") == 0);
+        (sceneLog != nullptr && std::strcmp(sceneLog, "1") == 0) || (telemetryCsv && *telemetryCsv);
     m_measureShadowPhases = m_measureFrame && shadowPhases && std::strcmp(shadowPhases, "1") == 0;
     m_timestampFrequency = 0;
     if (m_measureFrame && FAILED(owner.queue.GetTimestampFrequency(&m_timestampFrequency)))
@@ -291,6 +296,7 @@ HRESULT GameDx12NativeFrame12::Drain(const Owner& owner) noexcept
 
 HRESULT GameDx12NativeFrame12::Resize(const Owner& owner, uint32_t width, uint32_t height)
 {
+    m_lastPresentTimestamp = {};
     HRESULT hr = Drain(owner);
     if (FAILED(hr))
         return hr;
@@ -361,12 +367,16 @@ HRESULT GameDx12NativeFrame12::Begin(HWND window, const Owner& owner, Recording&
     m_lastGpuTiming.localPhaseMilliseconds.fill(0);
     m_lastGpuTiming.localPhasesMeasured = false;
     m_cpuTiming = {};
+    m_lastPresentation = {};
     if (!m_swapchain || !m_depth || m_unknown || m_recording)
         return E_FAIL;
     RECT rect{};
     if (IsIconic(window) || !GetClientRect(window, &rect) ||
         rect.right <= rect.left || rect.bottom <= rect.top)
+    {
+        m_lastPresentTimestamp = {};
         return S_FALSE;
+    }
     const auto width = static_cast<uint32_t>(rect.right - rect.left);
     const auto height = static_cast<uint32_t>(rect.bottom - rect.top);
     if (width != m_width || height != m_height)
@@ -375,6 +385,9 @@ HRESULT GameDx12NativeFrame12::Begin(HWND window, const Owner& owner, Recording&
         if (FAILED(hr))
             return hr;
     }
+    if (MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) != m_monitor ||
+        (m_presentAttempts != 0 && m_presentAttempts % 120 == 0))
+        UpdateRefreshRate(window);
 
     m_slot = m_swapchain->GetCurrentBackBufferIndex();
     if (m_slot >= kFrameCount)
@@ -1130,21 +1143,20 @@ HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame)
         else if (std::strcmp(envVsync, "1") == 0)
             effective.vsync = true;
     }
-    if (const char* envFps = std::getenv("OGSR_DX12_FPS_LIMIT"))
-    {
-        const unsigned long parsed = std::strtoul(envFps, nullptr, 10);
-        effective.fpsLimit = static_cast<uint32_t>(parsed);
-    }
+    effective.fpsLimit = game_present12::FpsLimit(std::getenv("OGSR_DX12_FPS_LIMIT"), effective.fpsLimit);
+    BOOL fullscreen = FALSE;
+    const HRESULT fullscreenResult = m_swapchain->GetFullscreenState(&fullscreen, nullptr);
+    const auto pacing = game_present12::EffectivePacing(effective.vsync, effective.uncapped, effective.fpsLimit,
+        m_tearingSupported, effective.allowTearing, SUCCEEDED(fullscreenResult), fullscreen != FALSE);
+    const UINT presentFlags = pacing.tearing ? DXGI_PRESENT_ALLOW_TEARING : 0u;
 
-    // AUD-R4-07/08: dedicated limiter wait measurement (sleep+spin), separate
-    // from swapchain Present CPU time. Effective mode logged once per present.
     double limiterWaitMs = 0.0;
-    if (!effective.uncapped && effective.fpsLimit > 0)
+    if (pacing.fpsLimit > 0)
     {
         const auto nowTp = Clock::now();
         if (m_lastPresentTimestamp != Clock::time_point{})
         {
-            const int64_t targetUs = 1000000ll / static_cast<int64_t>(effective.fpsLimit);
+            const int64_t targetUs = 1000000ll / static_cast<int64_t>(pacing.fpsLimit);
             const int64_t elapsedUs = std::chrono::duration_cast<std::chrono::microseconds>(nowTp - m_lastPresentTimestamp).count();
             if (elapsedUs < targetUs)
             {
@@ -1161,19 +1173,22 @@ HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame)
         }
     }
 
-    BOOL fullscreen = FALSE;
-    (void)m_swapchain->GetFullscreenState(&fullscreen, nullptr);
-    const bool useVsync = effective.vsync && !effective.uncapped;
-    const UINT syncInterval = useVsync ? 1u : 0u;
-    const UINT presentFlags = (!useVsync && m_tearingSupported && effective.allowTearing && !fullscreen)
-        ? DXGI_PRESENT_ALLOW_TEARING
-        : 0u;
-
     const auto presenting = now();
-    const HRESULT hr = m_swapchain->Present(syncInterval, presentFlags);
+    const HRESULT hr = m_swapchain->Present(pacing.syncInterval, presentFlags);
     m_cpuTiming.presentMs = ms(presenting, now());
     m_cpuTiming.limiterWaitMs = limiterWaitMs;
-    m_lastPresentTimestamp = Clock::now();
+    m_lastPresentTimestamp = hr == S_OK ? Clock::now() : Clock::time_point{};
+    const auto attempt = ++m_presentAttempts;
+    m_lastPresentation = {attempt, hr, fullscreenResult, pacing.syncInterval, presentFlags,
+        pacing.fpsLimit, m_refreshHz, effective.uncapped, fullscreen != FALSE};
+    if (attempt == 1 || attempt % 120 == 0)
+    {
+        Msg("ph_dx12_present: attempt=%llu accepted=%d hr=0x%08X sync_interval=%u tearing=%d uncapped=%d "
+            "fps_limit=%u limiter_wait_ms=%.3f present_ms=%.3f fullscreen=%d fullscreen_hr=0x%08X refresh_hz=%u",
+            static_cast<unsigned long long>(attempt), hr == S_OK, static_cast<unsigned>(hr), pacing.syncInterval,
+            pacing.tearing, effective.uncapped, pacing.fpsLimit, limiterWaitMs, m_cpuTiming.presentMs,
+            fullscreen != FALSE, static_cast<unsigned>(fullscreenResult), m_refreshHz);
+    }
     if (hr == S_OK)
     {
         ++m_presentCount;
@@ -1196,17 +1211,6 @@ HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame)
     }
     else if (captured)
         m_captureCount = 0;
-
-    // AUD-R4-07/08: effective presentation mode log on every 120th present.
-    if (m_presentCount % 120 == 0)
-    {
-        Msg("ph_dx12_present: present=%llu vsync=%d tearing=%d uncapped=%d fps_limit=%u "
-            "limiter_wait_ms=%.3f present_ms=%.3f fullscreen=%d",
-            static_cast<unsigned long long>(m_presentCount),
-            useVsync ? 1 : 0, (presentFlags & DXGI_PRESENT_ALLOW_TEARING) ? 1 : 0,
-            effective.uncapped ? 1 : 0, effective.fpsLimit,
-            limiterWaitMs, m_cpuTiming.presentMs, fullscreen ? 1 : 0);
-    }
 
     return hr;
 }

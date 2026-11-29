@@ -218,15 +218,18 @@ void CRenderDevice::on_idle()
 {
     is_editor_active = CImGuiEditor::Get().IsEditorShouldOpen();
     bNativeDx12Viewport = GameDx12Bridge_UsesNativeViewport();
+    auto& frameTelemetry = ogsr_telemetry::EngineFrameTelemetry::Instance();
 
     if (!b_is_Ready)
     {
+        frameTelemetry.SkipFrame();
         Sleep(100);
         return;
     }
 
     if (!g_loading_events.empty())
     {
+        frameTelemetry.SkipFrame();
         if (g_loading_events.front()())
             g_loading_events.pop_front();
 
@@ -237,7 +240,7 @@ void CRenderDevice::on_idle()
 
     {
         ZoneScoped;
-        auto& frameTelemetry = ogsr_telemetry::EngineFrameTelemetry::Instance();
+        frameTelemetry.InitializeFromEnv();
         const bool telemetryEnabled = frameTelemetry.Enabled();
         frameTelemetry.BeginFrame(dwFrame);
         if (telemetryEnabled)
@@ -270,10 +273,13 @@ void CRenderDevice::on_idle()
 
         if (!g_loading_events.empty()) // that is to avoid loading screen flickering
         {
+            frameTelemetry.SkipFrame();
             pApp->LoadDraw();
 
             return;
         }
+        frameTelemetry.SetFrameIndex(dwFrame);
+        const bool precacheAtCapture = dwPrecacheFrame != 0;
 
         {
             const ogsr_telemetry::ScopedTimerMs camTimer(telemetryEnabled);
@@ -464,7 +470,7 @@ void CRenderDevice::on_idle()
             frameTelemetry.SetD3D11DebugLogMs(dbgLogTimer.ElapsedMs());
         }
 
-        frameTelemetry.EndFrame(dwPrecacheFrame != 0);
+        frameTelemetry.EndFrame(precacheAtCapture || dwPrecacheFrame != 0);
         if (frameTelemetry.ShouldBenchmarkQuit())
         {
             static bool s_quitSent = false;

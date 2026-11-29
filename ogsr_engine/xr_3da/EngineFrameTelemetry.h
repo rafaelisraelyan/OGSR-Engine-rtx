@@ -4,9 +4,37 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
+#include <span>
+#include <vector>
 
 namespace ogsr_telemetry
 {
+constexpr bool CountsScenePresent(bool accepted, bool sceneRecorded, uint32_t draws, bool eligible) noexcept
+{
+    return accepted && sceneRecorded && draws != 0 && eligible;
+}
+
+constexpr bool MatchesGpuPresent(uint64_t gpuPresent, uint64_t capturedPresent) noexcept
+{
+    return gpuPresent != 0 && gpuPresent == capturedPresent;
+}
+
+struct NativeFrameSample
+{
+    uint64_t session = 0, epoch = 0, attempt = 0, present = 0;
+    uint64_t gpuPresent = 0, gpuFrame = 0;
+    uint32_t width = 0, height = 0, slot = 0, draws = 0;
+    uint32_t syncInterval = 0, presentFlags = 0, fpsLimit = 0, refreshHz = 0;
+    int32_t bridgeResult = 0, presentResult = 0, fullscreenResult = 0;
+    bool active = false, sceneRecorded = false, diagnostic = false, eligible = false;
+    bool accepted = false, uncapped = false, fullscreen = false, gpuValid = false;
+    double recordMs = 0.0, submitMs = 0.0, slotWaitMs = 0.0, limiterMs = 0.0, presentMs = 0.0;
+    double gpuMs = 0.0, gpuShadowMs = 0.0, gpuSceneMs = 0.0;
+};
+
+double TimingPercentile(std::span<const double> sorted, double percent) noexcept;
+
 struct EngineFrameSample
 {
     uint64_t frameIndex = 0;
@@ -29,8 +57,9 @@ struct EngineFrameSample
     double d3d11DebugLogMs = 0.0;
     double unattributedMs = 0.0;
 
-    // Successful native scene Present (not merely bridge activity).
     bool successfulScenePresent = false;
+    NativeFrameSample native;
+    double previousTelemetryMs = 0.0;
 
     // Вторичный поток (TTAPI)
     double ttapiExecTotalMs = 0.0;
@@ -65,6 +94,11 @@ public:
 
     void BeginFrame(uint64_t frameIndex);
     void EndFrame(bool isPrecache);
+    void SkipFrame() noexcept
+    {
+        m_lastFrameEnd = {};
+        m_previousTelemetryMs = 0.0;
+    }
 
     // Методы главного потока для текущего кадра
     void SetWin32MsgMs(double ms) noexcept { m_current.win32MsgMs = ms; }
@@ -80,8 +114,8 @@ public:
     void SetR4EndMs(double ms) noexcept { m_current.r4EndMs = ms; }
     void SetTtapiWaitMs(double ms) noexcept { m_current.ttapiWaitMs = ms; }
     void SetD3D11DebugLogMs(double ms) noexcept { m_current.d3d11DebugLogMs = ms; }
-
-    void SetSuccessfulScenePresent(bool success) noexcept { m_current.successfulScenePresent = success; }
+    void SetFrameIndex(uint64_t index) noexcept { m_current.frameIndex = index; }
+    void SetNativeFrame(const NativeFrameSample& sample) noexcept { m_current.native = sample; }
 
     // Потокобезопасная запись из TTAPI-воркеров (читается главным потоком после awaiter.wait())
     void SetTtapiWorkerTimings(double totalMs, double soundMs, double seqParallelMs, double seqFrameMtMs) noexcept;
@@ -95,17 +129,17 @@ public:
     void FlushSummaryAndReset();
     bool ShouldBenchmarkQuit() const noexcept;
 
-    // Percentile computation over the live ring (P50/P95/P99/max).
-    double PercentileTotalMs(double p) const noexcept;
-    double PercentileGameplayMs(double p) const noexcept;
-
-    // Raw sample export (bounded by ring capacity).
+    // Кольцо используется для последних кадров независимо от полного CSV.
     size_t ExportSamples(EngineFrameSample* out, size_t maxCount) const noexcept;
 
     const EngineFrameSample& LastCompleted() const noexcept { return m_lastCompleted; }
 
 private:
     EngineFrameTelemetry() = default;
+    ~EngineFrameTelemetry();
+    void OpenCsv();
+    void WriteCsv(const EngineFrameSample& sample) noexcept;
+    void FlushCsvSummary();
 
     using Clock = std::chrono::steady_clock;
 
@@ -129,10 +163,15 @@ private:
     std::array<EngineFrameSample, kRingCapacity> m_ring{};
     size_t m_ringCursor = 0;
     uint64_t m_totalSamples = 0;
-    uint64_t m_gameplaySamples = 0;
     uint64_t m_successfulScenePresents = 0;
     uint64_t m_benchmarkExitFrames = 0;
-    bool m_benchmarkQuitTriggered = false;
+    std::FILE* m_csv = nullptr;
+    size_t m_csvLimit = 0;
+    uint64_t m_csvWindow = 1;
+    bool m_csvError = false;
+    double m_previousTelemetryMs = 0.0;
+    std::array<char, 64 * 1024> m_csvBuffer{};
+    std::vector<double> m_windowAllMs, m_windowGameplayMs;
     uint64_t m_spikeCount = 0;
     uint64_t m_over33Ms = 0;
     uint64_t m_over50Ms = 0;

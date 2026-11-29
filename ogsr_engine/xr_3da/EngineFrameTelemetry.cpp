@@ -2,12 +2,37 @@
 #include "EngineFrameTelemetry.h"
 
 #include <algorithm>
+#include <charconv>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <vector>
+#include <share.h>
 
 namespace ogsr_telemetry
 {
+namespace
+{
+uint64_t ParseCount(const char* text) noexcept
+{
+    if (!text || !*text)
+        return 0;
+    uint64_t number = 0;
+    const char* end = text + std::strlen(text);
+    const auto parsed = std::from_chars(text, end, number);
+    return parsed.ec == std::errc{} && parsed.ptr == end ? number : 0;
+}
+}
+
+double TimingPercentile(std::span<const double> sorted, double percent) noexcept
+{
+    if (sorted.empty() || !std::isfinite(percent) || percent < 0.0 || percent > 100.0)
+        return 0.0;
+    const double index = percent / 100.0 * static_cast<double>(sorted.size() - 1);
+    const auto lower = static_cast<size_t>(index);
+    const auto upper = (std::min)(lower + 1, sorted.size() - 1);
+    return sorted[lower] + (sorted[upper] - sorted[lower]) * (index - static_cast<double>(lower));
+}
+
 EngineFrameTelemetry& EngineFrameTelemetry::Instance()
 {
     static EngineFrameTelemetry instance;
@@ -32,12 +57,123 @@ void EngineFrameTelemetry::InitializeFromEnv()
     }
     if (const char* logSpikeEnv = std::getenv("OGSR_FRAME_LOG_SPIKES"))
         m_logSpikes = std::strcmp(logSpikeEnv, "0") != 0;
-    if (const char* exitFramesEnv = std::getenv("OGSR_BENCHMARK_EXIT_FRAMES"))
+    m_benchmarkExitFrames = ParseCount(std::getenv("OGSR_BENCHMARK_EXIT_FRAMES"));
+    if (m_enabled)
+        OpenCsv();
+}
+
+EngineFrameTelemetry::~EngineFrameTelemetry()
+{
+    if (m_csv)
+        std::fclose(m_csv);
+}
+
+void EngineFrameTelemetry::OpenCsv()
+{
+    const char* path = std::getenv("OGSR_FRAME_TELEMETRY_CSV");
+    if (!path || !*path)
+        return;
+    const auto requested = ParseCount(std::getenv("OGSR_FRAME_TELEMETRY_MAX_SAMPLES"));
+    m_csvLimit = static_cast<size_t>(requested > 0 && requested <= 1'000'000 ? requested : 120'000);
+    try
     {
-        const unsigned long long parsed = std::strtoull(exitFramesEnv, nullptr, 10);
-        if (parsed > 0)
-            m_benchmarkExitFrames = static_cast<uint64_t>(parsed);
+        m_windowAllMs.reserve(m_csvLimit);
+        m_windowGameplayMs.reserve(m_csvLimit);
     }
+    catch (const std::bad_alloc&)
+    {
+        Msg("ph_frame_csv: status=memory_unavailable");
+        return;
+    }
+    m_csv = _fsopen(path, "wbx", _SH_DENYWR);
+    if (!m_csv)
+    {
+        Msg("ph_frame_csv: status=open_failed");
+        return;
+    }
+    (void)std::setvbuf(m_csv, m_csvBuffer.data(), _IOFBF, m_csvBuffer.size());
+    m_csvError = std::fputs(
+        "window,frame,timestamp_us,session,epoch,present_attempt,present,gpu_present,gpu_frame,"
+        "width,height,slot,draws,sync_interval,present_flags,fps_limit,nominal_refresh_hz,"
+        "native_active,scene_recorded,diagnostic,eligible,present_accepted,scene_present,uncapped,fullscreen,gpu_valid,"
+        "bridge_hr,present_hr,fullscreen_hr,total_ms,unattributed_ms,previous_telemetry_ms,win32_ms,imgui_ms,frame_move_ms,"
+        "camera_ms,capture_ms,bridge_ms,ttapi_submit_ms,r4_begin_ms,r4_render_ms,r4_capture_rt_ms,r4_end_ms,ttapi_wait_ms,"
+        "d3d11_log_ms,ttapi_exec_ms,ttapi_sound_ms,ttapi_parallel_ms,ttapi_lua_ms,ttapi_seq_mt_ms,"
+        "gv_total_ms,gv_io_ms,gv_register_ms,gv_scan_inclusive_ms,gv_pose_ms,gv_hemi_ms,gv_details_ms,"
+        "record_ms,submit_ms,slot_wait_ms,limiter_ms,swapchain_present_ms,gpu_ms,gpu_shadow_ms,gpu_scene_ms\n", m_csv) == EOF;
+}
+
+void EngineFrameTelemetry::WriteCsv(const EngineFrameSample& s) noexcept
+{
+    if (!m_csv || m_csvError || m_windowAllMs.size() >= m_csvLimit)
+        return;
+    const auto& n = s.native;
+    const uint64_t ids[] = {m_csvWindow, s.frameIndex, s.timestampUs, n.session, n.epoch, n.attempt,
+        n.present, n.gpuPresent, n.gpuFrame, n.width, n.height, n.slot, n.draws, n.syncInterval,
+        n.presentFlags, n.fpsLimit, n.refreshHz, n.active, n.sceneRecorded, n.diagnostic, n.eligible,
+        n.accepted, s.successfulScenePresent, n.uncapped, n.fullscreen, n.gpuValid};
+    const int32_t statuses[] = {n.bridgeResult, n.presentResult, n.fullscreenResult};
+    const double times[] = {s.totalFrameMs, s.unattributedMs, s.previousTelemetryMs, s.win32MsgMs,
+        s.imguiNewFrameMs, s.frameMoveMs, s.cameraUpdateMs, s.dx12CaptureMs, s.dx12BridgeMs,
+        s.ttapiSubmitMs, s.r4BeginMs, s.r4RenderMs, s.r4CaptureRtMs, s.r4EndMs, s.ttapiWaitMs,
+        s.d3d11DebugLogMs, s.ttapiExecTotalMs, s.ttapiSoundMs, s.ttapiSeqParallelMs, s.ttapiLuaGcMs,
+        s.ttapiSeqFrameMtMs, s.gvTotalMs, s.gvLoadIoMs, s.gvRegisterMeshesMs, s.gvCaptureMs,
+        s.gvPoseBoundsMs, s.gvHemiMs, s.gvDetailsCollectMs, n.recordMs, n.submitMs, n.slotWaitMs,
+        n.limiterMs, n.presentMs, n.gpuMs, n.gpuShadowMs, n.gpuSceneMs};
+    std::array<char, 2048> row;
+    char* pos = row.data();
+    char* const end = pos + row.size() - 1;
+    auto append = [&](auto value, auto... format)
+    {
+        if (m_csvError)
+            return;
+        const auto result = std::to_chars(pos, end, value, format...);
+        m_csvError = result.ec != std::errc{};
+        if (!m_csvError)
+        {
+            pos = result.ptr;
+            *pos++ = ',';
+        }
+    };
+    for (const auto value : ids)
+        append(value);
+    for (const auto value : statuses)
+        append(value);
+    for (const auto value : times)
+        append(value, std::chars_format::fixed, 6);
+    if (m_csvError)
+        return;
+    pos[-1] = '\n';
+    const size_t size = static_cast<size_t>(pos - row.data());
+    m_csvError = std::fwrite(row.data(), 1, size, m_csv) != size;
+    if (!m_csvError)
+    {
+        m_windowAllMs.push_back(s.totalFrameMs);
+        if (s.successfulScenePresent)
+            m_windowGameplayMs.push_back(s.totalFrameMs);
+    }
+}
+
+void EngineFrameTelemetry::FlushCsvSummary()
+{
+    if (!m_csv)
+        return;
+    m_csvError |= std::fflush(m_csv) != 0;
+    auto log = [&](const char* group, std::vector<double>& samples, uint64_t expected)
+    {
+        std::ranges::sort(samples);
+        const bool valid = !m_csvError && samples.size() == expected && !samples.empty();
+        Msg("ph_frame_percentiles: window=%llu group=%s captured=%zu expected=%llu complete=%d "
+            "p50_ms=%.6f p95_ms=%.6f p99_ms=%.6f max_ms=%.6f",
+            static_cast<unsigned long long>(m_csvWindow), group, samples.size(),
+            static_cast<unsigned long long>(expected), valid,
+            TimingPercentile(samples, 50.0), TimingPercentile(samples, 95.0),
+            TimingPercentile(samples, 99.0), TimingPercentile(samples, 100.0));
+        samples.clear();
+    };
+    log("all", m_windowAllMs, m_totalSamples);
+    log("gameplay", m_windowGameplayMs, m_successfulScenePresents);
+    ++m_csvWindow;
 }
 
 void EngineFrameTelemetry::BeginFrame(uint64_t frameIndex)
@@ -104,6 +240,10 @@ void EngineFrameTelemetry::EndFrame(bool isPrecache)
     m_lastFrameEnd = now;
 
     m_current.totalFrameMs = totalMs;
+    m_current.previousTelemetryMs = m_previousTelemetryMs;
+    const auto& native = m_current.native;
+    m_current.successfulScenePresent = CountsScenePresent(native.accepted, native.sceneRecorded, native.draws,
+        native.eligible && !isPrecache);
     m_current.ttapiExecTotalMs = m_workerTotalMs.load(std::memory_order_relaxed);
     m_current.ttapiSoundMs = m_workerSoundMs.load(std::memory_order_relaxed);
     m_current.ttapiSeqParallelMs = m_workerSeqParallelMs.load(std::memory_order_relaxed);
@@ -123,13 +263,16 @@ void EngineFrameTelemetry::EndFrame(bool isPrecache)
         m_current.r4CaptureRtMs +
         m_current.r4EndMs +
         m_current.ttapiWaitMs +
-        m_current.d3d11DebugLogMs;
+        m_current.d3d11DebugLogMs + m_current.previousTelemetryMs;
 
     m_current.unattributedMs = totalMs - attributedMainMs;
     m_lastCompleted = m_current;
 
     if (isPrecache)
+    {
+        m_previousTelemetryMs = 0.0;
         return;
+    }
 
     m_ring[m_ringCursor] = m_current;
     m_ringCursor = (m_ringCursor + 1) % kRingCapacity;
@@ -137,8 +280,6 @@ void EngineFrameTelemetry::EndFrame(bool isPrecache)
     ++m_totalSamples;
     if (m_current.successfulScenePresent)
         ++m_successfulScenePresents;
-    if (m_current.dx12BridgeMs > 0.0)
-        ++m_gameplaySamples;
     m_sumTotalMs += totalMs;
     m_sumWin32MsgMs += m_current.win32MsgMs;
     m_sumFrameMoveMs += m_current.frameMoveMs;
@@ -197,6 +338,8 @@ void EngineFrameTelemetry::EndFrame(bool isPrecache)
                 m_current.unattributedMs);
         }
     }
+    WriteCsv(m_current);
+    m_previousTelemetryMs = std::chrono::duration<double, std::milli>(Clock::now() - now).count();
 }
 
 bool EngineFrameTelemetry::ShouldBenchmarkQuit() const noexcept
@@ -217,7 +360,7 @@ void EngineFrameTelemetry::FlushSummaryAndReset()
         "ttapi_wait_ms=%.3f d3d11_log_ms=%.3f unattr_ms=%.3f | "
         "ttapi_exec_ms=%.3f sound_ms=%.3f par_ms=%.3f lua_gc_ms=%.3f seq_mt_ms=%.3f | "
         "gv_total_ms=%.3f gv_load_ms=%.3f gv_cap_ms=%.3f gv_hemi_ms=%.3f gv_det_ms=%.3f",
-        static_cast<unsigned long long>(m_totalSamples), static_cast<unsigned long long>(m_gameplaySamples),
+        static_cast<unsigned long long>(m_totalSamples), static_cast<unsigned long long>(m_successfulScenePresents),
         static_cast<unsigned long long>(m_successfulScenePresents),
         m_maxFrameMs, static_cast<unsigned long long>(m_maxFrameIndex),
         static_cast<unsigned long long>(m_over33Ms), static_cast<unsigned long long>(m_over50Ms), static_cast<unsigned long long>(m_over100Ms),
@@ -227,8 +370,13 @@ void EngineFrameTelemetry::FlushSummaryAndReset()
         m_sumTtapiExecMs / n, m_sumTtapiSoundMs / n, m_sumTtapiSeqParallelMs / n, m_sumTtapiLuaGcMs / n, m_sumTtapiSeqFrameMtMs / n,
         m_sumGvTotalMs / n, m_sumGvLoadPendingMs / n, m_sumGvCaptureMs / n, m_sumGvHemiMs / n, m_sumGvDetailsMs / n);
 
+    FlushCsvSummary();
+    m_ring.fill({});
+    m_ringCursor = 0;
+    m_lastCompleted = {};
+    m_lastFrameEnd = {};
+    m_previousTelemetryMs = 0.0;
     m_totalSamples = 0;
-    m_gameplaySamples = 0;
     m_successfulScenePresents = 0;
     m_spikeCount = 0;
     m_over33Ms = 0;
@@ -261,60 +409,10 @@ void EngineFrameTelemetry::FlushSummaryAndReset()
     m_maxFrameIndex = 0;
 }
 
-double EngineFrameTelemetry::PercentileTotalMs(double p) const noexcept
-{
-    if (m_totalSamples == 0)
-        return 0.0;
-    size_t n = 0;
-    for (size_t i = 0; i < kRingCapacity; ++i)
-    {
-        const auto& s = m_ring[i];
-        if (s.totalFrameMs > 0.0)
-            ++n;
-    }
-    if (n == 0)
-        return 0.0;
-    std::vector<double> values;
-    values.reserve(n);
-    for (size_t i = 0; i < kRingCapacity; ++i)
-    {
-        const auto& s = m_ring[i];
-        if (s.totalFrameMs > 0.0)
-            values.push_back(s.totalFrameMs);
-    }
-    std::sort(values.begin(), values.end());
-    const size_t idx = (size_t)((p / 100.0) * (values.size() - 1));
-    return values[idx];
-}
-
-double EngineFrameTelemetry::PercentileGameplayMs(double p) const noexcept
-{
-    if (m_successfulScenePresents == 0)
-        return 0.0;
-    size_t n = 0;
-    for (size_t i = 0; i < kRingCapacity; ++i)
-    {
-        const auto& s = m_ring[i];
-        if (s.successfulScenePresent && s.totalFrameMs > 0.0)
-            ++n;
-    }
-    if (n == 0)
-        return 0.0;
-    std::vector<double> values;
-    values.reserve(n);
-    for (size_t i = 0; i < kRingCapacity; ++i)
-    {
-        const auto& s = m_ring[i];
-        if (s.successfulScenePresent && s.totalFrameMs > 0.0)
-            values.push_back(s.totalFrameMs);
-    }
-    std::sort(values.begin(), values.end());
-    const size_t idx = (size_t)((p / 100.0) * (values.size() - 1));
-    return values[idx];
-}
-
 size_t EngineFrameTelemetry::ExportSamples(EngineFrameSample* out, size_t maxCount) const noexcept
 {
+    if (!out)
+        return 0;
     size_t count = 0;
     size_t available = (m_totalSamples >= kRingCapacity) ? kRingCapacity : m_totalSamples;
     size_t start = (m_ringCursor + kRingCapacity - available) % kRingCapacity;

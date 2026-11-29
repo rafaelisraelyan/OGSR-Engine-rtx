@@ -2701,6 +2701,51 @@ ShadowInterpolants detailShadowProbe(uint vertex : SV_VertexID, uint instance : 
     std::puts("PASS: production two-bone shadow pose changes D32 from .25 to .5 in both slots");
 }
 
+static void RunPresentLifecycle(HWND window, IDXGIFactory4& factory, const Frame::Owner& owner)
+{
+    Check(_putenv_s("OGSR_DX12_VSYNC", "") == 0 &&
+        _putenv_s("OGSR_DX12_UNCAPPED", "") == 0 &&
+        _putenv_s("OGSR_DX12_FPS_LIMIT", "") == 0, "clear pacing overrides");
+    Frame frame;
+    Require(frame.Initialize(window, factory, owner), "present lifecycle init");
+    Frame::Recording recording;
+    Check(frame.Begin(window, owner, recording) == S_OK, "abandoned capture Begin");
+    Frame::Recording overlapping;
+    Check(frame.Begin(window, owner, overlapping) == E_FAIL, "second Begin on open recording");
+    Check(frame.Cancel() == S_OK && frame.Cancel() == S_FALSE, "abandoned capture cancelled exactly once");
+    Check(frame.Present(owner, 0) == E_FAIL && frame.PresentCount() == 0, "cancelled capture cannot Present");
+
+    ShowWindow(window, SW_SHOWNOACTIVATE);
+    const auto present = [&](bool vsync, uint32_t width, uint32_t height)
+    {
+        Check(frame.Begin(window, owner, recording) == S_OK, "begin present lifecycle next frame");
+        Check(recording.width == width && recording.height == height, "resize recording dimensions");
+        frame.SetPresentationConfig({vsync, false, true, 0});
+        const auto hr = frame.Present(owner, 0);
+        const auto& info = frame.LastPresentation();
+        Check(hr == S_OK || hr == DXGI_STATUS_OCCLUDED, "DXGI result on synthetic window");
+        Check(info.result == hr && info.syncInterval == static_cast<uint32_t>(vsync) && info.fpsLimit == 0,
+            "effective native API parameters");
+        if (vsync || !frame.TearingSupported() || FAILED(info.fullscreenResult) || info.fullscreen)
+            Check(info.flags == 0, "tearing requires supported windowed unsynced mode");
+        std::printf("present attempt=%llu accepted=%d hr=0x%08X size=%ux%u sync=%u flags=%u\n",
+            static_cast<unsigned long long>(info.attempt), hr == S_OK, static_cast<unsigned>(hr),
+            width, height, info.syncInterval, info.flags);
+    };
+    present(true, 48, 48);
+    Check(SetWindowPos(window, nullptr, 0, 0, 64, 40, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) != 0,
+        "resize lifecycle window");
+    present(false, 64, 40);
+    ShowWindow(window, SW_MINIMIZE);
+    Check(frame.Begin(window, owner, recording) == S_FALSE, "minimized viewport skips Begin");
+    Check(frame.LastPresentation().attempt == 0, "minimize issues no Present");
+    ShowWindow(window, SW_RESTORE);
+    present(true, 64, 40);
+    Require(frame.Drain(owner), "present lifecycle shutdown fence");
+    frame.Release();
+    std::puts("PASS: abandoned recording, cancel/retry, resize, minimize/restore, actual DXGI Present and shutdown");
+}
+
 int main(int argc, char** argv)
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -2748,6 +2793,7 @@ int main(int argc, char** argv)
             std::strcmp(argv[1], "--shadow-cache-continuous") == 0);
         const bool pointOnly = argc > 1 && std::strcmp(argv[1], "--point-face-continuous") == 0;
         const bool detailsOnly = argc > 1 && std::strcmp(argv[1], "--detail-casters") == 0;
+        const bool presentLifecycle = argc > 1 && std::strcmp(argv[1], "--present-lifecycle") == 0;
         continuousOnly = argc > 1 && std::strncmp(argv[1], "--continuous", 12) == 0;
         if (continuousOnly && std::strlen(argv[1]) == 14 && argv[1][12] == '-' &&
             argv[1][13] >= '1' && argv[1][13] <= '3')
@@ -2761,7 +2807,9 @@ int main(int argc, char** argv)
         const bool clusterOnly = argc > 1 && (std::strcmp(argv[1], "--clustered-lighting") == 0 ||
             std::strcmp(argv[1], "--clustered-lighting-continuous") == 0);
         const bool animatedCacheOnly = argc > 1 && std::strcmp(argv[1], "--animated-adaptive-cache") == 0;
-        if (animatedCacheOnly)
+        if (presentLifecycle)
+            RunPresentLifecycle(window, *factory.Get(), owner);
+        else if (animatedCacheOnly)
         {
             forcedRadius = 2;
             ComPtr<IDXGIAdapter3> memoryAdapter;
