@@ -1,0 +1,44 @@
+Версия MSBuild 17.14.60+43b635718 для .NET Framework
+
+  1>Checking Build System
+  Building Custom Rule D:/Coding Project/OGSR ENGINE fork from rtx/artifacts/V-MATH-02A/source/CMakeLists.txt
+  AtmosphereTransportProbe.cpp
+  AtmosphereReference.cpp
+  Renderer.cpp
+  Window.cpp
+  Common.cpp
+  CloudFaultInjection.cpp
+  Создание кода...
+  OGSRAtmosphereTransportProbe.vcxproj -> D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\cmake-verify\Release\OGSRAtmosphereTransportProbe.exe
+Версия MSBuild 17.14.60+43b635718 для .NET Framework
+
+  Building Custom Rule D:/Coding Project/OGSR ENGINE fork from rtx/artifacts/V-MATH-02A/source/CMakeLists.txt
+  celestial_contract_test.cpp
+  AtmosphereReference.cpp
+  Создание кода...
+  OGSRCelestialContractTests.vcxproj -> D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\cmake-verify\Release\OGSRCelestialContractTests.exe
+Версия MSBuild 17.14.60+43b635718 для .NET Framework
+
+  Building Custom Rule D:/Coding Project/OGSR ENGINE fork from rtx/artifacts/V-MATH-02A/source/CMakeLists.txt
+  atmosphere_twilight_test.cpp
+  AtmosphereReference.cpp
+  Создание кода...
+  OGSRAtmosphereTwilightTests.vcxproj -> D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\cmake-verify\Release\OGSRAtmosphereTwilightTests.exe
+Версия MSBuild 17.14.60+43b635718 для .NET Framework
+
+  Building Custom Rule D:/Coding Project/OGSR ENGINE fork from rtx/artifacts/V-MATH-02A/source/CMakeLists.txt
+  lunar_ephemeris_test.cpp
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\source\tests\lunar_ephemeris_test.cpp(58,20): warning C4459: объявление "last" скрывает глобальное объявление [D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\cmake-verify\OGSRLunarEphemerisTests.vcxproj]
+      C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207\include\chrono(205,44):
+       см. объявление "std::chrono::last"
+  
+  AtmosphereReference.cpp
+  Создание кода...
+  OGSRLunarEphemerisTests.vcxproj -> D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\cmake-verify\Release\OGSRLunarEphemerisTests.exe
+Версия MSBuild 17.14.60+43b635718 для .NET Framework
+
+  Building Custom Rule D:/Coding Project/OGSR ENGINE fork from rtx/artifacts/V-MATH-02A/source/CMakeLists.txt
+  star_field_test.cpp
+  AtmosphereReference.cpp
+  Создание кода...
+  OGSRStarFieldTests.vcxproj -> D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\cmake-verify\Release\OGSRStarFieldTests.exe

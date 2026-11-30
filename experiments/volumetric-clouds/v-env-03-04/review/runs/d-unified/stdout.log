@@ -1,0 +1,115 @@
+[08:24:31.998][info] D3D12 debug layer enabled
+[08:24:32.010][info] adapter[0] NVIDIA GeForce RTX 5070 Laptop GPU vendor=0x10de device=0x2d18 subsys=0x605b1d05 vram=7891MiB shared=48349MiB hardware
+[08:24:32.011][info] adapter[1] AMD Radeon(TM) 610M vendor=0x1002 device=0x164e subsys=0x50051d05 vram=485MiB shared=48349MiB hardware
+[08:24:32.011][info] adapter[2] Microsoft Basic Render Driver vendor=0x1414 device=0x8c subsys=0x0 vram=0MiB shared=48349MiB software
+[08:24:32.298][info] selected device: NVIDIA GeForce RTX 5070 Laptop GPU vendor=0x10de device=0x2d18 subsys=0x605b1d05 vram=7891MiB shared=48349MiB hardware
+[08:24:32.298][info] maximum feature level: 12_2
+[08:24:32.360][info] D3D12 info queue attached
+[08:24:32.361][info] renderer initialized: 320x200, 3 back buffers, hardware adapter
+[08:24:32.386][info] shader compiled: AtmosphereLutProbe.hlsl [BakeTransmittance / cs_5_1] 6072 bytes
+[08:24:32.930][warn] HLSL warnings (BakeMultiple, cs_5_1):
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\AtmosphereTransport.hlsl(88,20): warning X4000: use of potentially uninitialized variable (GroundDirect)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+
+[08:24:32.931][info] shader compiled: AtmosphereTransport.hlsl [BakeMultiple / cs_5_1] 32288 bytes
+[08:24:34.623][warn] HLSL warnings (BakeSky, cs_5_1):
+AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+AtmosphereTransport.hlsl(88,20): warning X4000: use of potentially uninitialized variable (GroundDirect)
+AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+
+[08:24:34.623][info] shader compiled: AtmosphereTransportSky.hlsl [BakeSky / cs_5_1] 78780 bytes
+[08:24:34.893][warn] HLSL warnings (LookupCelestialSky, cs_5_1):
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\CelestialSky.hlsl(41,10-33): warning X3203: signed/unsigned mismatch, unsigned assumed
+
+[08:24:34.894][info] shader compiled: CelestialSky.hlsl [LookupCelestialSky / cs_5_1] 7732 bytes
+[08:24:35.169][warn] HLSL warnings (DrawSolarDisk, cs_5_1):
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\CelestialSky.hlsl(41,10-33): warning X3203: signed/unsigned mismatch, unsigned assumed
+
+[08:24:35.169][info] shader compiled: CelestialSky.hlsl [DrawSolarDisk / cs_5_1] 13992 bytes
+[08:24:35.226][warn] HLSL warnings (ComposeCelestialSky, cs_5_1):
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\CelestialSky.hlsl(41,10-33): warning X3203: signed/unsigned mismatch, unsigned assumed
+
+[08:24:35.226][info] shader compiled: CelestialSky.hlsl [ComposeCelestialSky / cs_5_1] 2552 bytes
+[08:24:36.443][warn] HLSL warnings (TwilightAp, cs_5_1):
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\AtmosphereTransportAP.hlsl(81,47): warning X4000: use of potentially uninitialized variable (EvaluateAp)
+AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+
+[08:24:36.443][info] shader compiled: AtmosphereTransportAP.hlsl [TwilightAp / cs_5_1] 63028 bytes
+[08:24:36.885][warn] HLSL warnings (DrawLunarDisk, cs_5_1):
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\CelestialSky.hlsl(41,10-33): warning X3203: signed/unsigned mismatch, unsigned assumed
+
+[08:24:36.885][info] shader compiled: CelestialSky.hlsl [DrawLunarDisk / cs_5_1] 14396 bytes
+[08:24:37.001][warn] HLSL warnings (LunarPortrait, cs_5_1):
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\CelestialSky.hlsl(41,10-33): warning X3203: signed/unsigned mismatch, unsigned assumed
+
+[08:24:37.002][info] shader compiled: CelestialSky.hlsl [LunarPortrait / cs_5_1] 15244 bytes
+[08:24:37.090][warn] HLSL warnings (DrawStars, cs_5_1):
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\CelestialSky.hlsl(41,10-33): warning X3203: signed/unsigned mismatch, unsigned assumed
+
+[08:24:37.091][info] shader compiled: CelestialSky.hlsl [DrawStars / cs_5_1] 9544 bytes
+[08:24:37.121][info] Multiple scattering fixture: vacuum
+[08:24:37.290][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.290][info] immediate GPU work 'atmosphere multiple scattering' completed in 162.41 ms (wall, includes submit+idle wait)
+[08:24:37.293][info] immediate GPU work 'publish atmosphere transport dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.293][info] immediate GPU work 'publish atmosphere transport dependencies' completed in 0.38 ms (wall, includes submit+idle wait)
+[08:24:37.301][info] immediate GPU work 'celestial frame with fixed medium dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.301][info] immediate GPU work 'celestial frame with fixed medium dependencies' completed in 2.80 ms (wall, includes submit+idle wait)
+[08:24:37.314][info] immediate GPU work 'celestial frame with fixed medium dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.314][info] immediate GPU work 'celestial frame with fixed medium dependencies' completed in 2.80 ms (wall, includes submit+idle wait)
+[08:24:37.330][info] immediate GPU work 'celestial frame with fixed medium dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.330][info] immediate GPU work 'celestial frame with fixed medium dependencies' completed in 1.95 ms (wall, includes submit+idle wait)
+[08:24:37.341][info] immediate GPU work 'celestial frame with fixed medium dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.341][info] immediate GPU work 'celestial frame with fixed medium dependencies' completed in 1.70 ms (wall, includes submit+idle wait)
+[08:24:37.353][info] immediate GPU work 'celestial frame with fixed medium dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.353][info] immediate GPU work 'celestial frame with fixed medium dependencies' completed in 2.08 ms (wall, includes submit+idle wait)
+[08:24:37.359][info] Multiple scattering fixture: earth_ground
+[08:24:37.519][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.520][info] immediate GPU work 'atmosphere multiple scattering' completed in 157.20 ms (wall, includes submit+idle wait)
+[08:24:37.522][info] immediate GPU work 'publish atmosphere transport dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.523][info] immediate GPU work 'publish atmosphere transport dependencies' completed in 0.56 ms (wall, includes submit+idle wait)
+[08:24:37.528][info] immediate GPU work 'celestial frame with fixed medium dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.528][info] immediate GPU work 'celestial frame with fixed medium dependencies' completed in 1.90 ms (wall, includes submit+idle wait)
+[08:24:37.538][info] immediate GPU work 'celestial frame with fixed medium dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.539][info] immediate GPU work 'celestial frame with fixed medium dependencies' completed in 1.79 ms (wall, includes submit+idle wait)
+[08:24:37.548][info] immediate GPU work 'celestial frame with fixed medium dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.549][info] immediate GPU work 'celestial frame with fixed medium dependencies' completed in 1.92 ms (wall, includes submit+idle wait)
+[08:24:37.559][info] immediate GPU work 'celestial frame with fixed medium dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.560][info] immediate GPU work 'celestial frame with fixed medium dependencies' completed in 1.90 ms (wall, includes submit+idle wait)
+[08:24:37.570][info] immediate GPU work 'celestial frame with fixed medium dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.571][info] immediate GPU work 'celestial frame with fixed medium dependencies' completed in 1.71 ms (wall, includes submit+idle wait)
+[08:24:37.579][info] immediate GPU work 'celestial frame with fixed medium dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.580][info] immediate GPU work 'celestial frame with fixed medium dependencies' completed in 1.82 ms (wall, includes submit+idle wait)
+[08:24:37.591][info] immediate GPU work 'celestial frame with fixed medium dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.592][info] immediate GPU work 'celestial frame with fixed medium dependencies' completed in 1.85 ms (wall, includes submit+idle wait)
+[08:24:37.601][info] immediate GPU work 'celestial frame with fixed medium dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.601][info] immediate GPU work 'celestial frame with fixed medium dependencies' completed in 1.91 ms (wall, includes submit+idle wait)
+[08:24:37.612][info] immediate GPU work 'celestial frame with fixed medium dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.612][info] immediate GPU work 'celestial frame with fixed medium dependencies' completed in 1.85 ms (wall, includes submit+idle wait)
+[08:24:37.624][info] immediate GPU work 'celestial frame with fixed medium dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.625][info] immediate GPU work 'celestial frame with fixed medium dependencies' completed in 2.03 ms (wall, includes submit+idle wait)
+[08:24:37.636][info] immediate GPU work 'celestial frame with fixed medium dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.636][info] immediate GPU work 'celestial frame with fixed medium dependencies' completed in 1.87 ms (wall, includes submit+idle wait)
+[08:24:37.646][info] immediate GPU work 'celestial frame with fixed medium dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.647][info] immediate GPU work 'celestial frame with fixed medium dependencies' completed in 1.80 ms (wall, includes submit+idle wait)
+[08:24:37.659][info] immediate GPU work 'celestial frame with fixed medium dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.659][info] immediate GPU work 'celestial frame with fixed medium dependencies' completed in 1.83 ms (wall, includes submit+idle wait)
+[08:24:37.670][info] immediate GPU work 'celestial frame with fixed medium dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.670][info] immediate GPU work 'celestial frame with fixed medium dependencies' completed in 1.87 ms (wall, includes submit+idle wait)
+[08:24:37.680][info] immediate GPU work 'celestial frame with fixed medium dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.680][info] immediate GPU work 'celestial frame with fixed medium dependencies' completed in 1.99 ms (wall, includes submit+idle wait)
+[08:24:37.691][info] immediate GPU work 'celestial frame with fixed medium dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.691][info] immediate GPU work 'celestial frame with fixed medium dependencies' completed in 1.73 ms (wall, includes submit+idle wait)
+[08:24:37.702][info] immediate GPU work 'celestial frame with fixed medium dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:24:37.702][info] immediate GPU work 'celestial frame with fixed medium dependencies' completed in 1.66 ms (wall, includes submit+idle wait)
+[08:24:37.708][info] renderer shutdown: GPU idle
+[08:24:37.709][info] renderer shutdown: draining debug messages
+[08:24:37.709][info] debug message totals: 0 errors, 0 warnings
+[08:24:37.709][info] renderer shutdown: releasing resources
+[08:24:37.720][info] renderer shutdown: reporting live device objects
+[08:24:37.721][info] [d3d12 WARNING][live objects/274] Live ID3D12Device at 0x000002688AE90790, Refcount: 3
+[08:24:37.721][info] live-object messages emitted: 1 (non-device objects: 0)
+[08:24:37.770][info] renderer shutdown: requesting DXGI live object report
+[08:24:37.770][info] requesting DXGI live-object summary (OutputDebugString; capture with a debugger)
+[08:24:37.770][info] renderer shutdown complete
+[08:24:37.771][info] Atmosphere transport errors=0 warnings=1

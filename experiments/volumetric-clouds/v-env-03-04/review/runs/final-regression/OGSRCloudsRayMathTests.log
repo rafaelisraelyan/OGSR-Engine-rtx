@@ -1,0 +1,50 @@
+ray parallel below                  hit=0 [0, 0] m
+ray parallel within                 hit=1 [0, 30000] m
+ray parallel on boundary            hit=1 [0, 30000] m
+ray parallel above                  hit=0 [0, 0] m
+ray near-horizontal entry           hit=1 [10000, 30000] m
+ray near-horizontal exit            hit=1 [0, 10000] m
+ray near-horizontal shadow exit     hit=1 [0, 1000] m
+ray near-horizontal descent entry   hit=1 [10000, 30000] m
+ray near-horizontal descent exit    hit=1 [0, 10000] m
+ray near miss within cap            hit=0 [0, 0] m
+ray near-horizontal away            hit=0 [0, 0] m
+ray unreachable tiny slope          hit=0 [0, 0] m
+ray inside with tiny slope          hit=1 [0, 30000] m
+ray inward on face                  hit=1 [0, 1000] m
+ray outward on face                 hit=0 [0, 0] m
+ray entry at cap only               hit=0 [0, 0] m
+ray entry and exit                  hit=1 [8, 40] m
+ray absolute height                 hit=1 [9997.56, 30000] m
+transport zero                      tau=0 T=1 L=0 steps=64
+transport static thin primary       tau=0.0593998432 T=0.942329884 L=0.0216263365 steps=256
+transport static dense primary      tau=20 T=2.06115369e-09 L=0.37500003 steps=64
+transport static thin shadow        tau=0.00197999971 T=0.99802196 L=0.000741765485 steps=16
+transport ambient homogeneous       tau=2.399997 T=0.0907182246 L=0.340980649 steps=128
+transport two-state primary         tau=0.0146399895 T=0.985466659 L=0.00545000844 steps=64
+transport three-state primary       tau=0.0486480705 T=0.952516317 L=0.0178063586 steps=192
+transport two-state shadow          tau=0.00048800002 T=0.999512136 L=0.000182955366 steps=4
+transport three-state shadow        tau=0.00162159977 T=0.998379707 L=0.000607607188 steps=12
+transport two-state primary         tau=0.0146401534 T=0.98546648 L=0.00545006618 steps=64
+transport three-state primary       tau=0.0486479439 T=0.952516437 L=0.0178063326 steps=192
+transport two-state shadow          tau=0.000488005229 T=0.999512136 L=0.00018295733 steps=4
+transport three-state shadow        tau=0.00162159663 T=0.998379707 L=0.000607606024 steps=12
+transport two-state primary         tau=0.0319056213 T=0.968598008 L=0.0117757441 steps=64
+transport three-state primary       tau=0.0382569022 T=0.962465644 L=0.0140754003 steps=192
+transport two-state shadow          tau=0.00106351997 T=0.99893707 L=0.000398607983 steps=4
+transport three-state shadow        tau=0.00127523206 T=0.998725593 L=0.000477907248 steps=12
+transport two-state primary         tau=0.0669598505 T=0.935232759 L=0.0242877137 steps=64
+transport three-state primary       tau=0.0171600692 T=0.982986331 L=0.00638013985 steps=192
+transport two-state shadow          tau=0.00223199488 T=0.997770488 L=0.00083606469 steps=4
+transport three-state shadow        tau=0.000572003366 T=0.999428153 L=0.000214439904 steps=12
+transport two-state primary         tau=0.0669600293 T=0.93523258 L=0.0242877696 steps=64
+transport three-state primary       tau=0.0171600264 T=0.982986391 L=0.00638010213 steps=192
+transport two-state shadow          tau=0.002232 T=0.997770488 L=0.000836066669 steps=4
+transport three-state shadow        tau=0.000572000048 T=0.999428153 L=0.000214438711 steps=12
+single step tau=9.99999996e-13 weight=7.78800798e-13 expected=7.78800782e-13
+single step tau=9.99999972e-10 weight=7.78800746e-10 expected=7.78800763e-10
+single step tau=9.99999997e-07 weight=7.7880037e-07 expected=7.78800394e-07
+single step tau=9.99999975e-05 weight=7.78761823e-05 expected=7.78761827e-05
+single step tau=0.00999999978 weight=0.00774919754 expected=0.00774919712
+single step tau=0.015625 weight=0.0120741725 expected=0.012074187
+ray math: 0 failures

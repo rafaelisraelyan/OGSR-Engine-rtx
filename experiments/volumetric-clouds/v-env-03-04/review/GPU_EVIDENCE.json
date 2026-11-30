@@ -1,0 +1,2860 @@
+{
+  "schema": 1,
+  "adapter": "NVIDIA GeForce RTX 5070 Laptop GPU",
+  "driver": "621.24",
+  "adapterMiB": 8151,
+  "toolchain": "MSVC 14.44.35207 / Windows SDK 10.0.26100.0 / FXC cs_5_1 / DXC cs_6_0",
+  "metersPerKilometer": 1000,
+  "wavelengthNm": [
+    680,
+    550,
+    440
+  ],
+  "shaderFP64Required": true,
+  "signedWorkingColor": "linear sRGB D65, after spectral transport, report displays only",
+  "timings": "Raw queue ticks and frequency recorded in multiple.csv, sky.csv, ap.csv, twilight-timestamps.csv and celestial.csv",
+  "formats": "READBACK_FORMATS.md",
+  "rawAliases": "RAW_ALIASES.csv",
+  "runs": [
+    {
+      "id": "a-baseline",
+      "stage": "03A",
+      "receipt": "runs/a-baseline/run.json",
+      "stdout": "runs/a-baseline/stdout.log",
+      "executableSha256": "3B370BDC3521A18C60AD6A4899743B9827BB0AC025B6030727B50F2B89CAF470",
+      "debugErrors": 0,
+      "debugWarnings": 1,
+      "raw": [
+        {
+          "path": "runs/a-baseline/raw/earth_ground.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "35e443cf311e14d819ed0db6aa88c3db4c5dcda651351dfd942822713ebac150"
+        },
+        {
+          "path": "runs/a-baseline/raw/earth_ground_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "ff09cf3af23eb1ab52dd57664b8f608b32765dbd1f533cfc8d74ac05a9f5438e"
+        },
+        {
+          "path": "runs/a-baseline/raw/earth_ground_48.input.f32",
+          "bytes": 112,
+          "sha256": "10e73a110158289ce89d0136503dbd047fccc987a1a7dd34c40eeea013fb78a0"
+        },
+        {
+          "path": "runs/a-baseline/raw/earth_ground_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "ccea3abbdfc875f01ee730b253790b724e7db12a7c658f1a2b72685bbb67ba3e"
+        },
+        {
+          "path": "runs/a-baseline/raw/multiple.csv",
+          "bytes": 277,
+          "sha256": "5252f382513855cb066b8d1adbb54bc46c4d4ff76d8aacb38a884f2317dff3bf"
+        },
+        {
+          "path": "runs/a-baseline/raw/twilight-inputs.f32",
+          "bytes": 4704,
+          "sha256": "0b3cb8d289df8f1cfd63325cdb786a70366457e73b838f3d91dcfe1a6dc99671"
+        },
+        {
+          "path": "runs/a-baseline/raw/twilight-rays.f32",
+          "bytes": 21504,
+          "sha256": "83eabbd93e13a0dc36fa0373fc362ff0a92247717d71a6b016268e8e5bc216fe"
+        },
+        {
+          "path": "runs/a-baseline/raw/twilight-timestamps.csv",
+          "bytes": 572,
+          "sha256": "7c56f980b7c8c3b4dbbcd3c0ca2a00fdd7adab2722f218c7861a5afb03399237"
+        }
+      ]
+    },
+    {
+      "id": "a-shadow-split",
+      "stage": "03A",
+      "receipt": "runs/a-shadow-split/run.json",
+      "stdout": "runs/a-shadow-split/stdout.log",
+      "executableSha256": "88C42D27569CDA080DFB51A73FE914A7F079E19952EC627F344087A0A570D455",
+      "debugErrors": 0,
+      "debugWarnings": 1,
+      "raw": [
+        {
+          "path": "runs/a-shadow-split/raw/earth_ground.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "35e443cf311e14d819ed0db6aa88c3db4c5dcda651351dfd942822713ebac150"
+        },
+        {
+          "path": "runs/a-shadow-split/raw/earth_ground_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "ff09cf3af23eb1ab52dd57664b8f608b32765dbd1f533cfc8d74ac05a9f5438e"
+        },
+        {
+          "path": "runs/a-shadow-split/raw/earth_ground_48.input.f32",
+          "bytes": 112,
+          "sha256": "10e73a110158289ce89d0136503dbd047fccc987a1a7dd34c40eeea013fb78a0"
+        },
+        {
+          "path": "runs/a-shadow-split/raw/earth_ground_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "ccea3abbdfc875f01ee730b253790b724e7db12a7c658f1a2b72685bbb67ba3e"
+        },
+        {
+          "path": "runs/a-shadow-split/raw/multiple.csv",
+          "bytes": 277,
+          "sha256": "b8bd41cd95e48779a7e8020aa2e37815192af533d43c527924d9531553d28a1e"
+        },
+        {
+          "path": "runs/a-shadow-split/raw/twilight-inputs.f32",
+          "bytes": 4704,
+          "sha256": "0b3cb8d289df8f1cfd63325cdb786a70366457e73b838f3d91dcfe1a6dc99671"
+        },
+        {
+          "path": "runs/a-shadow-split/raw/twilight-rays.f32",
+          "bytes": 21504,
+          "sha256": "cfa2d28f737863badb0d2625c4eadfbad69ee3f2daa2925a75a78d6b471d3db7"
+        },
+        {
+          "path": "runs/a-shadow-split/raw/twilight-timestamps.csv",
+          "bytes": 572,
+          "sha256": "fa56c6283f635a4f3c21015903381f1a069a7bf7254c0c850249525cac0b7a09"
+        }
+      ]
+    },
+    {
+      "id": "a-gate",
+      "stage": "03A",
+      "receipt": "runs/a-gate/run.json",
+      "stdout": "runs/a-gate/stdout.log",
+      "executableSha256": "6DE1C951C13A70BBE9A26196FC056BD8C3E84941CE172F6640B3FF5ECFADC865",
+      "debugErrors": 0,
+      "debugWarnings": 1,
+      "raw": [
+        {
+          "path": "runs/a-gate/raw/earth_ground.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "35e443cf311e14d819ed0db6aa88c3db4c5dcda651351dfd942822713ebac150"
+        },
+        {
+          "path": "runs/a-gate/raw/earth_ground_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "ff09cf3af23eb1ab52dd57664b8f608b32765dbd1f533cfc8d74ac05a9f5438e"
+        },
+        {
+          "path": "runs/a-gate/raw/earth_ground_48.input.f32",
+          "bytes": 112,
+          "sha256": "10e73a110158289ce89d0136503dbd047fccc987a1a7dd34c40eeea013fb78a0"
+        },
+        {
+          "path": "runs/a-gate/raw/earth_ground_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "ccea3abbdfc875f01ee730b253790b724e7db12a7c658f1a2b72685bbb67ba3e"
+        },
+        {
+          "path": "runs/a-gate/raw/multiple.csv",
+          "bytes": 277,
+          "sha256": "ec02143b5a7f30f4124df43c8bb7f0c8282563ccbdca8588285efaf38490508a"
+        },
+        {
+          "path": "runs/a-gate/raw/twilight-inputs.f32",
+          "bytes": 4704,
+          "sha256": "0b3cb8d289df8f1cfd63325cdb786a70366457e73b838f3d91dcfe1a6dc99671"
+        },
+        {
+          "path": "runs/a-gate/raw/twilight-rays.f32",
+          "bytes": 21504,
+          "sha256": "cfa2d28f737863badb0d2625c4eadfbad69ee3f2daa2925a75a78d6b471d3db7"
+        },
+        {
+          "path": "runs/a-gate/raw/twilight-timestamps.csv",
+          "bytes": 572,
+          "sha256": "5724aba7538f1b52985c240c6385503c8d57512ad979d524c03e7d85266c5dc4"
+        }
+      ]
+    },
+    {
+      "id": "a-ap-control",
+      "stage": "03A",
+      "receipt": "runs/a-ap-control/run.json",
+      "stdout": "runs/a-ap-control/stdout.log",
+      "executableSha256": "6DE1C951C13A70BBE9A26196FC056BD8C3E84941CE172F6640B3FF5ECFADC865",
+      "debugErrors": 0,
+      "debugWarnings": 1,
+      "raw": [
+        {
+          "path": "runs/a-ap-control/raw/ap.csv",
+          "bytes": 1657,
+          "sha256": "4292a2aa7ebeefb0ffd458d8049f9597185c9f795d40ba58a28080a35cbbe5b8"
+        },
+        {
+          "path": "runs/a-ap-control/raw/dense.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "a771db6e71e3f9e22a742ecd39b6fb1b98cee053adb2e09a0bf4cc35a6e7c368"
+        },
+        {
+          "path": "runs/a-ap-control/raw/dense_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "8c628a0c7e73ff1786cc443b5640850abb3ef2180683cc8eddc162820bd181c7"
+        },
+        {
+          "path": "runs/a-ap-control/raw/dense_48.input.f32",
+          "bytes": 112,
+          "sha256": "8f3667a1e9b0ef8ca4c4c76dec1096e8b947254d4513693e6a700578c8374f56"
+        },
+        {
+          "path": "runs/a-ap-control/raw/dense_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "a651a0da4c24f3e6643541b167235a7124cb3d00bd1271c9d8bb87221fdd2619"
+        },
+        {
+          "path": "runs/a-ap-control/raw/dense_clear.ap-inputs.f32",
+          "bytes": 1232,
+          "sha256": "d5313f3fbfa07f7ae326dbb16dacb71be01cd603583f7f234e561539dc7258fd"
+        },
+        {
+          "path": "runs/a-ap-control/raw/dense_clear.ap-rays.f32",
+          "bytes": 590592,
+          "sha256": "1230b6b9164bf55deee8032e97897d93a91d2e9b24fe53c30a76117772dc3619"
+        },
+        {
+          "path": "runs/a-ap-control/raw/dense_clear.ap.rgba32f",
+          "bytes": 49920,
+          "sha256": "2f7dc1563d8df773e23db872f5131d95494918d97c3e2357b1721f3ef91e3c8a"
+        },
+        {
+          "path": "runs/a-ap-control/raw/dense_fog.ap-inputs.f32",
+          "bytes": 1232,
+          "sha256": "d5313f3fbfa07f7ae326dbb16dacb71be01cd603583f7f234e561539dc7258fd"
+        },
+        {
+          "path": "runs/a-ap-control/raw/dense_fog.ap-rays.f32",
+          "bytes": 590592,
+          "sha256": "113fb3e7096945c4371e335fc44cb0d2238bdd6968a0e88b8d951f9218a7d59a"
+        },
+        {
+          "path": "runs/a-ap-control/raw/dense_fog.ap.rgba32f",
+          "bytes": 49920,
+          "sha256": "d00fc4125142fc58717070b0b55a9f35c317ff33cf07c24a56c45333f109d51c"
+        },
+        {
+          "path": "runs/a-ap-control/raw/earth_ground.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "35e443cf311e14d819ed0db6aa88c3db4c5dcda651351dfd942822713ebac150"
+        },
+        {
+          "path": "runs/a-ap-control/raw/earth_ground_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "ff09cf3af23eb1ab52dd57664b8f608b32765dbd1f533cfc8d74ac05a9f5438e"
+        },
+        {
+          "path": "runs/a-ap-control/raw/earth_ground_48.input.f32",
+          "bytes": 112,
+          "sha256": "10e73a110158289ce89d0136503dbd047fccc987a1a7dd34c40eeea013fb78a0"
+        },
+        {
+          "path": "runs/a-ap-control/raw/earth_ground_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "ccea3abbdfc875f01ee730b253790b724e7db12a7c658f1a2b72685bbb67ba3e"
+        },
+        {
+          "path": "runs/a-ap-control/raw/earth_ground_clear.ap-inputs.f32",
+          "bytes": 1232,
+          "sha256": "507d80a9b5494933b92333a64caad5c5dbab4f9fb6286887bd649e5ad59180fb"
+        },
+        {
+          "path": "runs/a-ap-control/raw/earth_ground_clear.ap-rays.f32",
+          "bytes": 590592,
+          "sha256": "518a042c91b72e2f3bd536fd9dfdfcb0e3eedfb20a5be0dd8f72f8e7d7318ae9"
+        },
+        {
+          "path": "runs/a-ap-control/raw/earth_ground_clear.ap.rgba32f",
+          "bytes": 49920,
+          "sha256": "55a309fd72e7a0197bc5a2f51c6d3dae694c1b90ed3c372a66f92389c72d89b8"
+        },
+        {
+          "path": "runs/a-ap-control/raw/earth_ground_fog.ap-inputs.f32",
+          "bytes": 1232,
+          "sha256": "507d80a9b5494933b92333a64caad5c5dbab4f9fb6286887bd649e5ad59180fb"
+        },
+        {
+          "path": "runs/a-ap-control/raw/earth_ground_fog.ap-rays.f32",
+          "bytes": 590592,
+          "sha256": "bb2df889ff5d8b7d7210d2eced2847626ed922350db9fae9d46c344a82d342ba"
+        },
+        {
+          "path": "runs/a-ap-control/raw/earth_ground_fog.ap.rgba32f",
+          "bytes": 49920,
+          "sha256": "967864b026b437b01fbca3a6b31c5152f2230819be932d0d0d3fe87b4c5ff766"
+        },
+        {
+          "path": "runs/a-ap-control/raw/multiple.csv",
+          "bytes": 566,
+          "sha256": "5d0383759b7be1d1b37a523888218a0cf1c937fa9532379315d00fc151f850be"
+        },
+        {
+          "path": "runs/a-ap-control/raw/vacuum.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58"
+        },
+        {
+          "path": "runs/a-ap-control/raw/vacuum_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "078d06d274c0ca1178e4821b644f92f7d7b0f77d0d9031b6064b6cfd1566d3ce"
+        },
+        {
+          "path": "runs/a-ap-control/raw/vacuum_48.input.f32",
+          "bytes": 112,
+          "sha256": "ded6d4f2aaed74f89f61413d1a52e0580e1f3e740fa3d197ef5e9e9dbd3b017c"
+        },
+        {
+          "path": "runs/a-ap-control/raw/vacuum_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "a651a0da4c24f3e6643541b167235a7124cb3d00bd1271c9d8bb87221fdd2619"
+        },
+        {
+          "path": "runs/a-ap-control/raw/vacuum_clear.ap-inputs.f32",
+          "bytes": 1232,
+          "sha256": "933679bb3fea1e70e8f9733aaa0f152a1c2b413c29a47cf88269baa4fcd15111"
+        },
+        {
+          "path": "runs/a-ap-control/raw/vacuum_clear.ap-rays.f32",
+          "bytes": 590592,
+          "sha256": "05305fe5bf716d8acf4db31d352c5652b6b2e4f522084fcf5bc60d1f4ba50f20"
+        },
+        {
+          "path": "runs/a-ap-control/raw/vacuum_clear.ap.rgba32f",
+          "bytes": 49920,
+          "sha256": "acdedd05fd0f7c87444ab28e4f9e23bf6f6eb45129134baef36b8a6d9dd0f0fc"
+        },
+        {
+          "path": "runs/a-ap-control/raw/vacuum_fog.ap-inputs.f32",
+          "bytes": 1232,
+          "sha256": "933679bb3fea1e70e8f9733aaa0f152a1c2b413c29a47cf88269baa4fcd15111"
+        },
+        {
+          "path": "runs/a-ap-control/raw/vacuum_fog.ap-rays.f32",
+          "bytes": 590592,
+          "sha256": "ba1bd67484f8f3f9d398eaf76c623da84d347fd391b388f8911b2235122c7a7f"
+        },
+        {
+          "path": "runs/a-ap-control/raw/vacuum_fog.ap.rgba32f",
+          "bytes": 49920,
+          "sha256": "e27b40f5d0b1f71fc2bf2cd8271538796fc3db6ba0a7a9f2e78283cdba945860"
+        }
+      ]
+    },
+    {
+      "id": "b-solar-buildfix",
+      "stage": "03B",
+      "receipt": "runs/b-solar-buildfix/run.json",
+      "stdout": "runs/b-solar-buildfix/stdout.log",
+      "executableSha256": "49D33A4B691D715BA1FF21DE2C9F67757BD2F1B573D50AEE3B27BAD7348DD657",
+      "debugErrors": 0,
+      "debugWarnings": 1,
+      "raw": [
+        {
+          "path": "runs/b-solar-buildfix/raw/celestial.csv",
+          "bytes": 12826,
+          "sha256": "60f270254f9ca1ef77a0bda789d2602021fdbc877a4114948f81bdaa710356e3"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/day_1110.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "8ac8bb9a78c1308730969e4033670ef081e6b12364b7fc8f83cb18708f7718b7"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/day_1110.input.f32",
+          "bytes": 224,
+          "sha256": "7fe7087d5e90b3d0a34068292a7ce9dc0e069d53b28ba00b40f3e99ee01e019d"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/day_1290.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "be60723129b1a26e484a7397e90ebccb9cff71a03ce97017a67c61cb9578030f"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/day_1290.input.f32",
+          "bytes": 224,
+          "sha256": "d4ed118481d10f320dc460c0f55d8be8484f705d009858c3cc3db6f01b8f7c8f"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/day_1320.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "6a002f3867cbdb240f2eed141d7a19709820f36262aa7847e3607747e640490f"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/day_1320.input.f32",
+          "bytes": 224,
+          "sha256": "a54bfca12a2fd804a8ff1cc66562f8be4ccb8269eb84f7c514ad530262db76be"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/day_1380.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "978e5e67cad7a5658876efde2de873f374dd2c4f07d094da1e4931c29bc9a7bf"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/day_1380.input.f32",
+          "bytes": 224,
+          "sha256": "5cc9896f7f7ed6f1dd09a6ddaefcdb8d7f22c4fae89250103e7592ddbfb5d510"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/day_1440.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "c4e422bfb443608840ef6db28b6a437bddce7f676593a5cc481c903a4b37427a"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/day_1440.input.f32",
+          "bytes": 224,
+          "sha256": "75bf6bdfe36aff6ffe682fa7ed6f09547fc693de9356bea58c33cc7a7d702896"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/day_1740.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "f904df296aedefe4c1a6ac15812a23c934bb1474115383a7eab82450670bc3ea"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/day_1740.input.f32",
+          "bytes": 224,
+          "sha256": "f27a89b2b06bc22874b1dc23d2de1516c3868b55e5a6bcb5f81176af83b7c09c"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/day_255.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "3dfde8b38c9324eb43be200b1ad652e84a25ac2534f54b9bf4667e3777ffc156"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/day_255.input.f32",
+          "bytes": 224,
+          "sha256": "940a95046c6d92ff947abafacf6e4c924194f5276ec30f8613217743fdc9e46b"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/day_300.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "f904df296aedefe4c1a6ac15812a23c934bb1474115383a7eab82450670bc3ea"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/day_300.input.f32",
+          "bytes": 224,
+          "sha256": "f27a89b2b06bc22874b1dc23d2de1516c3868b55e5a6bcb5f81176af83b7c09c"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/day_345.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "09862fafa2e10796e79e27f2d3c4675be331d0b9717372bf0e5817c322d67c34"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/day_345.input.f32",
+          "bytes": 224,
+          "sha256": "eefeda0d40b3f7c37fc46b784d4f8fa4a573ffe52254c39874bd359fbf1416b0"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/day_397.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "121dec7d25675f76a7418acdefea9a443bf2c490030f4da7b49f78cd3cd6950a"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/day_397.input.f32",
+          "bytes": 224,
+          "sha256": "ca1a0893ef10c68df877082560709bb9bb3beebb00970529204ce1afee76733c"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/day_540.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "c08b5bf71a75ad8ec6e8e36d5106ffa1aea09dc4a2053e5b0dcefe53fec7081b"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/day_540.input.f32",
+          "bytes": 224,
+          "sha256": "aa1c9f44bd6022a319a628835b5100f78d989baf0a2c5f3b73ef2a73d9b96f9b"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/day_840.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "8116081d1ebcb964698a6b0987f4436a0a7439b0a4cb6b3d17f8449adbefea55"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/day_840.input.f32",
+          "bytes": 224,
+          "sha256": "8399c2f399420bc5efda3c691adc2f229e7cf131a5cb74e204c754aa7c3b6923"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "35e443cf311e14d819ed0db6aa88c3db4c5dcda651351dfd942822713ebac150"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "ff09cf3af23eb1ab52dd57664b8f608b32765dbd1f533cfc8d74ac05a9f5438e"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_48.input.f32",
+          "bytes": 112,
+          "sha256": "10e73a110158289ce89d0136503dbd047fccc987a1a7dd34c40eeea013fb78a0"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "ccea3abbdfc875f01ee730b253790b724e7db12a7c658f1a2b72685bbb67ba3e"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_astronomical_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "e19c0946754483f9deded44a07e2fe79430e5068de2dae6b4555ca692dd14abe"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_astronomical_160.input.f32",
+          "bytes": 224,
+          "sha256": "91ad240076b0ef977acdd467814dde5921491447a0d4b0ba4eeb237a4f5c0f06"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_civil_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "a65630795a4abb6c3ba51a12a107bcb45e9f3dbf0068f76453ced691c2d14f09"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_civil_160.input.f32",
+          "bytes": 224,
+          "sha256": "07f4bdc8b32c85b58a9326a6ea57800c24f27d93ebc202ef322d2b3ddee670fb"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_clear_disk_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "c0db194d2f83284d75228c7c17e800b3de62960a54f42810548841585a074340"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_clear_disk_160.input.f32",
+          "bytes": 224,
+          "sha256": "76c84584698703a21dca9b041981f8a2fab3143c786c86fb916982e73e6a85f6"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_clear_disk_320.celestial.f32",
+          "bytes": 8847424,
+          "sha256": "5937df0949bbeca181864b522ca757ca54352c5eb30260832e36528a04b31da5"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_clear_disk_320.input.f32",
+          "bytes": 224,
+          "sha256": "1515973060a540fbc7756acf4fcfa737f2c0cb22ca836830b624f53fa062fc2f"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_half_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "b367abf5537922d479b2464e91d923091695ba702d17deaaf047e3314ba7cc5e"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_half_160.input.f32",
+          "bytes": 224,
+          "sha256": "00bd46ec9a4d1d4dd56b127296dc2b3d95ab5aa63072fce1d3618d13e5f25b07"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_half_320.celestial.f32",
+          "bytes": 8847424,
+          "sha256": "971e80c2d49e2cab741255474e8d067e46ef4b5869ab345b92d0cf7e8852688b"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_half_320.input.f32",
+          "bytes": 224,
+          "sha256": "7762b732c5ad1dd0be2ce06cbd9a7616c828930de6938a9db10d33fbbe28c059"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_hidden_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "5aff725c120aa354b69d70dc203a88ad034f85e06ee87fe9c5e9e59015c21ee2"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_hidden_160.input.f32",
+          "bytes": 224,
+          "sha256": "4d7c22c70be9d5fdf2f5a36970ebfebff9483cfac25b8a4b28665d5e0ec8b7d1"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_hidden_320.celestial.f32",
+          "bytes": 8847424,
+          "sha256": "650a4d2ba3e80349001e3492d01fbe7a31c4097d2431cb1946b3f673ab5287b0"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_hidden_320.input.f32",
+          "bytes": 224,
+          "sha256": "2298b48dd2e43639e5ebbcdb91a1adfa9c0d81e54320d074f4451c12a189acf4"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_nautical_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "b8c68c9e343ee5a9f7af7f1afcefb6de5c32f4149ef154b99cf3243e77d145c2"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_nautical_160.input.f32",
+          "bytes": 224,
+          "sha256": "16c3cc0301f1ae4889c20bf2e6970959f2da882460157c762745938125babe4f"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_touch_high_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "fd72d4d070e5601e9613858797caa86ee89e650e618e505a507e7e8561b6a2a9"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_touch_high_160.input.f32",
+          "bytes": 224,
+          "sha256": "8431107302de5b079b4208639f3419036b566a20699e3a352cfdcdeeb0606906"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_touch_high_320.celestial.f32",
+          "bytes": 8847424,
+          "sha256": "b5b5bbe44f3905eff7687be81d5cd39c17dac07c8e0c0805c0be7b829cbfac55"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_touch_high_320.input.f32",
+          "bytes": 224,
+          "sha256": "d86a9bf68ca2353bfaf659d75babcdef58f4cec338e841e80ce93f8091e2ce45"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_touch_low_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "b0a304e9be52a44faf559168425d2f85a78a8490fc180e431facde5428d19980"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_touch_low_160.input.f32",
+          "bytes": 224,
+          "sha256": "0d410adf80d9cea080f854c7d691afaefbf3ea61685016f0146a2bcfcb1429ff"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_touch_low_320.celestial.f32",
+          "bytes": 8847424,
+          "sha256": "3fdc266215cc895525bfb01bc890b18c9dd74bbe7e55c027f23b8daa112ddc5f"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/earth_ground_touch_low_320.input.f32",
+          "bytes": 224,
+          "sha256": "4c05e3ffd1d2ac39acb1a88e88f629bd421b57e8e6a64c1ba1a5922faa31dbb8"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/multiple.csv",
+          "bytes": 422,
+          "sha256": "83e5437ad7ca49d5010ad8325b4320ea1a668c0b162266277cd4fc3cd2eb9518"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/vacuum.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/vacuum_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "078d06d274c0ca1178e4821b644f92f7d7b0f77d0d9031b6064b6cfd1566d3ce"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/vacuum_48.input.f32",
+          "bytes": 112,
+          "sha256": "ded6d4f2aaed74f89f61413d1a52e0580e1f3e740fa3d197ef5e9e9dbd3b017c"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/vacuum_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "a651a0da4c24f3e6643541b167235a7124cb3d00bd1271c9d8bb87221fdd2619"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/vacuum_clear_disk_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "01c01fcb8b24bde537b86545b507630a85ed7af97c51f8109ac762bf618377ab"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/vacuum_clear_disk_160.input.f32",
+          "bytes": 224,
+          "sha256": "a2ab5b52fde99b5cb0bbef773d61e2251d62beaa10e2999876fc4e27ea30b663"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/vacuum_clear_disk_320.celestial.f32",
+          "bytes": 8847424,
+          "sha256": "ae8984e42240abd3ee112ca3cd372d33077ca0219c9a079812d7d6c451f246aa"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/vacuum_clear_disk_320.input.f32",
+          "bytes": 224,
+          "sha256": "cac59cefe8263b099eb38dbb93062d8c943822e2ee33571ec42528dbea6e506e"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/vacuum_half_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "958967f95c5b7967c5db5c3eb92e698302d378490b5caac2a9cfaa916857db5b"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/vacuum_half_160.input.f32",
+          "bytes": 224,
+          "sha256": "bb35f8ca4b361025ea31525796524f1aacf8817426ac2d8f1539f8c886aa972c"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/vacuum_half_320.celestial.f32",
+          "bytes": 8847424,
+          "sha256": "5428d38238791490a5631ef71aefd0a3c17de87920b6cecabf50a3f57fb33858"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/vacuum_half_320.input.f32",
+          "bytes": 224,
+          "sha256": "71ab6f6a87e763ffea898eb4840ff202e29bb3f49de80ca558f2ae12efba2e81"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/vacuum_hidden_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "62d90e3a3315298b3caf720e32f3f5d5903c9a6c9af9fe51020516cc02980d29"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/vacuum_hidden_160.input.f32",
+          "bytes": 224,
+          "sha256": "818ba5ba9dc7d402a1992b898144be643f7e60a2e9487517ea639876e366aae0"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/vacuum_hidden_320.celestial.f32",
+          "bytes": 8847424,
+          "sha256": "dbb62d2e859e688cdeb4cf18aef1650810698b504ebc6f37b1780cc664ca82d9"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/vacuum_hidden_320.input.f32",
+          "bytes": 224,
+          "sha256": "d97c70a9b3e501133ba425231c46d869a6c90381e48e80bbf3328134d76b7982"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/vacuum_touch_high_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "cc7cb38f24a37c82ecedf7dfd74fbac31beccb156ddfcc2bd0e620e209746210"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/vacuum_touch_high_160.input.f32",
+          "bytes": 224,
+          "sha256": "60789eea16b3195ee6fb58c96204b00d2d365466356ade0249279bd2fb00ff7c"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/vacuum_touch_high_320.celestial.f32",
+          "bytes": 8847424,
+          "sha256": "56e60b4da4521e18a06b5d1f53b60e4f6ed8f00f4c585b450d2b154f83d385cb"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/vacuum_touch_high_320.input.f32",
+          "bytes": 224,
+          "sha256": "39316eaadfd740f095c4877fa450f2e5a1faf638b4c9d1be137eca5f41f0415a"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/vacuum_touch_low_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "c090125c374e19c0cae57872f68fd2729a8ac21ab5cf151940497ff82adc4a6c"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/vacuum_touch_low_160.input.f32",
+          "bytes": 224,
+          "sha256": "34d82748d7515b5b2feca23e5eceda410e49450c392442a32755e0dcc94c6896"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/vacuum_touch_low_320.celestial.f32",
+          "bytes": 8847424,
+          "sha256": "72df378ca159a3124a29d67b2247e5b349f25b88e7e728513f0bc5a24edf9f26"
+        },
+        {
+          "path": "runs/b-solar-buildfix/raw/vacuum_touch_low_320.input.f32",
+          "bytes": 224,
+          "sha256": "7ccd0b6bd40f8d264686aa9042c0a1d0083d9090eea705731bea6c2463b689cb"
+        }
+      ]
+    },
+    {
+      "id": "c-lunar",
+      "stage": "04A",
+      "receipt": "runs/c-lunar/run.json",
+      "stdout": "runs/c-lunar/stdout.log",
+      "executableSha256": "D53E07B6818F9CCB158C939C82AD5781B09672114AB1907128B8F9FF51507259",
+      "debugErrors": 0,
+      "debugWarnings": 1,
+      "raw": [
+        {
+          "path": "runs/c-lunar/raw/celestial.csv",
+          "bytes": 15448,
+          "sha256": "feff1a8e91373b29e4e92215ab7e98bff6833189b35d3a1e2822109c5d77f357"
+        },
+        {
+          "path": "runs/c-lunar/raw/earth_ground.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "35e443cf311e14d819ed0db6aa88c3db4c5dcda651351dfd942822713ebac150"
+        },
+        {
+          "path": "runs/c-lunar/raw/earth_ground_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "ff09cf3af23eb1ab52dd57664b8f608b32765dbd1f533cfc8d74ac05a9f5438e"
+        },
+        {
+          "path": "runs/c-lunar/raw/earth_ground_48.input.f32",
+          "bytes": 112,
+          "sha256": "10e73a110158289ce89d0136503dbd047fccc987a1a7dd34c40eeea013fb78a0"
+        },
+        {
+          "path": "runs/c-lunar/raw/earth_ground_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "ccea3abbdfc875f01ee730b253790b724e7db12a7c658f1a2b72685bbb67ba3e"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_phase_0.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "c3615a4d978ad378b4929993325f3a1d75685b614d4e05d24dd227fdf81b921b"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_phase_0.input.f32",
+          "bytes": 448,
+          "sha256": "2102d7b5f13c4ea5eb2e9b584ada487e83870ba36a7393ed867a9919f8ed642f"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_phase_1.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "7e7b531efc91f265ed43b8b97d00dfa71c2a0b872725b37dd2b74f580f85deee"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_phase_1.input.f32",
+          "bytes": 448,
+          "sha256": "826c10c0b6ea0b7343ee7da9cda914b0a0c0da24575faae0f6f7963bc88adb11"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_phase_2.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "cf3f12c15acbc94433865908e906327b30401de044588a4835a0de38f12acbae"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_phase_2.input.f32",
+          "bytes": 448,
+          "sha256": "584964723e20262181246377a135c8ea3dda8b15ee9b668e8ff927c16d11a044"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_phase_3.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "929733792ec003c397dc9d36d1010a531d900e18304bb4a8f1b055d2825d3128"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_phase_3.input.f32",
+          "bytes": 448,
+          "sha256": "b507f0d18bb82abbe9a99bccde83e07bb64eef27fa76fd3836501cbeed60fffd"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_phase_4.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "cf67fe3dfc78300e67c60de0154f58f5ac25f5cd4382f9f332a5cc046bed6255"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_phase_4.input.f32",
+          "bytes": 448,
+          "sha256": "a1e5777861f1432f8c276d70fdc9249efd0dd8aa0a9abf352b0097a726956aaa"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_phase_5.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "89324a9f0cb369348537ae8874f3f6684a5a13da8a35c44a846b26462db2d8c2"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_phase_5.input.f32",
+          "bytes": 448,
+          "sha256": "9967743208b6fc2b30096000dbfc5a8e26f6f95d71e57ce4771d85e0beeffe4a"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_phase_6.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "54f1ebd362c68e8473ae760044571384e5727ea2a540d8f13648b47e51f5bfd3"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_phase_6.input.f32",
+          "bytes": 448,
+          "sha256": "51733bbbb882fac391bd081cbd1cf96111cafcab71c7c14767e45c9afcea9134"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_phase_7.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "12065935501f55daa9ef81570e78946ce47f290d0dd6c56f8cd30a967336f46d"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_phase_7.input.f32",
+          "bytes": 448,
+          "sha256": "eb80b3b9700c431dc7875edf038df8216e83c354b40439822237ff7f6b42ce83"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_0.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "0a60d4c3c352878ca285c602bd0c7ddac0b72a2d9da23271910d18fffa7b4653"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_0.input.f32",
+          "bytes": 448,
+          "sha256": "73b5955cc6218ea0142219a4a955b47deb84bd30cc1fed16ad568151e04a60b2"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_1.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "b7608f8b2269a77dd84c7dc8c1bb1b8757c38f334ab092bd86435a135ec0f93f"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_1.input.f32",
+          "bytes": 448,
+          "sha256": "5b10d83fbf63e28e66e88ae1869e68713b30b757d249a1e271ae03346cc804d0"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_10.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "1960ccd9fde7087542a0cda55203175eaaa007fc4dee04bdd031212fc67721fa"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_10.input.f32",
+          "bytes": 448,
+          "sha256": "2b92ad036ef99de66d6e2b1392264b49cda98604979434a2365fc06a47890774"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_11.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "b1b4cfffe254572914e952262f54c1feabba066214b1455423eff95319482eb0"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_11.input.f32",
+          "bytes": 448,
+          "sha256": "6a5cac345c339f5366f4b3bbd5219715461e1d86cb2104a010ff1c9659ccae53"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_12.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "46965c3d19fb5aeaec81f04476b834d9e8ff5e9b612516c14f1929cd6863407a"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_12.input.f32",
+          "bytes": 448,
+          "sha256": "1b901d8b524144e51782302afee7d04abb6264746d8a2ed315246ac8e8f6ee7c"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_13.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "4851d0bb0fabf8c7a5b9a9e0425291392fbdf195dd8ee24e1abb5357088fc8b2"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_13.input.f32",
+          "bytes": 448,
+          "sha256": "e568dc87520dc17aac9fa880631f7271e37cff610ef59f4846bfe3bce2af486d"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_14.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "0c3a6387e03a1fd275d9b23eb310ab15606275dd0d86ade27f4e01ac78bbc365"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_14.input.f32",
+          "bytes": 448,
+          "sha256": "f6a8d1a6530653f661e54f81566e8d2fcf5d1cab83bd72a21f466fcbcdf0e525"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_2.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "d880d622a8cffc2a91e431cdc38af313efd51c7f1acb82ee60dbb7545368cc66"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_2.input.f32",
+          "bytes": 448,
+          "sha256": "4fe59471769658241bd2521d06db59575fb9f745f1138f222e3d70e289dac402"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_3.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "03ca8b31e49b4a2724715f5fedcc8cd439f9514467970883a3bcff87c62d06f8"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_3.input.f32",
+          "bytes": 448,
+          "sha256": "f0955925d97ecd07fd4d03130ee4fc6b7ddc9b268bfcac462beec9b6a2e99607"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_4.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "96ece51184db9d98caad8fa7525df1252cbd16947acdac053948d8bfd4dc1661"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_4.input.f32",
+          "bytes": 448,
+          "sha256": "3220ac2ea13573c356be2357d1c5117d3051620900c551373e6a378a0a3558a9"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_5.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "21a25ba4e933c408c711ba5fa178300bfbc7966d1cb02c4b43417202887c542f"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_5.input.f32",
+          "bytes": 448,
+          "sha256": "f20e6c248af8654a1d8d8adfa7a663a86bf4f5f2ebe6d33c8e367ac923668409"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_6.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "96e1f9fa8822f9a129a5e25a86822cfe8d6debd960b04efc82604117ec189fff"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_6.input.f32",
+          "bytes": 448,
+          "sha256": "27926ea32a32becf7db24d1b34ee4a03c99ce897f3362800eef3a6773f369813"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_7.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "b6e6969129ebbcebdfd0b64400de3a0fc1dddb6a412f4c81df9553c5d87cd810"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_7.input.f32",
+          "bytes": 448,
+          "sha256": "10b86e825f5f86a2f802593a485659f65c46b0167a9788bebb2bdd25d81d5d3a"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_8.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "ccd5102a46fe414dce978042fe07049d6dff58c872dfe803f94995407cf2bf21"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_8.input.f32",
+          "bytes": 448,
+          "sha256": "7809ab87ee6c2ee963774d85bb8409192cdd68dc96823af2a915a4c8a738fa2f"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_9.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "5316cce93379b3350d5d3dc3f4c61c9cdf81554fbe124bf1efc40840c7df8f72"
+        },
+        {
+          "path": "runs/c-lunar/raw/lunar_time_9.input.f32",
+          "bytes": 448,
+          "sha256": "2a0173b2b9c8dd8c7c96c13d04c56a542ad2b09121dbc9d208869134e7b40550"
+        },
+        {
+          "path": "runs/c-lunar/raw/multiple.csv",
+          "bytes": 422,
+          "sha256": "a703a627846d7e57ed3a9f8502a731400db04dd6c12d19fb14ee952cf382d970"
+        },
+        {
+          "path": "runs/c-lunar/raw/vacuum.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58"
+        },
+        {
+          "path": "runs/c-lunar/raw/vacuum_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "078d06d274c0ca1178e4821b644f92f7d7b0f77d0d9031b6064b6cfd1566d3ce"
+        },
+        {
+          "path": "runs/c-lunar/raw/vacuum_48.input.f32",
+          "bytes": 112,
+          "sha256": "ded6d4f2aaed74f89f61413d1a52e0580e1f3e740fa3d197ef5e9e9dbd3b017c"
+        },
+        {
+          "path": "runs/c-lunar/raw/vacuum_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "a651a0da4c24f3e6643541b167235a7124cb3d00bd1271c9d8bb87221fdd2619"
+        }
+      ]
+    },
+    {
+      "id": "d-unified",
+      "stage": "04B",
+      "receipt": "runs/d-unified/run.json",
+      "stdout": "runs/d-unified/stdout.log",
+      "executableSha256": "6D5D06D59C3A4491BB25E4C574B4142E0D887CD9899D11FDC5283A35C4556EB8",
+      "debugErrors": 0,
+      "debugWarnings": 1,
+      "raw": [
+        {
+          "path": "runs/d-unified/raw/celestial.csv",
+          "bytes": 16892,
+          "sha256": "4a849e330b06f59d72e222c2657a6b7eebc1f679e27ab0623396020f0f2c82b2"
+        },
+        {
+          "path": "runs/d-unified/raw/deep_night.celestial.f32",
+          "bytes": 4685952,
+          "sha256": "b240af626f5261e614061a58e5ba5aeb564c3aae96c7d0ff25dee0764b8b39fe"
+        },
+        {
+          "path": "runs/d-unified/raw/deep_night.input.f32",
+          "bytes": 448,
+          "sha256": "f59229dcb5b51386cecf79c93ccbf8963ec7883f6568c11fca1a9609a8386894"
+        },
+        {
+          "path": "runs/d-unified/raw/earth_ground.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "35e443cf311e14d819ed0db6aa88c3db4c5dcda651351dfd942822713ebac150"
+        },
+        {
+          "path": "runs/d-unified/raw/earth_ground_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "ff09cf3af23eb1ab52dd57664b8f608b32765dbd1f533cfc8d74ac05a9f5438e"
+        },
+        {
+          "path": "runs/d-unified/raw/earth_ground_48.input.f32",
+          "bytes": 112,
+          "sha256": "10e73a110158289ce89d0136503dbd047fccc987a1a7dd34c40eeea013fb78a0"
+        },
+        {
+          "path": "runs/d-unified/raw/earth_ground_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "ccea3abbdfc875f01ee730b253790b724e7db12a7c658f1a2b72685bbb67ba3e"
+        },
+        {
+          "path": "runs/d-unified/raw/moonlit_twilight.celestial.f32",
+          "bytes": 4685952,
+          "sha256": "f0809f35986f35302d1cea7cde6a5640575f31e823c8793ca5a8b142eb413d86"
+        },
+        {
+          "path": "runs/d-unified/raw/moonlit_twilight.input.f32",
+          "bytes": 448,
+          "sha256": "efc5deac7770c78a16f5e3662ae6ea3fd0dc7cd2f9650933b753d9f362446975"
+        },
+        {
+          "path": "runs/d-unified/raw/multiple.csv",
+          "bytes": 422,
+          "sha256": "0b7576f8c68d6fc37e7f1a062bd1dcc442944a09010d04ad38804406006884e4"
+        },
+        {
+          "path": "runs/d-unified/raw/stars_masked_160.celestial.f32",
+          "bytes": 4685952,
+          "sha256": "4b62ec5300b6486f5be6b3be572facab9a15963f52fdcd1ce274ee555318d867"
+        },
+        {
+          "path": "runs/d-unified/raw/stars_masked_160.input.f32",
+          "bytes": 448,
+          "sha256": "fb254d5fde89c441b804b923cb51123d33b2f34a368428a892247f10fe027a73"
+        },
+        {
+          "path": "runs/d-unified/raw/stars_occulted_160.celestial.f32",
+          "bytes": 4685952,
+          "sha256": "6e15eb50116d732b1ba0830376e039de60ea1f451bd5c3e34a24d17dea2393c6"
+        },
+        {
+          "path": "runs/d-unified/raw/stars_occulted_160.input.f32",
+          "bytes": 448,
+          "sha256": "fb254d5fde89c441b804b923cb51123d33b2f34a368428a892247f10fe027a73"
+        },
+        {
+          "path": "runs/d-unified/raw/stars_seek_160.celestial.f32",
+          "bytes": 4685952,
+          "sha256": "248477be9f53b00efb3642b5e5611b87d17d5aea1e104aae74f9d3437cafe7f5"
+        },
+        {
+          "path": "runs/d-unified/raw/stars_seek_160.input.f32",
+          "bytes": 448,
+          "sha256": "fb254d5fde89c441b804b923cb51123d33b2f34a368428a892247f10fe027a73"
+        },
+        {
+          "path": "runs/d-unified/raw/stars_vacuum_160.celestial.f32",
+          "bytes": 4685952,
+          "sha256": "248477be9f53b00efb3642b5e5611b87d17d5aea1e104aae74f9d3437cafe7f5"
+        },
+        {
+          "path": "runs/d-unified/raw/stars_vacuum_160.input.f32",
+          "bytes": 448,
+          "sha256": "fb254d5fde89c441b804b923cb51123d33b2f34a368428a892247f10fe027a73"
+        },
+        {
+          "path": "runs/d-unified/raw/stars_vacuum_320.celestial.f32",
+          "bytes": 17956992,
+          "sha256": "048fbadc0e52259fa177e4509e1cd6bf21a281a1309f8842461de2c2a6c78e94"
+        },
+        {
+          "path": "runs/d-unified/raw/stars_vacuum_320.input.f32",
+          "bytes": 448,
+          "sha256": "454f84fb5fbb1dee755f5208492a43f8a7298661619ddd0923f28ff62730757f"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_1110.celestial.f32",
+          "bytes": 4685952,
+          "sha256": "ff47e42fe509cf29b74feb9be6fe2f2104ff562599a56866df88ceb0f5475bdb"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_1110.input.f32",
+          "bytes": 448,
+          "sha256": "33866447e03e4cc4b6144acfcafa398327dd42a733fb6d53ca0728ae8225e242"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_1290.celestial.f32",
+          "bytes": 4685952,
+          "sha256": "ead09744a7cdf34f9b75b5759ea6d2e1a28eda35e9911b9342b648893a97ec14"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_1290.input.f32",
+          "bytes": 448,
+          "sha256": "2872150511fbe6d994b7a0a711e75a02ab6ca2e93e6a3bf0df33a57e3b45ea25"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_1327.celestial.f32",
+          "bytes": 4685952,
+          "sha256": "50f8cc555320b5ffb6c667e22018515780d613de8f9ddf0a6048073910d60a83"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_1327.input.f32",
+          "bytes": 448,
+          "sha256": "fae312a9ca71fc6c631924a7c7d39e83aa1fb2e26705d6a590beddd411fd24b1"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_1380.celestial.f32",
+          "bytes": 4685952,
+          "sha256": "fbf24b3ea1fe6ed028c12c62da7c181bfa792b3ee4286dd6ed80591e014ba8ee"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_1380.input.f32",
+          "bytes": 448,
+          "sha256": "9e6bf9aed1699fbbc92164720f39bdac2fdbb3d47d172a2698b7e22023f96b6d"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_1440.celestial.f32",
+          "bytes": 4685952,
+          "sha256": "4b376fcda1e59864f5b21d1f41438320cdc7fc98f02717f25167a2e79f7855e1"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_1440.input.f32",
+          "bytes": 448,
+          "sha256": "f20e6c248af8654a1d8d8adfa7a663a86bf4f5f2ebe6d33c8e367ac923668409"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_1570.celestial.f32",
+          "bytes": 4685952,
+          "sha256": "9cda1e253081b0c8be9f0aa03781aabdfabeea55dd4349e703c3842df3b5750a"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_1570.input.f32",
+          "bytes": 448,
+          "sha256": "c823ee04d979bcd5668fe539ce6a485b0e040f2301f760e92b78d9b969966f20"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_1740.celestial.f32",
+          "bytes": 4685952,
+          "sha256": "6a7d797602435173b558c77d83c744f703baf7b909f152d62091214e0ef29206"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_1740.input.f32",
+          "bytes": 448,
+          "sha256": "86b4a057b2ac0c7123efdb535e1155d75923d81f1bbe7f96a884b58b1e548f75"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_1801.celestial.f32",
+          "bytes": 4685952,
+          "sha256": "ca87f005e962db16f2ef04046ebb22545e94c07f30b4858fdde673efb7bed718"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_1801.input.f32",
+          "bytes": 448,
+          "sha256": "ff6cb4ccdda7996a792feda3183b00e320541953785bb2e57d5cf34c3ce80800"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_255.celestial.f32",
+          "bytes": 4685952,
+          "sha256": "24f3c4649f04bc10c4a71547df2f4d3ddb5968801563ec07a97227a12c2d0e01"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_255.input.f32",
+          "bytes": 448,
+          "sha256": "d7d0f92eb270d55a3ca0c084fc005ef55066d6fb9df0fe8f63f2c7ab2bfedffc"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_300.celestial.f32",
+          "bytes": 4685952,
+          "sha256": "f6750ab3ef3bec9cc1fd7348c1554a2db6753050065c83e263b3ec4ab1e082d3"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_300.input.f32",
+          "bytes": 448,
+          "sha256": "eb6064453914ef49333ebb28600d37d0ed3529c41f298bccbf2a2202569ff032"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_345.celestial.f32",
+          "bytes": 4685952,
+          "sha256": "ac0a1f210ef58017190ec228161ee33af2cf13ccf7a43eac787e3b7a6796037c"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_345.input.f32",
+          "bytes": 448,
+          "sha256": "5829e26441d2ed96f1ded613263ae4b9dc575aada34c44641e1c806fa08d1617"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_361.celestial.f32",
+          "bytes": 4685952,
+          "sha256": "b957a5f461bfd401234e7853f6d511b66be3068d924ab8835e58989768a21d60"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_361.input.f32",
+          "bytes": 448,
+          "sha256": "4184efa5e8b5ef9d69248a0e636413703f649603373874e65287ab514150f896"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_397.celestial.f32",
+          "bytes": 4685952,
+          "sha256": "f30015007a4eaba4b4f411d6928e97ae6a1c964a9d9f648b3dca67717673ad9b"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_397.input.f32",
+          "bytes": 448,
+          "sha256": "a45e2d77802bd0bf57d54afb6ee889c32fe67cb1556fcdd69f240a4c5baaaea7"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_540.celestial.f32",
+          "bytes": 4685952,
+          "sha256": "382d872d293857f7f4a294bd0dcff31ed914113fd4730b93120d3ea6703a559b"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_540.input.f32",
+          "bytes": 448,
+          "sha256": "e806cb991115206c96df09859849384a8df7220a8d148681dbc9018bd03b1f5b"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_840.celestial.f32",
+          "bytes": 4685952,
+          "sha256": "9eff72a751f7c9de4bdad145bab241a70c01aa021f6b2ea1d73b30306590cd2b"
+        },
+        {
+          "path": "runs/d-unified/raw/unified_840.input.f32",
+          "bytes": 448,
+          "sha256": "9ec2006019a8a47fe75c32033a2d9d4c42b684f9d0b88e0fa82cfa016b4127a5"
+        },
+        {
+          "path": "runs/d-unified/raw/vacuum.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58"
+        },
+        {
+          "path": "runs/d-unified/raw/vacuum_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "078d06d274c0ca1178e4821b644f92f7d7b0f77d0d9031b6064b6cfd1566d3ce"
+        },
+        {
+          "path": "runs/d-unified/raw/vacuum_48.input.f32",
+          "bytes": 112,
+          "sha256": "ded6d4f2aaed74f89f61413d1a52e0580e1f3e740fa3d197ef5e9e9dbd3b017c"
+        },
+        {
+          "path": "runs/d-unified/raw/vacuum_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "a651a0da4c24f3e6643541b167235a7124cb3d00bd1271c9d8bb87221fdd2619"
+        }
+      ]
+    },
+    {
+      "id": "final-a",
+      "stage": "regression",
+      "receipt": "runs/final-a/run.json",
+      "stdout": "runs/final-a/stdout.log",
+      "executableSha256": "6D5D06D59C3A4491BB25E4C574B4142E0D887CD9899D11FDC5283A35C4556EB8",
+      "debugErrors": 0,
+      "debugWarnings": 1,
+      "raw": [
+        {
+          "path": "runs/final-a/raw/absorption.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "994890727322d73d6f53022cdc76106bc0ce90614cf8907534d91d6003316ed5"
+        },
+        {
+          "path": "runs/final-a/raw/absorption_24.diag.f32",
+          "bytes": 18432,
+          "sha256": "e1741c6b038ca59b2b71a01e33473cf1f2574b036051dd8b6d020f88a4d96e4d"
+        },
+        {
+          "path": "runs/final-a/raw/absorption_24.input.f32",
+          "bytes": 112,
+          "sha256": "5763f86fb43e83f2b8f43fee36b20b36ad70428368081da213232d33ff95424d"
+        },
+        {
+          "path": "runs/final-a/raw/absorption_24.ms.rgba32f",
+          "bytes": 4608,
+          "sha256": "4dab36c2bcb9c76e913c50da4289339e2ecbba198954f28c0ea548853eca7c4d"
+        },
+        {
+          "path": "runs/final-a/raw/absorption_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "2bac7c566bc239acd5977a3f433bfa90e393fad05976a9c7798ccfee3f804963"
+        },
+        {
+          "path": "runs/final-a/raw/absorption_48.input.f32",
+          "bytes": 112,
+          "sha256": "5763f86fb43e83f2b8f43fee36b20b36ad70428368081da213232d33ff95424d"
+        },
+        {
+          "path": "runs/final-a/raw/absorption_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "a651a0da4c24f3e6643541b167235a7124cb3d00bd1271c9d8bb87221fdd2619"
+        },
+        {
+          "path": "runs/final-a/raw/aerosol3.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "9acbebd3caa13c307536242427a572d39f720606857a30eddb67f11507867202"
+        },
+        {
+          "path": "runs/final-a/raw/aerosol3_24.diag.f32",
+          "bytes": 18432,
+          "sha256": "6c9f0bd4e279e706a11374464ba7449b014a0bc7da1cd3c520c6d612c0bf67df"
+        },
+        {
+          "path": "runs/final-a/raw/aerosol3_24.input.f32",
+          "bytes": 112,
+          "sha256": "f4a23b8a044bad06fa7f546abdcd4e9f64823f7b4eb93aa83737270cad13056f"
+        },
+        {
+          "path": "runs/final-a/raw/aerosol3_24.ms.rgba32f",
+          "bytes": 4608,
+          "sha256": "9cd793bf11635bb2ff38efa02547535be743770035d78af5579727506ff45a06"
+        },
+        {
+          "path": "runs/final-a/raw/aerosol3_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "51be568fc192871441141bfd327fc0493d9f31e341a71eb484bd86c5a0a7c7d9"
+        },
+        {
+          "path": "runs/final-a/raw/aerosol3_48.input.f32",
+          "bytes": 112,
+          "sha256": "f4a23b8a044bad06fa7f546abdcd4e9f64823f7b4eb93aa83737270cad13056f"
+        },
+        {
+          "path": "runs/final-a/raw/aerosol3_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "5f08159a7de358aff5b12fd76a0e43789eac1440c84043da1587b529c75ecd92"
+        },
+        {
+          "path": "runs/final-a/raw/earth_black.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "35e443cf311e14d819ed0db6aa88c3db4c5dcda651351dfd942822713ebac150"
+        },
+        {
+          "path": "runs/final-a/raw/earth_black_24.diag.f32",
+          "bytes": 18432,
+          "sha256": "c8be321c3ffc2d4ef587a7070f23430a2e08fdf28e835a067d702af039854e12"
+        },
+        {
+          "path": "runs/final-a/raw/earth_black_24.input.f32",
+          "bytes": 112,
+          "sha256": "10e73a110158289ce89d0136503dbd047fccc987a1a7dd34c40eeea013fb78a0"
+        },
+        {
+          "path": "runs/final-a/raw/earth_black_24.ms.rgba32f",
+          "bytes": 4608,
+          "sha256": "b6ca6ae438acbd8c46bcf6dc0458867d9683f22106bdc7a2c658940b701ab4a8"
+        },
+        {
+          "path": "runs/final-a/raw/earth_black_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "d7d8bcd6254ed79709195562ee6e65d5629c83b92975e97ca8709a5f9b56133d"
+        },
+        {
+          "path": "runs/final-a/raw/earth_black_48.input.f32",
+          "bytes": 112,
+          "sha256": "10e73a110158289ce89d0136503dbd047fccc987a1a7dd34c40eeea013fb78a0"
+        },
+        {
+          "path": "runs/final-a/raw/earth_black_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "b876a29d3a4d870483e4b2098655d0ca4686af7e8487619648e7fed3b27b07bc"
+        },
+        {
+          "path": "runs/final-a/raw/earth_ground.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "35e443cf311e14d819ed0db6aa88c3db4c5dcda651351dfd942822713ebac150"
+        },
+        {
+          "path": "runs/final-a/raw/earth_ground_24.diag.f32",
+          "bytes": 18432,
+          "sha256": "664a6bf0a4f9ebc2e7768f1c02725762bd44860a115d76898f96d4f637269641"
+        },
+        {
+          "path": "runs/final-a/raw/earth_ground_24.input.f32",
+          "bytes": 112,
+          "sha256": "10e73a110158289ce89d0136503dbd047fccc987a1a7dd34c40eeea013fb78a0"
+        },
+        {
+          "path": "runs/final-a/raw/earth_ground_24.ms.rgba32f",
+          "bytes": 4608,
+          "sha256": "f6dc01cfc1656fbcb843cc7170711e8ad07c3d289906f1f1af1dbc4835a75549"
+        },
+        {
+          "path": "runs/final-a/raw/earth_ground_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "ff09cf3af23eb1ab52dd57664b8f608b32765dbd1f533cfc8d74ac05a9f5438e"
+        },
+        {
+          "path": "runs/final-a/raw/earth_ground_48.input.f32",
+          "bytes": 112,
+          "sha256": "10e73a110158289ce89d0136503dbd047fccc987a1a7dd34c40eeea013fb78a0"
+        },
+        {
+          "path": "runs/final-a/raw/earth_ground_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "ccea3abbdfc875f01ee730b253790b724e7db12a7c658f1a2b72685bbb67ba3e"
+        },
+        {
+          "path": "runs/final-a/raw/multiple.csv",
+          "bytes": 2821,
+          "sha256": "94cd6d50854425ae1356ee98722f11734a1e4c102f353f9eb5d8629d68da5e70"
+        },
+        {
+          "path": "runs/final-a/raw/rayleigh.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "48068d139679b9a03be853486223d73c2a9757ce5a445c16bceeae74eca5c11b"
+        },
+        {
+          "path": "runs/final-a/raw/rayleigh_24.diag.f32",
+          "bytes": 18432,
+          "sha256": "53f5868347769092eb1b774efe5e584ed71a2605f73b66234580b931b6f1782f"
+        },
+        {
+          "path": "runs/final-a/raw/rayleigh_24.input.f32",
+          "bytes": 112,
+          "sha256": "89b2653fefe02981f027e87f14a7fbda72cfc5662f2c85534a2d1f83a3945c95"
+        },
+        {
+          "path": "runs/final-a/raw/rayleigh_24.ms.rgba32f",
+          "bytes": 4608,
+          "sha256": "c309cf820e79a443b7304618c3edb37a4ea08f0d08c36ea1af2414c15f1c1dc8"
+        },
+        {
+          "path": "runs/final-a/raw/rayleigh_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "00774b91a1c06e3ed91bcb93a094478ccf73b576a4b4d60bb6487d63c64df0ec"
+        },
+        {
+          "path": "runs/final-a/raw/rayleigh_48.input.f32",
+          "bytes": 112,
+          "sha256": "89b2653fefe02981f027e87f14a7fbda72cfc5662f2c85534a2d1f83a3945c95"
+        },
+        {
+          "path": "runs/final-a/raw/rayleigh_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "61878a4ea2ff89cff444bc330a16bdba81e225b4afb61c9c5b18f4e521b46045"
+        },
+        {
+          "path": "runs/final-a/raw/thick.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "9381a043356ea912d01ca3ae6a236c38086136f2aa8741ab430fa641dbe5c683"
+        },
+        {
+          "path": "runs/final-a/raw/thick_24.diag.f32",
+          "bytes": 18432,
+          "sha256": "8f69bbbbe64f3f9905bbaf1cc7f1b2c608e863420c2cad3096e05126be5b180c"
+        },
+        {
+          "path": "runs/final-a/raw/thick_24.input.f32",
+          "bytes": 112,
+          "sha256": "d72f1798e96ff0dd31fb60e4538614278438c9968b9a4b07614c13c66aa36096"
+        },
+        {
+          "path": "runs/final-a/raw/thick_24.ms.rgba32f",
+          "bytes": 4608,
+          "sha256": "653c8f9a524c12eb8ab6f90ff59252a5c01a5683f35623dfbdffde31aee1cd7d"
+        },
+        {
+          "path": "runs/final-a/raw/thick_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "f63f91e7856c30feb4e3bf6707f2ba263ef5facb69b1f8458db1ae2a625cf486"
+        },
+        {
+          "path": "runs/final-a/raw/thick_48.input.f32",
+          "bytes": 112,
+          "sha256": "d72f1798e96ff0dd31fb60e4538614278438c9968b9a4b07614c13c66aa36096"
+        },
+        {
+          "path": "runs/final-a/raw/thick_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "f4cbb37d1a62c80f25c9f366b426bc46718cfe7e91e28666b6ec539aaba3dc7f"
+        },
+        {
+          "path": "runs/final-a/raw/vacuum.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58"
+        },
+        {
+          "path": "runs/final-a/raw/vacuum_24.diag.f32",
+          "bytes": 18432,
+          "sha256": "1dcb7fce89c6d5a9dfe58daac4c93b9404b915dbbd52d27167484ea6bdb40c40"
+        },
+        {
+          "path": "runs/final-a/raw/vacuum_24.input.f32",
+          "bytes": 112,
+          "sha256": "ded6d4f2aaed74f89f61413d1a52e0580e1f3e740fa3d197ef5e9e9dbd3b017c"
+        },
+        {
+          "path": "runs/final-a/raw/vacuum_24.ms.rgba32f",
+          "bytes": 4608,
+          "sha256": "4dab36c2bcb9c76e913c50da4289339e2ecbba198954f28c0ea548853eca7c4d"
+        },
+        {
+          "path": "runs/final-a/raw/vacuum_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "078d06d274c0ca1178e4821b644f92f7d7b0f77d0d9031b6064b6cfd1566d3ce"
+        },
+        {
+          "path": "runs/final-a/raw/vacuum_48.input.f32",
+          "bytes": 112,
+          "sha256": "ded6d4f2aaed74f89f61413d1a52e0580e1f3e740fa3d197ef5e9e9dbd3b017c"
+        },
+        {
+          "path": "runs/final-a/raw/vacuum_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "a651a0da4c24f3e6643541b167235a7124cb3d00bd1271c9d8bb87221fdd2619"
+        },
+        {
+          "path": "runs/final-a/raw/vacuum_mirror_limit.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58"
+        },
+        {
+          "path": "runs/final-a/raw/vacuum_mirror_limit_24.diag.f32",
+          "bytes": 18432,
+          "sha256": "321e5e13fb000bf518a073fb60a5d64e14c255989ed23ad3e21a7b2953c857c8"
+        },
+        {
+          "path": "runs/final-a/raw/vacuum_mirror_limit_24.input.f32",
+          "bytes": 112,
+          "sha256": "ded6d4f2aaed74f89f61413d1a52e0580e1f3e740fa3d197ef5e9e9dbd3b017c"
+        },
+        {
+          "path": "runs/final-a/raw/vacuum_mirror_limit_24.ms.rgba32f",
+          "bytes": 4608,
+          "sha256": "b9b2147887c658cffc3d3c13cb24cf429525b49948039e4dae6c810d220f7d1b"
+        },
+        {
+          "path": "runs/final-a/raw/vacuum_mirror_limit_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "4d7c985869629a0b5b8abb9d70dd6fa22b1e285c48ae2e3d07cd4bfad358e9c3"
+        },
+        {
+          "path": "runs/final-a/raw/vacuum_mirror_limit_48.input.f32",
+          "bytes": 112,
+          "sha256": "ded6d4f2aaed74f89f61413d1a52e0580e1f3e740fa3d197ef5e9e9dbd3b017c"
+        },
+        {
+          "path": "runs/final-a/raw/vacuum_mirror_limit_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "2bf97f0032785b4a9f04625153ea9c2bef2e1bfd1f4bd77f19df0410df6af6df"
+        },
+        {
+          "path": "runs/final-a/raw/zero_irradiance.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "35e443cf311e14d819ed0db6aa88c3db4c5dcda651351dfd942822713ebac150"
+        },
+        {
+          "path": "runs/final-a/raw/zero_irradiance_24.diag.f32",
+          "bytes": 18432,
+          "sha256": "147b7bdb273030de0f713b467f0d5ae3ee4dd4805366bf3febe6eee171753a51"
+        },
+        {
+          "path": "runs/final-a/raw/zero_irradiance_24.input.f32",
+          "bytes": 112,
+          "sha256": "a45721e3277a9d574231d3c1c3304398859feef8dedbcf454d632f5d8712f69d"
+        },
+        {
+          "path": "runs/final-a/raw/zero_irradiance_24.ms.rgba32f",
+          "bytes": 4608,
+          "sha256": "f6dc01cfc1656fbcb843cc7170711e8ad07c3d289906f1f1af1dbc4835a75549"
+        },
+        {
+          "path": "runs/final-a/raw/zero_irradiance_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "67586826b8c6f7c77bf995bc434638374d2deb484c423c7b6463a7ad4903a7ee"
+        },
+        {
+          "path": "runs/final-a/raw/zero_irradiance_48.input.f32",
+          "bytes": 112,
+          "sha256": "a45721e3277a9d574231d3c1c3304398859feef8dedbcf454d632f5d8712f69d"
+        },
+        {
+          "path": "runs/final-a/raw/zero_irradiance_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "ccea3abbdfc875f01ee730b253790b724e7db12a7c658f1a2b72685bbb67ba3e"
+        }
+      ]
+    },
+    {
+      "id": "final-b",
+      "stage": "regression",
+      "receipt": "runs/final-b/run.json",
+      "stdout": "runs/final-b/stdout.log",
+      "executableSha256": "6D5D06D59C3A4491BB25E4C574B4142E0D887CD9899D11FDC5283A35C4556EB8",
+      "debugErrors": 0,
+      "debugWarnings": 1,
+      "raw": [
+        {
+          "path": "runs/final-b/raw/aerosol3.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "9acbebd3caa13c307536242427a572d39f720606857a30eddb67f11507867202"
+        },
+        {
+          "path": "runs/final-b/raw/aerosol3_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "51be568fc192871441141bfd327fc0493d9f31e341a71eb484bd86c5a0a7c7d9"
+        },
+        {
+          "path": "runs/final-b/raw/aerosol3_48.input.f32",
+          "bytes": 112,
+          "sha256": "f4a23b8a044bad06fa7f546abdcd4e9f64823f7b4eb93aa83737270cad13056f"
+        },
+        {
+          "path": "runs/final-b/raw/aerosol3_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "5f08159a7de358aff5b12fd76a0e43789eac1440c84043da1587b529c75ecd92"
+        },
+        {
+          "path": "runs/final-b/raw/aerosol_192.input.f32",
+          "bytes": 112,
+          "sha256": "50c607b1827f919e248aed94d490391881575e66a1dfdc8e47fd092969195f1f"
+        },
+        {
+          "path": "runs/final-b/raw/aerosol_192.rays.f32",
+          "bytes": 1477120,
+          "sha256": "52487b05f28fb1c8afe17f983a2fea4f0a2e362d854e144514c9766f71298b74"
+        },
+        {
+          "path": "runs/final-b/raw/aerosol_192.sky.rgba32f",
+          "bytes": 3145728,
+          "sha256": "a0f8a717e08938be3e519ef3c8464291818fb4b9dbb0550f65b6edfee65a3574"
+        },
+        {
+          "path": "runs/final-b/raw/aerosol_96.input.f32",
+          "bytes": 112,
+          "sha256": "50c607b1827f919e248aed94d490391881575e66a1dfdc8e47fd092969195f1f"
+        },
+        {
+          "path": "runs/final-b/raw/aerosol_96.rays.f32",
+          "bytes": 1477120,
+          "sha256": "b97472efee5d0d3b5bcf5a58ebc5add1f9f5de3d70167a9eb75582783e2809ac"
+        },
+        {
+          "path": "runs/final-b/raw/aerosol_96.sky.rgba32f",
+          "bytes": 786432,
+          "sha256": "63da1f93f0a04d17bb5017f90fa51b21f04f64c090a63ac97596e41a0a5d18ff"
+        },
+        {
+          "path": "runs/final-b/raw/day_192.input.f32",
+          "bytes": 112,
+          "sha256": "b4a2360cfcad0369ee4336a7b98668312d0be7a5cafd2d0fa5010d646975d22b"
+        },
+        {
+          "path": "runs/final-b/raw/day_192.rays.f32",
+          "bytes": 1477120,
+          "sha256": "42e2e09bbb925e8df102fdfe5df9a69597fce6953660e3dc158a3c0f4bb342b4"
+        },
+        {
+          "path": "runs/final-b/raw/day_192.sky.rgba32f",
+          "bytes": 3145728,
+          "sha256": "148ece3eceb125895c74630831515f717c4ff90eb7bb88b53037855b0d253741"
+        },
+        {
+          "path": "runs/final-b/raw/day_96.input.f32",
+          "bytes": 112,
+          "sha256": "b4a2360cfcad0369ee4336a7b98668312d0be7a5cafd2d0fa5010d646975d22b"
+        },
+        {
+          "path": "runs/final-b/raw/day_96.rays.f32",
+          "bytes": 1477120,
+          "sha256": "965a2e44d71b335032fb77e7350c66065d6c941eef87fd149841cdf3483c023a"
+        },
+        {
+          "path": "runs/final-b/raw/day_96.sky.rgba32f",
+          "bytes": 786432,
+          "sha256": "fe15f53acaba8fcd947b6347883a56403336482bff7a28b77017ac59b6090ce0"
+        },
+        {
+          "path": "runs/final-b/raw/earth_ground.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "35e443cf311e14d819ed0db6aa88c3db4c5dcda651351dfd942822713ebac150"
+        },
+        {
+          "path": "runs/final-b/raw/earth_ground_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "ff09cf3af23eb1ab52dd57664b8f608b32765dbd1f533cfc8d74ac05a9f5438e"
+        },
+        {
+          "path": "runs/final-b/raw/earth_ground_48.input.f32",
+          "bytes": 112,
+          "sha256": "10e73a110158289ce89d0136503dbd047fccc987a1a7dd34c40eeea013fb78a0"
+        },
+        {
+          "path": "runs/final-b/raw/earth_ground_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "ccea3abbdfc875f01ee730b253790b724e7db12a7c658f1a2b72685bbb67ba3e"
+        },
+        {
+          "path": "runs/final-b/raw/high_192.input.f32",
+          "bytes": 112,
+          "sha256": "684981a6504d0a1c4e35a51a917fea73724467cf2ba8f94ccf5edb22a37027a6"
+        },
+        {
+          "path": "runs/final-b/raw/high_192.rays.f32",
+          "bytes": 1477120,
+          "sha256": "212ceee92e6ba149efa0760aa3548fe3bae1275843b819170591e7498c2883fc"
+        },
+        {
+          "path": "runs/final-b/raw/high_192.sky.rgba32f",
+          "bytes": 3145728,
+          "sha256": "3cc7da309f9038b05c6d57f59d1ba7ce233d4d7e5187a28fa3772d313f028415"
+        },
+        {
+          "path": "runs/final-b/raw/high_96.input.f32",
+          "bytes": 112,
+          "sha256": "684981a6504d0a1c4e35a51a917fea73724467cf2ba8f94ccf5edb22a37027a6"
+        },
+        {
+          "path": "runs/final-b/raw/high_96.rays.f32",
+          "bytes": 1477120,
+          "sha256": "b48acd468e3412697ce32399b9316ed4b807532266a725504bdf0c5e6d5d2562"
+        },
+        {
+          "path": "runs/final-b/raw/high_96.sky.rgba32f",
+          "bytes": 786432,
+          "sha256": "6ec59e01e8ff08b76eebd88ddd81bbdd289be6e76c3a2f15d81c38008474254d"
+        },
+        {
+          "path": "runs/final-b/raw/multiple.csv",
+          "bytes": 426,
+          "sha256": "68847ed6c82c85ae8adc1fd9bbe3b8ac334d6d399f0adbe47213b82314837156"
+        },
+        {
+          "path": "runs/final-b/raw/sky.csv",
+          "bytes": 3045,
+          "sha256": "237937fc13e4d9f0b5059e3a7f6e384b3e5b8443dc060749d9bc5ee42e4b1dcb"
+        },
+        {
+          "path": "runs/final-b/raw/sunset_192.input.f32",
+          "bytes": 112,
+          "sha256": "5cb6c59c1ce16c0a54d092e12e15d6d5f91a1872638baf8f6e8f3d933eb7c0e5"
+        },
+        {
+          "path": "runs/final-b/raw/sunset_192.rays.f32",
+          "bytes": 1477120,
+          "sha256": "859839493e131fd8815916048cef084c35c3a0d73cdf3dd064e835456ca35f0b"
+        },
+        {
+          "path": "runs/final-b/raw/sunset_192.sky.rgba32f",
+          "bytes": 3145728,
+          "sha256": "7d42f8e870b16f202e29beaeeacd2707b22c3a4e9e75c2c6caf2ecc0574b6498"
+        },
+        {
+          "path": "runs/final-b/raw/sunset_96.input.f32",
+          "bytes": 112,
+          "sha256": "5cb6c59c1ce16c0a54d092e12e15d6d5f91a1872638baf8f6e8f3d933eb7c0e5"
+        },
+        {
+          "path": "runs/final-b/raw/sunset_96.rays.f32",
+          "bytes": 1477120,
+          "sha256": "a8fb63badd91ff0f112c81553c95a0ac93dded1462d5993320597095470bc8b9"
+        },
+        {
+          "path": "runs/final-b/raw/sunset_96.sky.rgba32f",
+          "bytes": 786432,
+          "sha256": "6ffda79206515e8d86c4327e9533b2f30b2fb25a7c5ebbac3c82fbd75fded0e5"
+        },
+        {
+          "path": "runs/final-b/raw/twilight_192.input.f32",
+          "bytes": 112,
+          "sha256": "a70cee3f6b7444da491f0b898ef70e96b4be4229f54db39b9ddcb6e99e93eb74"
+        },
+        {
+          "path": "runs/final-b/raw/twilight_192.rays.f32",
+          "bytes": 1477120,
+          "sha256": "4c7280b00eb0d94715b17ceb01c417ea44678160d125ffe907347b61c890af2b"
+        },
+        {
+          "path": "runs/final-b/raw/twilight_192.sky.rgba32f",
+          "bytes": 3145728,
+          "sha256": "033ae411c004e171926142780b640b9bf4e9b8480a5d609228586464ad193580"
+        },
+        {
+          "path": "runs/final-b/raw/twilight_96.input.f32",
+          "bytes": 112,
+          "sha256": "a70cee3f6b7444da491f0b898ef70e96b4be4229f54db39b9ddcb6e99e93eb74"
+        },
+        {
+          "path": "runs/final-b/raw/twilight_96.rays.f32",
+          "bytes": 1477120,
+          "sha256": "8909d248e62a2cf68cef4965f64f837c1bed49cbaaa79b009bd142adb67b105c"
+        },
+        {
+          "path": "runs/final-b/raw/twilight_96.sky.rgba32f",
+          "bytes": 786432,
+          "sha256": "6cf360c56e6a9a557593d873127fd86d4292d6b26039525d895dbee649ada023"
+        },
+        {
+          "path": "runs/final-b/raw/twilight_step_height_192.input.f32",
+          "bytes": 112,
+          "sha256": "5d4bbfc8b09ec113ceaf3b1096976378dfe5d5f63f642d8f52c62f6e9d931e5f"
+        },
+        {
+          "path": "runs/final-b/raw/twilight_step_height_192.rays.f32",
+          "bytes": 1477120,
+          "sha256": "fe768026fce704859911154c7813f6ff0052cfb41519a034b44897f2daf91230"
+        },
+        {
+          "path": "runs/final-b/raw/twilight_step_height_192.sky.rgba32f",
+          "bytes": 3145728,
+          "sha256": "470b1ebc5830f884422a6fe6d4650fb4329bf78a9a3ee4c73c84eb2a290211a2"
+        },
+        {
+          "path": "runs/final-b/raw/twilight_step_height_96.input.f32",
+          "bytes": 112,
+          "sha256": "5d4bbfc8b09ec113ceaf3b1096976378dfe5d5f63f642d8f52c62f6e9d931e5f"
+        },
+        {
+          "path": "runs/final-b/raw/twilight_step_height_96.rays.f32",
+          "bytes": 1477120,
+          "sha256": "86444bca646e0796406256f0ef91cbd1ab9a93e31a3c50a19ac7a9cb71865a70"
+        },
+        {
+          "path": "runs/final-b/raw/twilight_step_height_96.sky.rgba32f",
+          "bytes": 786432,
+          "sha256": "4206ed55f6d85a44c9edf7fda8a0ac0e3f82f8b5cc9fb45069e755ad8186dc6e"
+        },
+        {
+          "path": "runs/final-b/raw/twilight_step_sun_192.input.f32",
+          "bytes": 112,
+          "sha256": "a9fb5f68b2d2d3a2027b758ea5550f420f167945b728cc8e3e5942741992f46a"
+        },
+        {
+          "path": "runs/final-b/raw/twilight_step_sun_192.rays.f32",
+          "bytes": 1477120,
+          "sha256": "190ed05da20a1fbc1c1856eebf184bfc0297b4c71e4a68ff3bb62e77a46c2fec"
+        },
+        {
+          "path": "runs/final-b/raw/twilight_step_sun_192.sky.rgba32f",
+          "bytes": 3145728,
+          "sha256": "ccd5e919b922267d26293ca9ade4e185b8a45664ae67a3a4e407356a3ef52ae3"
+        },
+        {
+          "path": "runs/final-b/raw/twilight_step_sun_96.input.f32",
+          "bytes": 112,
+          "sha256": "a9fb5f68b2d2d3a2027b758ea5550f420f167945b728cc8e3e5942741992f46a"
+        },
+        {
+          "path": "runs/final-b/raw/twilight_step_sun_96.rays.f32",
+          "bytes": 1477120,
+          "sha256": "80d63ab4eb9da9a2f64a06272ab34995a3bf9f04621025c020cd1dd46f308963"
+        },
+        {
+          "path": "runs/final-b/raw/twilight_step_sun_96.sky.rgba32f",
+          "bytes": 786432,
+          "sha256": "b8d7e41b1b408348aa6d97732d6fa2c19a126cb635d91b80949e994210e010a8"
+        }
+      ]
+    },
+    {
+      "id": "final-c",
+      "stage": "regression",
+      "receipt": "runs/final-c/run.json",
+      "stdout": "runs/final-c/stdout.log",
+      "executableSha256": "6D5D06D59C3A4491BB25E4C574B4142E0D887CD9899D11FDC5283A35C4556EB8",
+      "debugErrors": 0,
+      "debugWarnings": 1,
+      "raw": [
+        {
+          "path": "runs/final-c/raw/ap.csv",
+          "bytes": 1657,
+          "sha256": "a423b3323dca3e81486f58aadd6b3a54b639dbacef82b2f440048233e40ef3da"
+        },
+        {
+          "path": "runs/final-c/raw/dense.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "a771db6e71e3f9e22a742ecd39b6fb1b98cee053adb2e09a0bf4cc35a6e7c368"
+        },
+        {
+          "path": "runs/final-c/raw/dense_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "8c628a0c7e73ff1786cc443b5640850abb3ef2180683cc8eddc162820bd181c7"
+        },
+        {
+          "path": "runs/final-c/raw/dense_48.input.f32",
+          "bytes": 112,
+          "sha256": "8f3667a1e9b0ef8ca4c4c76dec1096e8b947254d4513693e6a700578c8374f56"
+        },
+        {
+          "path": "runs/final-c/raw/dense_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "a651a0da4c24f3e6643541b167235a7124cb3d00bd1271c9d8bb87221fdd2619"
+        },
+        {
+          "path": "runs/final-c/raw/dense_clear.ap-inputs.f32",
+          "bytes": 1232,
+          "sha256": "d5313f3fbfa07f7ae326dbb16dacb71be01cd603583f7f234e561539dc7258fd"
+        },
+        {
+          "path": "runs/final-c/raw/dense_clear.ap-rays.f32",
+          "bytes": 590592,
+          "sha256": "1230b6b9164bf55deee8032e97897d93a91d2e9b24fe53c30a76117772dc3619"
+        },
+        {
+          "path": "runs/final-c/raw/dense_clear.ap.rgba32f",
+          "bytes": 49920,
+          "sha256": "2f7dc1563d8df773e23db872f5131d95494918d97c3e2357b1721f3ef91e3c8a"
+        },
+        {
+          "path": "runs/final-c/raw/dense_fog.ap-inputs.f32",
+          "bytes": 1232,
+          "sha256": "d5313f3fbfa07f7ae326dbb16dacb71be01cd603583f7f234e561539dc7258fd"
+        },
+        {
+          "path": "runs/final-c/raw/dense_fog.ap-rays.f32",
+          "bytes": 590592,
+          "sha256": "113fb3e7096945c4371e335fc44cb0d2238bdd6968a0e88b8d951f9218a7d59a"
+        },
+        {
+          "path": "runs/final-c/raw/dense_fog.ap.rgba32f",
+          "bytes": 49920,
+          "sha256": "d00fc4125142fc58717070b0b55a9f35c317ff33cf07c24a56c45333f109d51c"
+        },
+        {
+          "path": "runs/final-c/raw/earth_ground.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "35e443cf311e14d819ed0db6aa88c3db4c5dcda651351dfd942822713ebac150"
+        },
+        {
+          "path": "runs/final-c/raw/earth_ground_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "ff09cf3af23eb1ab52dd57664b8f608b32765dbd1f533cfc8d74ac05a9f5438e"
+        },
+        {
+          "path": "runs/final-c/raw/earth_ground_48.input.f32",
+          "bytes": 112,
+          "sha256": "10e73a110158289ce89d0136503dbd047fccc987a1a7dd34c40eeea013fb78a0"
+        },
+        {
+          "path": "runs/final-c/raw/earth_ground_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "ccea3abbdfc875f01ee730b253790b724e7db12a7c658f1a2b72685bbb67ba3e"
+        },
+        {
+          "path": "runs/final-c/raw/earth_ground_clear.ap-inputs.f32",
+          "bytes": 1232,
+          "sha256": "507d80a9b5494933b92333a64caad5c5dbab4f9fb6286887bd649e5ad59180fb"
+        },
+        {
+          "path": "runs/final-c/raw/earth_ground_clear.ap-rays.f32",
+          "bytes": 590592,
+          "sha256": "518a042c91b72e2f3bd536fd9dfdfcb0e3eedfb20a5be0dd8f72f8e7d7318ae9"
+        },
+        {
+          "path": "runs/final-c/raw/earth_ground_clear.ap.rgba32f",
+          "bytes": 49920,
+          "sha256": "55a309fd72e7a0197bc5a2f51c6d3dae694c1b90ed3c372a66f92389c72d89b8"
+        },
+        {
+          "path": "runs/final-c/raw/earth_ground_fog.ap-inputs.f32",
+          "bytes": 1232,
+          "sha256": "507d80a9b5494933b92333a64caad5c5dbab4f9fb6286887bd649e5ad59180fb"
+        },
+        {
+          "path": "runs/final-c/raw/earth_ground_fog.ap-rays.f32",
+          "bytes": 590592,
+          "sha256": "bb2df889ff5d8b7d7210d2eced2847626ed922350db9fae9d46c344a82d342ba"
+        },
+        {
+          "path": "runs/final-c/raw/earth_ground_fog.ap.rgba32f",
+          "bytes": 49920,
+          "sha256": "967864b026b437b01fbca3a6b31c5152f2230819be932d0d0d3fe87b4c5ff766"
+        },
+        {
+          "path": "runs/final-c/raw/multiple.csv",
+          "bytes": 566,
+          "sha256": "1c286b395070728ee088e9b38a46b2c1ffdd28f6c8ab21a87105a5784a9dfba0"
+        },
+        {
+          "path": "runs/final-c/raw/vacuum.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58"
+        },
+        {
+          "path": "runs/final-c/raw/vacuum_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "078d06d274c0ca1178e4821b644f92f7d7b0f77d0d9031b6064b6cfd1566d3ce"
+        },
+        {
+          "path": "runs/final-c/raw/vacuum_48.input.f32",
+          "bytes": 112,
+          "sha256": "ded6d4f2aaed74f89f61413d1a52e0580e1f3e740fa3d197ef5e9e9dbd3b017c"
+        },
+        {
+          "path": "runs/final-c/raw/vacuum_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "a651a0da4c24f3e6643541b167235a7124cb3d00bd1271c9d8bb87221fdd2619"
+        },
+        {
+          "path": "runs/final-c/raw/vacuum_clear.ap-inputs.f32",
+          "bytes": 1232,
+          "sha256": "933679bb3fea1e70e8f9733aaa0f152a1c2b413c29a47cf88269baa4fcd15111"
+        },
+        {
+          "path": "runs/final-c/raw/vacuum_clear.ap-rays.f32",
+          "bytes": 590592,
+          "sha256": "05305fe5bf716d8acf4db31d352c5652b6b2e4f522084fcf5bc60d1f4ba50f20"
+        },
+        {
+          "path": "runs/final-c/raw/vacuum_clear.ap.rgba32f",
+          "bytes": 49920,
+          "sha256": "acdedd05fd0f7c87444ab28e4f9e23bf6f6eb45129134baef36b8a6d9dd0f0fc"
+        },
+        {
+          "path": "runs/final-c/raw/vacuum_fog.ap-inputs.f32",
+          "bytes": 1232,
+          "sha256": "933679bb3fea1e70e8f9733aaa0f152a1c2b413c29a47cf88269baa4fcd15111"
+        },
+        {
+          "path": "runs/final-c/raw/vacuum_fog.ap-rays.f32",
+          "bytes": 590592,
+          "sha256": "ba1bd67484f8f3f9d398eaf76c623da84d347fd391b388f8911b2235122c7a7f"
+        },
+        {
+          "path": "runs/final-c/raw/vacuum_fog.ap.rgba32f",
+          "bytes": 49920,
+          "sha256": "e27b40f5d0b1f71fc2bf2cd8271538796fc3db6ba0a7a9f2e78283cdba945860"
+        }
+      ]
+    },
+    {
+      "id": "final-twilight",
+      "stage": "regression",
+      "receipt": "runs/final-twilight/run.json",
+      "stdout": "runs/final-twilight/stdout.log",
+      "executableSha256": "6D5D06D59C3A4491BB25E4C574B4142E0D887CD9899D11FDC5283A35C4556EB8",
+      "debugErrors": 0,
+      "debugWarnings": 1,
+      "raw": [
+        {
+          "path": "runs/final-twilight/raw/earth_ground.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "35e443cf311e14d819ed0db6aa88c3db4c5dcda651351dfd942822713ebac150"
+        },
+        {
+          "path": "runs/final-twilight/raw/earth_ground_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "ff09cf3af23eb1ab52dd57664b8f608b32765dbd1f533cfc8d74ac05a9f5438e"
+        },
+        {
+          "path": "runs/final-twilight/raw/earth_ground_48.input.f32",
+          "bytes": 112,
+          "sha256": "10e73a110158289ce89d0136503dbd047fccc987a1a7dd34c40eeea013fb78a0"
+        },
+        {
+          "path": "runs/final-twilight/raw/earth_ground_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "ccea3abbdfc875f01ee730b253790b724e7db12a7c658f1a2b72685bbb67ba3e"
+        },
+        {
+          "path": "runs/final-twilight/raw/multiple.csv",
+          "bytes": 277,
+          "sha256": "4867aad5f38b286d36bbdde8603c7feaad13ca1d383409bea64a1b9dbca3d897"
+        },
+        {
+          "path": "runs/final-twilight/raw/twilight-inputs.f32",
+          "bytes": 4704,
+          "sha256": "0b3cb8d289df8f1cfd63325cdb786a70366457e73b838f3d91dcfe1a6dc99671"
+        },
+        {
+          "path": "runs/final-twilight/raw/twilight-rays.f32",
+          "bytes": 21504,
+          "sha256": "cfa2d28f737863badb0d2625c4eadfbad69ee3f2daa2925a75a78d6b471d3db7"
+        },
+        {
+          "path": "runs/final-twilight/raw/twilight-timestamps.csv",
+          "bytes": 572,
+          "sha256": "a1de208f1a2b052955286f2ca6a2c5f16084988dd552e0556c66667cff7532ce"
+        }
+      ]
+    },
+    {
+      "id": "final-solar",
+      "stage": "regression",
+      "receipt": "runs/final-solar/run.json",
+      "stdout": "runs/final-solar/stdout.log",
+      "executableSha256": "6D5D06D59C3A4491BB25E4C574B4142E0D887CD9899D11FDC5283A35C4556EB8",
+      "debugErrors": 0,
+      "debugWarnings": 1,
+      "raw": [
+        {
+          "path": "runs/final-solar/raw/celestial.csv",
+          "bytes": 12826,
+          "sha256": "346f44f6921d3b4bb4d9e44e9a0394aea4e057ef363684c0a2ee8676141e189e"
+        },
+        {
+          "path": "runs/final-solar/raw/day_1110.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "8ac8bb9a78c1308730969e4033670ef081e6b12364b7fc8f83cb18708f7718b7"
+        },
+        {
+          "path": "runs/final-solar/raw/day_1110.input.f32",
+          "bytes": 224,
+          "sha256": "7fe7087d5e90b3d0a34068292a7ce9dc0e069d53b28ba00b40f3e99ee01e019d"
+        },
+        {
+          "path": "runs/final-solar/raw/day_1290.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "be60723129b1a26e484a7397e90ebccb9cff71a03ce97017a67c61cb9578030f"
+        },
+        {
+          "path": "runs/final-solar/raw/day_1290.input.f32",
+          "bytes": 224,
+          "sha256": "d4ed118481d10f320dc460c0f55d8be8484f705d009858c3cc3db6f01b8f7c8f"
+        },
+        {
+          "path": "runs/final-solar/raw/day_1320.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "6a002f3867cbdb240f2eed141d7a19709820f36262aa7847e3607747e640490f"
+        },
+        {
+          "path": "runs/final-solar/raw/day_1320.input.f32",
+          "bytes": 224,
+          "sha256": "a54bfca12a2fd804a8ff1cc66562f8be4ccb8269eb84f7c514ad530262db76be"
+        },
+        {
+          "path": "runs/final-solar/raw/day_1380.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "978e5e67cad7a5658876efde2de873f374dd2c4f07d094da1e4931c29bc9a7bf"
+        },
+        {
+          "path": "runs/final-solar/raw/day_1380.input.f32",
+          "bytes": 224,
+          "sha256": "5cc9896f7f7ed6f1dd09a6ddaefcdb8d7f22c4fae89250103e7592ddbfb5d510"
+        },
+        {
+          "path": "runs/final-solar/raw/day_1440.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "c4e422bfb443608840ef6db28b6a437bddce7f676593a5cc481c903a4b37427a"
+        },
+        {
+          "path": "runs/final-solar/raw/day_1440.input.f32",
+          "bytes": 224,
+          "sha256": "75bf6bdfe36aff6ffe682fa7ed6f09547fc693de9356bea58c33cc7a7d702896"
+        },
+        {
+          "path": "runs/final-solar/raw/day_1740.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "f904df296aedefe4c1a6ac15812a23c934bb1474115383a7eab82450670bc3ea"
+        },
+        {
+          "path": "runs/final-solar/raw/day_1740.input.f32",
+          "bytes": 224,
+          "sha256": "f27a89b2b06bc22874b1dc23d2de1516c3868b55e5a6bcb5f81176af83b7c09c"
+        },
+        {
+          "path": "runs/final-solar/raw/day_255.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "3dfde8b38c9324eb43be200b1ad652e84a25ac2534f54b9bf4667e3777ffc156"
+        },
+        {
+          "path": "runs/final-solar/raw/day_255.input.f32",
+          "bytes": 224,
+          "sha256": "940a95046c6d92ff947abafacf6e4c924194f5276ec30f8613217743fdc9e46b"
+        },
+        {
+          "path": "runs/final-solar/raw/day_300.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "f904df296aedefe4c1a6ac15812a23c934bb1474115383a7eab82450670bc3ea"
+        },
+        {
+          "path": "runs/final-solar/raw/day_300.input.f32",
+          "bytes": 224,
+          "sha256": "f27a89b2b06bc22874b1dc23d2de1516c3868b55e5a6bcb5f81176af83b7c09c"
+        },
+        {
+          "path": "runs/final-solar/raw/day_345.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "09862fafa2e10796e79e27f2d3c4675be331d0b9717372bf0e5817c322d67c34"
+        },
+        {
+          "path": "runs/final-solar/raw/day_345.input.f32",
+          "bytes": 224,
+          "sha256": "eefeda0d40b3f7c37fc46b784d4f8fa4a573ffe52254c39874bd359fbf1416b0"
+        },
+        {
+          "path": "runs/final-solar/raw/day_397.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "121dec7d25675f76a7418acdefea9a443bf2c490030f4da7b49f78cd3cd6950a"
+        },
+        {
+          "path": "runs/final-solar/raw/day_397.input.f32",
+          "bytes": 224,
+          "sha256": "ca1a0893ef10c68df877082560709bb9bb3beebb00970529204ce1afee76733c"
+        },
+        {
+          "path": "runs/final-solar/raw/day_540.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "c08b5bf71a75ad8ec6e8e36d5106ffa1aea09dc4a2053e5b0dcefe53fec7081b"
+        },
+        {
+          "path": "runs/final-solar/raw/day_540.input.f32",
+          "bytes": 224,
+          "sha256": "aa1c9f44bd6022a319a628835b5100f78d989baf0a2c5f3b73ef2a73d9b96f9b"
+        },
+        {
+          "path": "runs/final-solar/raw/day_840.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "8116081d1ebcb964698a6b0987f4436a0a7439b0a4cb6b3d17f8449adbefea55"
+        },
+        {
+          "path": "runs/final-solar/raw/day_840.input.f32",
+          "bytes": 224,
+          "sha256": "8399c2f399420bc5efda3c691adc2f229e7cf131a5cb74e204c754aa7c3b6923"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "35e443cf311e14d819ed0db6aa88c3db4c5dcda651351dfd942822713ebac150"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "ff09cf3af23eb1ab52dd57664b8f608b32765dbd1f533cfc8d74ac05a9f5438e"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_48.input.f32",
+          "bytes": 112,
+          "sha256": "10e73a110158289ce89d0136503dbd047fccc987a1a7dd34c40eeea013fb78a0"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "ccea3abbdfc875f01ee730b253790b724e7db12a7c658f1a2b72685bbb67ba3e"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_astronomical_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "e19c0946754483f9deded44a07e2fe79430e5068de2dae6b4555ca692dd14abe"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_astronomical_160.input.f32",
+          "bytes": 224,
+          "sha256": "91ad240076b0ef977acdd467814dde5921491447a0d4b0ba4eeb237a4f5c0f06"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_civil_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "a65630795a4abb6c3ba51a12a107bcb45e9f3dbf0068f76453ced691c2d14f09"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_civil_160.input.f32",
+          "bytes": 224,
+          "sha256": "07f4bdc8b32c85b58a9326a6ea57800c24f27d93ebc202ef322d2b3ddee670fb"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_clear_disk_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "c0db194d2f83284d75228c7c17e800b3de62960a54f42810548841585a074340"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_clear_disk_160.input.f32",
+          "bytes": 224,
+          "sha256": "76c84584698703a21dca9b041981f8a2fab3143c786c86fb916982e73e6a85f6"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_clear_disk_320.celestial.f32",
+          "bytes": 8847424,
+          "sha256": "5937df0949bbeca181864b522ca757ca54352c5eb30260832e36528a04b31da5"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_clear_disk_320.input.f32",
+          "bytes": 224,
+          "sha256": "1515973060a540fbc7756acf4fcfa737f2c0cb22ca836830b624f53fa062fc2f"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_half_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "b367abf5537922d479b2464e91d923091695ba702d17deaaf047e3314ba7cc5e"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_half_160.input.f32",
+          "bytes": 224,
+          "sha256": "00bd46ec9a4d1d4dd56b127296dc2b3d95ab5aa63072fce1d3618d13e5f25b07"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_half_320.celestial.f32",
+          "bytes": 8847424,
+          "sha256": "971e80c2d49e2cab741255474e8d067e46ef4b5869ab345b92d0cf7e8852688b"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_half_320.input.f32",
+          "bytes": 224,
+          "sha256": "7762b732c5ad1dd0be2ce06cbd9a7616c828930de6938a9db10d33fbbe28c059"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_hidden_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "5aff725c120aa354b69d70dc203a88ad034f85e06ee87fe9c5e9e59015c21ee2"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_hidden_160.input.f32",
+          "bytes": 224,
+          "sha256": "4d7c22c70be9d5fdf2f5a36970ebfebff9483cfac25b8a4b28665d5e0ec8b7d1"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_hidden_320.celestial.f32",
+          "bytes": 8847424,
+          "sha256": "650a4d2ba3e80349001e3492d01fbe7a31c4097d2431cb1946b3f673ab5287b0"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_hidden_320.input.f32",
+          "bytes": 224,
+          "sha256": "2298b48dd2e43639e5ebbcdb91a1adfa9c0d81e54320d074f4451c12a189acf4"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_nautical_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "b8c68c9e343ee5a9f7af7f1afcefb6de5c32f4149ef154b99cf3243e77d145c2"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_nautical_160.input.f32",
+          "bytes": 224,
+          "sha256": "16c3cc0301f1ae4889c20bf2e6970959f2da882460157c762745938125babe4f"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_touch_high_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "fd72d4d070e5601e9613858797caa86ee89e650e618e505a507e7e8561b6a2a9"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_touch_high_160.input.f32",
+          "bytes": 224,
+          "sha256": "8431107302de5b079b4208639f3419036b566a20699e3a352cfdcdeeb0606906"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_touch_high_320.celestial.f32",
+          "bytes": 8847424,
+          "sha256": "b5b5bbe44f3905eff7687be81d5cd39c17dac07c8e0c0805c0be7b829cbfac55"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_touch_high_320.input.f32",
+          "bytes": 224,
+          "sha256": "d86a9bf68ca2353bfaf659d75babcdef58f4cec338e841e80ce93f8091e2ce45"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_touch_low_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "b0a304e9be52a44faf559168425d2f85a78a8490fc180e431facde5428d19980"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_touch_low_160.input.f32",
+          "bytes": 224,
+          "sha256": "0d410adf80d9cea080f854c7d691afaefbf3ea61685016f0146a2bcfcb1429ff"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_touch_low_320.celestial.f32",
+          "bytes": 8847424,
+          "sha256": "3fdc266215cc895525bfb01bc890b18c9dd74bbe7e55c027f23b8daa112ddc5f"
+        },
+        {
+          "path": "runs/final-solar/raw/earth_ground_touch_low_320.input.f32",
+          "bytes": 224,
+          "sha256": "4c05e3ffd1d2ac39acb1a88e88f629bd421b57e8e6a64c1ba1a5922faa31dbb8"
+        },
+        {
+          "path": "runs/final-solar/raw/multiple.csv",
+          "bytes": 422,
+          "sha256": "b6ca90cb72bebb5fad200875e2756fcf0f8923f3cf1d19ba03c4a9c610d4ea52"
+        },
+        {
+          "path": "runs/final-solar/raw/vacuum.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58"
+        },
+        {
+          "path": "runs/final-solar/raw/vacuum_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "078d06d274c0ca1178e4821b644f92f7d7b0f77d0d9031b6064b6cfd1566d3ce"
+        },
+        {
+          "path": "runs/final-solar/raw/vacuum_48.input.f32",
+          "bytes": 112,
+          "sha256": "ded6d4f2aaed74f89f61413d1a52e0580e1f3e740fa3d197ef5e9e9dbd3b017c"
+        },
+        {
+          "path": "runs/final-solar/raw/vacuum_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "a651a0da4c24f3e6643541b167235a7124cb3d00bd1271c9d8bb87221fdd2619"
+        },
+        {
+          "path": "runs/final-solar/raw/vacuum_clear_disk_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "01c01fcb8b24bde537b86545b507630a85ed7af97c51f8109ac762bf618377ab"
+        },
+        {
+          "path": "runs/final-solar/raw/vacuum_clear_disk_160.input.f32",
+          "bytes": 224,
+          "sha256": "a2ab5b52fde99b5cb0bbef773d61e2251d62beaa10e2999876fc4e27ea30b663"
+        },
+        {
+          "path": "runs/final-solar/raw/vacuum_clear_disk_320.celestial.f32",
+          "bytes": 8847424,
+          "sha256": "ae8984e42240abd3ee112ca3cd372d33077ca0219c9a079812d7d6c451f246aa"
+        },
+        {
+          "path": "runs/final-solar/raw/vacuum_clear_disk_320.input.f32",
+          "bytes": 224,
+          "sha256": "cac59cefe8263b099eb38dbb93062d8c943822e2ee33571ec42528dbea6e506e"
+        },
+        {
+          "path": "runs/final-solar/raw/vacuum_half_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "958967f95c5b7967c5db5c3eb92e698302d378490b5caac2a9cfaa916857db5b"
+        },
+        {
+          "path": "runs/final-solar/raw/vacuum_half_160.input.f32",
+          "bytes": 224,
+          "sha256": "bb35f8ca4b361025ea31525796524f1aacf8817426ac2d8f1539f8c886aa972c"
+        },
+        {
+          "path": "runs/final-solar/raw/vacuum_half_320.celestial.f32",
+          "bytes": 8847424,
+          "sha256": "5428d38238791490a5631ef71aefd0a3c17de87920b6cecabf50a3f57fb33858"
+        },
+        {
+          "path": "runs/final-solar/raw/vacuum_half_320.input.f32",
+          "bytes": 224,
+          "sha256": "71ab6f6a87e763ffea898eb4840ff202e29bb3f49de80ca558f2ae12efba2e81"
+        },
+        {
+          "path": "runs/final-solar/raw/vacuum_hidden_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "62d90e3a3315298b3caf720e32f3f5d5903c9a6c9af9fe51020516cc02980d29"
+        },
+        {
+          "path": "runs/final-solar/raw/vacuum_hidden_160.input.f32",
+          "bytes": 224,
+          "sha256": "818ba5ba9dc7d402a1992b898144be643f7e60a2e9487517ea639876e366aae0"
+        },
+        {
+          "path": "runs/final-solar/raw/vacuum_hidden_320.celestial.f32",
+          "bytes": 8847424,
+          "sha256": "dbb62d2e859e688cdeb4cf18aef1650810698b504ebc6f37b1780cc664ca82d9"
+        },
+        {
+          "path": "runs/final-solar/raw/vacuum_hidden_320.input.f32",
+          "bytes": 224,
+          "sha256": "d97c70a9b3e501133ba425231c46d869a6c90381e48e80bbf3328134d76b7982"
+        },
+        {
+          "path": "runs/final-solar/raw/vacuum_touch_high_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "cc7cb38f24a37c82ecedf7dfd74fbac31beccb156ddfcc2bd0e620e209746210"
+        },
+        {
+          "path": "runs/final-solar/raw/vacuum_touch_high_160.input.f32",
+          "bytes": 224,
+          "sha256": "60789eea16b3195ee6fb58c96204b00d2d365466356ade0249279bd2fb00ff7c"
+        },
+        {
+          "path": "runs/final-solar/raw/vacuum_touch_high_320.celestial.f32",
+          "bytes": 8847424,
+          "sha256": "56e60b4da4521e18a06b5d1f53b60e4f6ed8f00f4c585b450d2b154f83d385cb"
+        },
+        {
+          "path": "runs/final-solar/raw/vacuum_touch_high_320.input.f32",
+          "bytes": 224,
+          "sha256": "39316eaadfd740f095c4877fa450f2e5a1faf638b4c9d1be137eca5f41f0415a"
+        },
+        {
+          "path": "runs/final-solar/raw/vacuum_touch_low_160.celestial.f32",
+          "bytes": 2211904,
+          "sha256": "c090125c374e19c0cae57872f68fd2729a8ac21ab5cf151940497ff82adc4a6c"
+        },
+        {
+          "path": "runs/final-solar/raw/vacuum_touch_low_160.input.f32",
+          "bytes": 224,
+          "sha256": "34d82748d7515b5b2feca23e5eceda410e49450c392442a32755e0dcc94c6896"
+        },
+        {
+          "path": "runs/final-solar/raw/vacuum_touch_low_320.celestial.f32",
+          "bytes": 8847424,
+          "sha256": "72df378ca159a3124a29d67b2247e5b349f25b88e7e728513f0bc5a24edf9f26"
+        },
+        {
+          "path": "runs/final-solar/raw/vacuum_touch_low_320.input.f32",
+          "bytes": 224,
+          "sha256": "7ccd0b6bd40f8d264686aa9042c0a1d0083d9090eea705731bea6c2463b689cb"
+        }
+      ]
+    },
+    {
+      "id": "final-lunar",
+      "stage": "regression",
+      "receipt": "runs/final-lunar/run.json",
+      "stdout": "runs/final-lunar/stdout.log",
+      "executableSha256": "6D5D06D59C3A4491BB25E4C574B4142E0D887CD9899D11FDC5283A35C4556EB8",
+      "debugErrors": 0,
+      "debugWarnings": 1,
+      "raw": [
+        {
+          "path": "runs/final-lunar/raw/celestial.csv",
+          "bytes": 15448,
+          "sha256": "a37c43577c351ff6a5485b2576fb3dfea58311af2f8df82f5daa5f05b6dd7277"
+        },
+        {
+          "path": "runs/final-lunar/raw/earth_ground.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "35e443cf311e14d819ed0db6aa88c3db4c5dcda651351dfd942822713ebac150"
+        },
+        {
+          "path": "runs/final-lunar/raw/earth_ground_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "ff09cf3af23eb1ab52dd57664b8f608b32765dbd1f533cfc8d74ac05a9f5438e"
+        },
+        {
+          "path": "runs/final-lunar/raw/earth_ground_48.input.f32",
+          "bytes": 112,
+          "sha256": "10e73a110158289ce89d0136503dbd047fccc987a1a7dd34c40eeea013fb78a0"
+        },
+        {
+          "path": "runs/final-lunar/raw/earth_ground_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "ccea3abbdfc875f01ee730b253790b724e7db12a7c658f1a2b72685bbb67ba3e"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_phase_0.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "c3615a4d978ad378b4929993325f3a1d75685b614d4e05d24dd227fdf81b921b"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_phase_0.input.f32",
+          "bytes": 448,
+          "sha256": "2102d7b5f13c4ea5eb2e9b584ada487e83870ba36a7393ed867a9919f8ed642f"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_phase_1.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "7e7b531efc91f265ed43b8b97d00dfa71c2a0b872725b37dd2b74f580f85deee"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_phase_1.input.f32",
+          "bytes": 448,
+          "sha256": "826c10c0b6ea0b7343ee7da9cda914b0a0c0da24575faae0f6f7963bc88adb11"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_phase_2.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "cf3f12c15acbc94433865908e906327b30401de044588a4835a0de38f12acbae"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_phase_2.input.f32",
+          "bytes": 448,
+          "sha256": "584964723e20262181246377a135c8ea3dda8b15ee9b668e8ff927c16d11a044"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_phase_3.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "929733792ec003c397dc9d36d1010a531d900e18304bb4a8f1b055d2825d3128"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_phase_3.input.f32",
+          "bytes": 448,
+          "sha256": "b507f0d18bb82abbe9a99bccde83e07bb64eef27fa76fd3836501cbeed60fffd"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_phase_4.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "cf67fe3dfc78300e67c60de0154f58f5ac25f5cd4382f9f332a5cc046bed6255"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_phase_4.input.f32",
+          "bytes": 448,
+          "sha256": "a1e5777861f1432f8c276d70fdc9249efd0dd8aa0a9abf352b0097a726956aaa"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_phase_5.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "89324a9f0cb369348537ae8874f3f6684a5a13da8a35c44a846b26462db2d8c2"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_phase_5.input.f32",
+          "bytes": 448,
+          "sha256": "9967743208b6fc2b30096000dbfc5a8e26f6f95d71e57ce4771d85e0beeffe4a"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_phase_6.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "54f1ebd362c68e8473ae760044571384e5727ea2a540d8f13648b47e51f5bfd3"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_phase_6.input.f32",
+          "bytes": 448,
+          "sha256": "51733bbbb882fac391bd081cbd1cf96111cafcab71c7c14767e45c9afcea9134"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_phase_7.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "12065935501f55daa9ef81570e78946ce47f290d0dd6c56f8cd30a967336f46d"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_phase_7.input.f32",
+          "bytes": 448,
+          "sha256": "eb80b3b9700c431dc7875edf038df8216e83c354b40439822237ff7f6b42ce83"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_0.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "0a60d4c3c352878ca285c602bd0c7ddac0b72a2d9da23271910d18fffa7b4653"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_0.input.f32",
+          "bytes": 448,
+          "sha256": "73b5955cc6218ea0142219a4a955b47deb84bd30cc1fed16ad568151e04a60b2"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_1.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "b7608f8b2269a77dd84c7dc8c1bb1b8757c38f334ab092bd86435a135ec0f93f"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_1.input.f32",
+          "bytes": 448,
+          "sha256": "5b10d83fbf63e28e66e88ae1869e68713b30b757d249a1e271ae03346cc804d0"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_10.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "1960ccd9fde7087542a0cda55203175eaaa007fc4dee04bdd031212fc67721fa"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_10.input.f32",
+          "bytes": 448,
+          "sha256": "2b92ad036ef99de66d6e2b1392264b49cda98604979434a2365fc06a47890774"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_11.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "b1b4cfffe254572914e952262f54c1feabba066214b1455423eff95319482eb0"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_11.input.f32",
+          "bytes": 448,
+          "sha256": "6a5cac345c339f5366f4b3bbd5219715461e1d86cb2104a010ff1c9659ccae53"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_12.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "46965c3d19fb5aeaec81f04476b834d9e8ff5e9b612516c14f1929cd6863407a"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_12.input.f32",
+          "bytes": 448,
+          "sha256": "1b901d8b524144e51782302afee7d04abb6264746d8a2ed315246ac8e8f6ee7c"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_13.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "4851d0bb0fabf8c7a5b9a9e0425291392fbdf195dd8ee24e1abb5357088fc8b2"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_13.input.f32",
+          "bytes": 448,
+          "sha256": "e568dc87520dc17aac9fa880631f7271e37cff610ef59f4846bfe3bce2af486d"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_14.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "0c3a6387e03a1fd275d9b23eb310ab15606275dd0d86ade27f4e01ac78bbc365"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_14.input.f32",
+          "bytes": 448,
+          "sha256": "f6a8d1a6530653f661e54f81566e8d2fcf5d1cab83bd72a21f466fcbcdf0e525"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_2.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "d880d622a8cffc2a91e431cdc38af313efd51c7f1acb82ee60dbb7545368cc66"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_2.input.f32",
+          "bytes": 448,
+          "sha256": "4fe59471769658241bd2521d06db59575fb9f745f1138f222e3d70e289dac402"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_3.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "03ca8b31e49b4a2724715f5fedcc8cd439f9514467970883a3bcff87c62d06f8"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_3.input.f32",
+          "bytes": 448,
+          "sha256": "f0955925d97ecd07fd4d03130ee4fc6b7ddc9b268bfcac462beec9b6a2e99607"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_4.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "96ece51184db9d98caad8fa7525df1252cbd16947acdac053948d8bfd4dc1661"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_4.input.f32",
+          "bytes": 448,
+          "sha256": "3220ac2ea13573c356be2357d1c5117d3051620900c551373e6a378a0a3558a9"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_5.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "21a25ba4e933c408c711ba5fa178300bfbc7966d1cb02c4b43417202887c542f"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_5.input.f32",
+          "bytes": 448,
+          "sha256": "f20e6c248af8654a1d8d8adfa7a663a86bf4f5f2ebe6d33c8e367ac923668409"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_6.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "96e1f9fa8822f9a129a5e25a86822cfe8d6debd960b04efc82604117ec189fff"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_6.input.f32",
+          "bytes": 448,
+          "sha256": "27926ea32a32becf7db24d1b34ee4a03c99ce897f3362800eef3a6773f369813"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_7.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "b6e6969129ebbcebdfd0b64400de3a0fc1dddb6a412f4c81df9553c5d87cd810"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_7.input.f32",
+          "bytes": 448,
+          "sha256": "10b86e825f5f86a2f802593a485659f65c46b0167a9788bebb2bdd25d81d5d3a"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_8.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "ccd5102a46fe414dce978042fe07049d6dff58c872dfe803f94995407cf2bf21"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_8.input.f32",
+          "bytes": 448,
+          "sha256": "7809ab87ee6c2ee963774d85bb8409192cdd68dc96823af2a915a4c8a738fa2f"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_9.celestial.f32",
+          "bytes": 3948672,
+          "sha256": "5316cce93379b3350d5d3dc3f4c61c9cdf81554fbe124bf1efc40840c7df8f72"
+        },
+        {
+          "path": "runs/final-lunar/raw/lunar_time_9.input.f32",
+          "bytes": 448,
+          "sha256": "2a0173b2b9c8dd8c7c96c13d04c56a542ad2b09121dbc9d208869134e7b40550"
+        },
+        {
+          "path": "runs/final-lunar/raw/multiple.csv",
+          "bytes": 422,
+          "sha256": "b821aaee06f5af93d06240aaba0a7b515d2d52dbb0a6f3c843801499d980cb93"
+        },
+        {
+          "path": "runs/final-lunar/raw/vacuum.tau.rgba32f",
+          "bytes": 1048576,
+          "sha256": "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58"
+        },
+        {
+          "path": "runs/final-lunar/raw/vacuum_48.diag.f32",
+          "bytes": 73728,
+          "sha256": "078d06d274c0ca1178e4821b644f92f7d7b0f77d0d9031b6064b6cfd1566d3ce"
+        },
+        {
+          "path": "runs/final-lunar/raw/vacuum_48.input.f32",
+          "bytes": 112,
+          "sha256": "ded6d4f2aaed74f89f61413d1a52e0580e1f3e740fa3d197ef5e9e9dbd3b017c"
+        },
+        {
+          "path": "runs/final-lunar/raw/vacuum_48.ms.rgba32f",
+          "bytes": 18432,
+          "sha256": "a651a0da4c24f3e6643541b167235a7124cb3d00bd1271c9d8bb87221fdd2619"
+        }
+      ]
+    }
+  ],
+  "historicalReplay": "runs/final-regression/control-bitwise.csv",
+  "analyses": {
+    "solar": "runs/b-analysis-fp32/solar-metrics.json",
+    "lunar": "runs/c-lunar/lunar-gpu-metrics.json",
+    "ephemeris": "runs/c-ephemeris/lunar-reference-metrics.json",
+    "unified": "runs/d-visual-audit/unified-metrics.json"
+  }
+}

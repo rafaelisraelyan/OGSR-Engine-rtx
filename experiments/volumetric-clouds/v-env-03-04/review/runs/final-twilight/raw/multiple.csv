@@ -1,0 +1,2 @@
+case,width,height,zenith,azimuth,steps,albedo,min_denominator,bytes,allocation,tau_start,tau_end,ms_start,ms_end,frequency
+earth_ground_48,48,24,24,32,64,0.2,0.02500000037,18432,65536,1796016516633878240,1796016516634301248,1796016516634301312,1796016516790464480,1000000000

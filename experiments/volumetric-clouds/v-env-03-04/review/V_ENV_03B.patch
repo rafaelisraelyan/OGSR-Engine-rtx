@@ -1,0 +1,429 @@
+diff --git a/experiments/volumetric-clouds/01c-b-r4-r1/source/src/AtmosphereTransportProbe.cpp b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/AtmosphereTransportProbe.cpp
+index 6bb7743f7..a21cd9c8b 100644
+--- a/experiments/volumetric-clouds/01c-b-r4-r1/source/src/AtmosphereTransportProbe.cpp
++++ b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/AtmosphereTransportProbe.cpp
+@@ -1,4 +1,6 @@
+ #include "AtmosphereTransportFixtures.h"
++#include "celestial/CelestialRadiometry.h"
++#include "celestial/CelestialState.h"
+ #include "Renderer.h"
+ #include "Window.h"
+ 
+@@ -7,6 +9,7 @@
+ #include <cstring>
+ #include <fstream>
+ #include <iomanip>
++#include <string_view>
+ #include <vector>
+ 
+ namespace
+@@ -154,12 +157,13 @@ constexpr float MinSeriesDenominator = .025f;
+ #include "AtmosphereTransportSky.inl"
+ #include "AtmosphereTransportAP.inl"
+ #include "AtmosphereTwilightProbe.inl"
++#include "CelestialProbe.inl"
+ 
+ void Bake(Renderer& renderer, ID3D12RootSignature* layout, ID3D12PipelineState* tauPso,
+           ID3D12PipelineState* multiplePso, const TransportFixture& fixture, Grid grid,
+           const std::filesystem::path& directory, std::ostream& csv,
+           const SkyPipelines* skyShaders, const ApPipelines* apShaders = nullptr,
+-          ID3D12PipelineState* twilight = nullptr)
++          ID3D12PipelineState* twilight = nullptr, const CelestialPipelines* celestial = nullptr)
+ {
+     auto* device = renderer.Device();
+     const auto cellCount = grid.width * grid.height;
+@@ -293,7 +297,7 @@ void Bake(Renderer& renderer, ID3D12RootSignature* layout, ID3D12PipelineState*
+     Write(directory / (name + ".diag.f32"), diagnostic.data(), diagnostic.size());
+     Write(directory / (name + ".ms.rgba32f"), texture.data(), texture.size());
+     // Во втором разрешении та же среда и тот же τ32. Выход сохраняет одну таблицу.
+-    if (grid.width == 24 || skyShaders || apShaders || twilight)
++    if (grid.width == 24 || skyShaders || apShaders || twilight || celestial)
+         Write(directory / (std::string(fixture.name) + ".tau.rgba32f"), tauTexture.data(), tauTexture.size());
+     else
+     {
+@@ -319,7 +323,7 @@ void Bake(Renderer& renderer, ID3D12RootSignature* layout, ID3D12PipelineState*
+         if (cell.state.w != 1.0f)
+             Fail("Unsupported multiple scattering configuration, consult preserved raw output");
+     }
+-    if (skyShaders || apShaders || twilight)
++    if (skyShaders || apShaders || twilight || celestial)
+     {
+         renderer.ExecuteImmediate([&](ID3D12GraphicsCommandList* list)
+         {
+@@ -333,6 +337,8 @@ void Bake(Renderer& renderer, ID3D12RootSignature* layout, ID3D12PipelineState*
+             ProbeAp(renderer, layout, *apShaders, fixture, grid, tau.Get(), multiple.Get(), directory);
+         if (twilight)
+             ProbeTwilight(renderer, layout, twilight, fixture, grid, tau.Get(), multiple.Get(), directory);
++        if (celestial)
++            ProbeCelestial(renderer, layout, *celestial, fixture, grid, tau.Get(), multiple.Get(), directory);
+     }
+ }
+ }
+@@ -345,8 +351,9 @@ int wmain(int argc, wchar_t** argv)
+         const bool apMode = argc == 3 && std::wstring(argv[2]) == L"--ap";
+         const bool timing = argc == 3 && std::wstring(argv[2]) == L"--timing";
+         const bool twilightMode = argc == 3 && std::wstring(argv[2]) == L"--twilight-ap";
+-        if (argc < 2 || argc > 3 || (argc == 3 && !skyMode && !apMode && !timing && !twilightMode))
+-            Fail("Expected new output directory [--timing|--sky|--ap|--twilight-ap]");
++        const bool celestialMode = argc == 3 && std::wstring(argv[2]) == L"--celestial";
++        if (argc < 2 || argc > 3 || (argc == 3 && !skyMode && !apMode && !timing && !twilightMode && !celestialMode))
++            Fail("Expected new output directory [--timing|--sky|--ap|--twilight-ap|--celestial]");
+         const std::filesystem::path directory(argv[1]);
+         if (std::filesystem::exists(directory) || !std::filesystem::create_directories(directory))
+             Fail("Expected a new output directory");
+@@ -379,6 +386,15 @@ int wmain(int argc, wchar_t** argv)
+             const auto ms = Pipeline(device, layout.Get(), "AtmosphereTransport.hlsl", "BakeMultiple");
+             SkyPipelines sky;
+             ApPipelines ap;
++            CelestialPipelines celestial;
++            if (celestialMode)
++            {
++                celestial.bake = Pipeline(device, layout.Get(), "AtmosphereTransportSky.hlsl", "BakeSky");
++                celestial.lookup = Pipeline(device, layout.Get(), "CelestialSky.hlsl", "LookupCelestialSky");
++                celestial.disk = Pipeline(device, layout.Get(), "CelestialSky.hlsl", "DrawSolarDisk");
++                celestial.compose = Pipeline(device, layout.Get(), "CelestialSky.hlsl", "ComposeCelestialSky");
++                celestial.ap = Pipeline(device, layout.Get(), "AtmosphereTransportAP.hlsl", "TwilightAp");
++            }
+             ComPtr<ID3D12PipelineState> twilight;
+             if (twilightMode)
+                 twilight = Pipeline(device, layout.Get(), "AtmosphereTransportAP.hlsl", "TwilightAp");
+@@ -405,6 +421,8 @@ int wmain(int argc, wchar_t** argv)
+             for (const auto& fixture : fixtures)
+             {
+                 const std::string name = fixture.name;
++                if (celestialMode && name != "earth_ground" && name != "vacuum")
++                    continue;
+                 if (twilightMode && name != "earth_ground")
+                     continue;
+                 if (skyMode && name != "earth_ground" && name != "aerosol3")
+@@ -418,6 +436,8 @@ int wmain(int argc, wchar_t** argv)
+                     Bake(renderer, layout.Get(), tau.Get(), ms.Get(), fixture, {48, 24, 24, 32, 64}, directory, csv, nullptr, &ap);
+                 else if (twilightMode)
+                     Bake(renderer, layout.Get(), tau.Get(), ms.Get(), fixture, {48, 24, 24, 32, 64}, directory, csv, nullptr, nullptr, twilight.Get());
++                else if (celestialMode)
++                    Bake(renderer, layout.Get(), tau.Get(), ms.Get(), fixture, {48, 24, 24, 32, 64}, directory, csv, nullptr, nullptr, nullptr, &celestial);
+                 else
+                     for (const auto& grid : {Grid{24, 12, 12, 16, 48}, Grid{48, 24, 24, 32, 64}})
+                         Bake(renderer, layout.Get(), tau.Get(), ms.Get(), fixture, grid, directory, csv, nullptr);
+diff --git a/experiments/volumetric-clouds/01c-b-r4-r1/source/src/CelestialProbe.inl b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/CelestialProbe.inl
+new file mode 100644
+index 000000000..c31e68e3b
+--- /dev/null
++++ b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/CelestialProbe.inl
+@@ -0,0 +1,186 @@
++struct CelestialPipelines
++{
++    ComPtr<ID3D12PipelineState> bake, lookup, disk, compose, ap;
++};
++
++void DrawCelestialFrame(Renderer& renderer, ID3D12RootSignature* layout, const CelestialPipelines& pipelines,
++    const TransportFixture& fixture, Grid grid, ID3D12Resource* tau, ID3D12Resource* multiple,
++    const celestial::State& state, double height, UINT width, UINT heightPx, const std::string& name,
++    const std::filesystem::path& directory, std::ostream& csv)
++{
++    constexpr UINT skyWidth = 192, skyHeight = 128, skyLayers = 8, passes = 5;
++    auto* device = renderer.Device();
++    const UINT count = width*heightPx;
++    const UINT64 bytes = UINT64(3*count+1)*sizeof(Diagnostic);
++    const auto input = Buffer(device, 2*sizeof(Input), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
++    const auto output = Buffer(device, bytes, D3D12_HEAP_TYPE_DEFAULT,
++        D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
++    const auto readback = Buffer(device, bytes+2*passes*sizeof(UINT64),
++        D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
++    const auto sky = Texture(device, skyWidth, skyHeight, skyLayers);
++    auto packed = PackMedium(fixture.medium);
++    packed.planet.z = float(height);
++    packed.sun = Pack(state.toSun, fixture.medium.g);
++    const double az = ((double(width/2)+.5)/width-.5)*2*std::numbers::pi;
++    const double el = std::numbers::pi*(.5-(double(heightPx/3)+.5)/heightPx*.75);
++    packed.view = Pack({std::cos(el)*std::cos(az), std::sin(el), std::cos(el)*std::sin(az)}, fixture.medium.homogeneous);
++    std::array<Input, 2> rays{packed, packed};
++    rays[1].sun = Pack({std::hypot(state.toSun.x, state.toSun.z), state.toSun.y, 0.0}, fixture.medium.g);
++    const D3D12_RANGE noRead{0,0};
++    void* map = nullptr;
++    ThrowIfFailed(input->Map(0, &noRead, &map), "Map celestial inputs");
++    std::memcpy(map, rays.data(), sizeof(rays));
++    input->Unmap(0, nullptr);
++
++    D3D12_DESCRIPTOR_HEAP_DESC desc{};
++    desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
++    desc.NumDescriptors = 4;
++    desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
++    ComPtr<ID3D12DescriptorHeap> descriptors;
++    ThrowIfFailed(device->CreateDescriptorHeap(&desc, IID_PPV_ARGS(&descriptors)), "Create celestial descriptors");
++    const auto stride = device->GetDescriptorHandleIncrementSize(desc.Type);
++    const auto cpu = descriptors->GetCPUDescriptorHandleForHeapStart().ptr;
++    const auto gpu = descriptors->GetGPUDescriptorHandleForHeapStart().ptr;
++    device->CreateShaderResourceView(tau, nullptr, {cpu});
++    device->CreateShaderResourceView(multiple, nullptr, {cpu+stride});
++    device->CreateShaderResourceView(sky.Get(), nullptr, {cpu+2*stride});
++    device->CreateUnorderedAccessView(sky.Get(), nullptr, nullptr, {cpu+3*stride});
++    D3D12_QUERY_HEAP_DESC timer{};
++    timer.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
++    timer.Count = 2*passes;
++    ComPtr<ID3D12QueryHeap> queries;
++    ThrowIfFailed(device->CreateQueryHeap(&timer, IID_PPV_ARGS(&queries)), "Create celestial timestamps");
++    UINT64 frequency = 0;
++    ThrowIfFailed(renderer.Queue()->GetTimestampFrequency(&frequency), "Celestial timestamp frequency");
++    if (!frequency)
++        Fail("Celestial timestamp frequency is zero");
++
++    renderer.ExecuteImmediate([&](ID3D12GraphicsCommandList* list)
++    {
++        ID3D12DescriptorHeap* heaps[]{descriptors.Get()};
++        list->SetDescriptorHeaps(1, heaps);
++        list->SetComputeRootSignature(layout);
++        list->SetComputeRootUnorderedAccessView(1, output->GetGPUVirtualAddress());
++        const UINT tauOptions[]{TauWidth, TauHeight, 0, 0};
++        const Options multipleOptions{grid.width, grid.height, 0, 0, 0, 0,
++            float(fixture.groundAlbedo), MinSeriesDenominator};
++        const UINT dimensions[]{skyWidth, skyHeight, width, heightPx};
++        UINT batch[]{0, count, 96, 0};
++        std::array<Float4, 3> celestialOptions{};
++        celestialOptions[0] = {float(std::sin(celestial::SolarAngularRadius)),
++            float(celestial::DiskProjectedSolidAngle(celestial::SolarAngularRadius)), 1, 0};
++        list->SetComputeRoot32BitConstants(2, 4, batch, 0);
++        list->SetComputeRoot32BitConstants(3, 4, tauOptions, 0);
++        list->SetComputeRoot32BitConstants(4, 8, &multipleOptions, 0);
++        list->SetComputeRoot32BitConstants(11, 4, dimensions, 0);
++        list->SetComputeRoot32BitConstants(12, 12, celestialOptions.data(), 0);
++        list->SetComputeRootDescriptorTable(5, {gpu});
++        list->SetComputeRootDescriptorTable(8, {gpu+stride});
++        list->SetComputeRootDescriptorTable(10, {gpu+3*stride});
++        list->SetComputeRootShaderResourceView(0, input->GetGPUVirtualAddress()+sizeof(Input));
++        list->SetPipelineState(pipelines.bake.Get());
++        list->EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0);
++        list->Dispatch(DispatchGroupCount(skyWidth,8), DispatchGroupCount(skyHeight,8), 2);
++        TransitionResource(list, sky.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
++            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
++        list->EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 1);
++        list->SetComputeRootShaderResourceView(0, input->GetGPUVirtualAddress());
++        list->SetComputeRootDescriptorTable(9, {gpu+2*stride});
++        TransitionResource(list, output.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
++        const auto pass = [&](ID3D12PipelineState* pso, UINT first, UINT size, UINT slot)
++        {
++            batch[0] = first;
++            batch[1] = size;
++            list->SetComputeRoot32BitConstants(2, 4, batch, 0);
++            list->SetPipelineState(pso);
++            list->EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2*slot);
++            list->Dispatch(DispatchGroupCount(size,32), 1, 1);
++            InsertUavBarrier(list, output.Get());
++            list->EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2*slot+1);
++        };
++        pass(pipelines.lookup.Get(), 0, count, 1);
++        pass(pipelines.disk.Get(), count, count, 2);
++        pass(pipelines.compose.Get(), 2*count, count, 3);
++        celestialOptions = {};
++        list->SetComputeRoot32BitConstants(12, 12, celestialOptions.data(), 0);
++        pass(pipelines.ap.Get(), 3*count, 1, 4);
++        TransitionResource(list, output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
++        list->CopyBufferRegion(readback.Get(), 0, output.Get(), 0, bytes);
++        list->ResolveQueryData(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 2*passes, readback.Get(), bytes);
++    }, "celestial frame with fixed medium dependencies");
++
++    const D3D12_RANGE read{0, SIZE_T(bytes+2*passes*sizeof(UINT64))};
++    ThrowIfFailed(readback->Map(0, &read, &map), "Map celestial readback");
++    const auto* data = static_cast<const char*>(map);
++    const std::vector<char> capture(data,data+bytes);
++    std::array<UINT64, 2*passes> ticks{};
++    std::memcpy(ticks.data(), data+bytes, sizeof(ticks));
++    readback->Unmap(0, &noRead);
++    Write(directory/(name+".celestial.f32"), capture.data(), capture.size());
++    Write(directory/(name+".input.f32"), rays.data(), sizeof(rays));
++    const auto memory = [&](ID3D12Resource* resource) {
++        const auto d = resource->GetDesc();
++        return device->GetResourceAllocationInfo(0, 1, &d).SizeInBytes;
++    };
++    csv << name << ',' << fixture.name << ',' << state.time.sampledMs << ',' << state.toSun.x << ','
++        << state.toSun.y << ',' << state.toSun.z << ',' << state.sunElevation/envsun::Radians << ',' << height
++        << ',' << width << ',' << heightPx << ',' << width/2 << ',' << heightPx/3 << ','
++        << memory(tau)+memory(multiple)+memory(sky.Get())+memory(output.Get()) << ',' << memory(input.Get())+memory(readback.Get());
++    for (const auto tick : ticks)
++        csv << ',' << tick;
++    csv << ',' << frequency << '\n';
++    if (!csv)
++        Fail("Write celestial frame metadata");
++}
++
++void ProbeCelestial(Renderer& renderer, ID3D12RootSignature* layout, const CelestialPipelines& pipelines,
++    const TransportFixture& fixture, Grid grid, ID3D12Resource* tau, ID3D12Resource* multiple,
++    const std::filesystem::path& directory)
++{
++    const auto filename = directory/"celestial.csv";
++    const bool first = !std::filesystem::exists(filename);
++    std::ofstream csv(filename, std::ios::app);
++    csv << std::setprecision(15);
++    if (first)
++        csv << "case,medium,sampled_ms,sun_x,sun_y,sun_z,elevation_deg,height_km,width,height,pick_x,pick_y,"
++            "default_bytes,cpu_visible_bytes,bake_start,bake_end,lookup_start,lookup_end,disk_start,disk_end,"
++            "compose_start,compose_end,ap_start,ap_end,frequency\n";
++    constexpr uint64_t base = uint64_t((std::chrono::sys_days(std::chrono::year{2012}/8/3)-celestial::Epoch).count())*
++        envsun::DayMilliseconds;
++    const auto timeAt = [&](uint64_t ms, uint64_t frame) {
++        return celestial::TimeSample{base+ms, base+ms, frame, 1, 1, 1, false, celestial::Discontinuity::None};
++    };
++    if (std::string_view(fixture.name) != "vacuum")
++    {
++        constexpr std::array<unsigned, 12> minutes{255, 300, 345, 397, 540, 840, 1110, 1290, 1320, 1380, 1440, 1740};
++        for (size_t i = 0; i < minutes.size(); ++i)
++        {
++            const auto state = celestial::CaptureSun01(timeAt(minutes[i]*60000u, i+1));
++            if (!state)
++                Fail("Invalid celestial day sequence");
++            DrawCelestialFrame(renderer, layout, pipelines, fixture, grid, tau, multiple, *state,
++                .002, 160, 72, "day_"+std::to_string(minutes[i]), directory, csv);
++        }
++    }
++    struct Case { const char* name; double elevation; };
++    constexpr double radius = celestial::SolarAngularRadius/envsun::Radians;
++    constexpr std::array<Case, 8> cases{{{"clear_disk", 5}, {"touch_low", radius}, {"half", 0},
++        {"touch_high", -radius}, {"hidden", -radius-.08}, {"civil", -6}, {"nautical", -12}, {"astronomical", -18}}};
++    for (size_t i = 0; i < cases.size(); ++i)
++    {
++        if (std::string_view(fixture.name) == "vacuum" && i > 4)
++            break;
++        const auto& item = cases[i];
++        const auto state = celestial::Capture(timeAt(0, i+1), celestial::SolarSource::DirectionFixture,
++            Direction(item.elevation, -90.02));
++        if (!state)
++            Fail("Invalid celestial disk fixture");
++        for (const UINT width : {160u,320u})
++        {
++            if (width == 320 && i > 4)
++                continue;
++            DrawCelestialFrame(renderer, layout, pipelines, fixture, grid, tau, multiple, *state,
++                0, width, width*9/20, std::string(fixture.name)+"_"+item.name+"_"+std::to_string(width), directory, csv);
++        }
++    }
++}
+diff --git a/experiments/volumetric-clouds/01c-b-r4-r1/source/shaders/CelestialSky.hlsl b/experiments/volumetric-clouds/01c-b-r4-r1/source/shaders/CelestialSky.hlsl
+new file mode 100644
+index 000000000..5e95e04e2
+--- /dev/null
++++ b/experiments/volumetric-clouds/01c-b-r4-r1/source/shaders/CelestialSky.hlsl
+@@ -0,0 +1,124 @@
++#include "AtmosphereTransportSky.hlsl"
++
++cbuffer CelestialOptions : register(b4)
++{
++    float4 Disk; // sin(радиус), проекционный телесный угол, переключатель диска
++    float4 ReservedCelestial[2];
++};
++
++static const float ElevationSpan = 0.75f*Pi;
++
++float3 CelestialDirection(uint2 pixel)
++{
++    const float a = ((pixel.x+.5f)/FrameWidth-.5f)*(2.0f*Pi);
++    const float e = Pi*.5f-(pixel.y+.5f)/FrameHeight*ElevationSpan;
++    return DirectionAt(e, a);
++}
++
++float PixelSolidAngle(uint y)
++{
++    const float top = Pi*.5f-float(y)/FrameHeight*ElevationSpan;
++    return (2.0f*Pi/FrameWidth)*(sin(top)-sin(top-ElevationSpan/FrameHeight));
++}
++
++float2 CelestialPixel(float3 ray)
++{
++    const float az = atan2(ray.z, ray.x);
++    const float el = atan2(ray.y, length(ray.xz));
++    return float2((az/(2.0f*Pi)+.5f)*FrameWidth-.5f,
++                  (Pi*.5f-el)/ElevationSpan*FrameHeight-.5f);
++}
++
++float PixelWeight(float3 ray, uint2 pixel)
++{
++    const float2 centre = CelestialPixel(ray);
++    const float horizontal = abs(centre.x-pixel.x);
++    const float vertical = max(0.0f, 1.0f-abs(centre.y-pixel.y));
++    const float edge = (centre.y < 0.0f && pixel.y == 0) ||
++        (centre.y > FrameHeight-1 && pixel.y == FrameHeight-1) ? 1.0f : vertical;
++    return max(0.0f, 1.0f-min(horizontal, FrameWidth-horizontal))*edge;
++}
++
++[numthreads(32,1,1)]
++void LookupCelestialSky(uint3 id : SV_DispatchThreadID)
++{
++    if (id.x >= Count)
++        return;
++    const uint2 pixel = uint2(id.x%FrameWidth, id.x/FrameWidth);
++    const InputRay a = Inputs[0];
++    const float3 ray = CelestialDirection(pixel);
++    const bool ground = BoundedSegment(a, (RayPoint)0, ray, 1e30f).span.ground;
++    const float2 axis = a.sun.xz;
++    const float azimuth = atan2(abs(ray.z*axis.x-ray.x*axis.y), dot(ray.xz, axis));
++    const float horizon = ZenithHorizon(a);
++    const float relative = (ray.y-horizon)/((ground ? -1.0f : 1.0f)-horizon);
++    const float2 uv = sqrt(saturate(float2(azimuth/Pi, relative)));
++    const float layer = ground ? 4 : 0;
++    OutputRay value;
++    value.radiance = Sky.SampleLevel(LutSampler, float3(uv, layer), 0);
++    value.solar = Sky.SampleLevel(LutSampler, float3(uv, layer+1), 0);
++    value.transmission = Sky.SampleLevel(LutSampler, float3(uv, layer+2), 0);
++    value.interval = Sky.SampleLevel(LutSampler, float3(uv, layer+3), 0);
++    Outputs[Offset+id.x] = value;
++}
++
++[numthreads(32,1,1)]
++void DrawSolarDisk(uint3 id : SV_DispatchThreadID)
++{
++    if (id.x >= Count)
++        return;
++    const uint2 pix = uint2(id.x%FrameWidth, id.x/FrameWidth);
++    const InputRay a = Inputs[0];
++    const float3 sun = normalize(a.sun.xyz);
++    const float bound = asin(Disk.x) + 2.0f*Pi/FrameWidth + ElevationSpan/FrameHeight;
++    OutputRay value = (OutputRay)0;
++    if (Disk.z > 0.0f && dot(sun, CelestialDirection(pix)) >= cos(bound))
++    {
++        const float3 u = normalize(cross(abs(sun.y) < .99f ? float3(0,1,0) : float3(1,0,0), sun));
++        const float3 v = cross(sun, u);
++        const uint radialCount = 16, azimuthCount = 32;
++        const float samples = radialCount*azimuthCount;
++        const float3 radiance = a.irradiance.xyz/Disk.y;
++        float3 accumulated = 0.0f;
++        float visibleMeasure = 0.0f, visibleFraction = 0.0f, unoccludedFraction = 0.0f;
++        [loop] for (uint j = 0; j < radialCount; ++j)
++        {
++            const float r = Disk.x*sqrt((j+.5f)/radialCount);
++            const float cosTheta = sqrt(1.0f-r*r);
++            [loop] for (uint k = 0; k < azimuthCount; ++k)
++            {
++                const float phi = 2.0f*Pi*(k+.5f)/azimuthCount;
++                const float3 ray = sun*cosTheta+r*(u*cos(phi)+v*sin(phi));
++                const float weight = PixelWeight(ray, pix)/samples;
++                if (!(weight > 0.0f))
++                    continue;
++                unoccludedFraction += weight;
++                const Segment path = BoundedSegment(a, (RayPoint)0, ray, 1e30f).span;
++                if (path.ground)
++                    continue;
++                const float measure = weight/cosTheta;
++                visibleFraction += weight;
++                visibleMeasure += measure;
++                accumulated += measure*exp(-TailSample(a, 0.0f, path.exit));
++            }
++        }
++        const float scale = Disk.y/PixelSolidAngle(pix.y);
++        value.radiance = float4(radiance*accumulated*scale, visibleFraction);
++        value.solar = float4(radiance*visibleMeasure*scale, unoccludedFraction);
++    }
++    Outputs[Offset+id.x] = value;
++}
++
++[numthreads(32,1,1)]
++void ComposeCelestialSky(uint3 id : SV_DispatchThreadID)
++{
++    if (id.x >= Count)
++        return;
++    const OutputRay sky = Outputs[id.x];
++    const OutputRay disk = Outputs[Count+id.x];
++    OutputRay value = (OutputRay)0;
++    value.radiance = float4(sky.radiance.xyz+sky.solar.xyz+sky.interval.xyz, 1.0f);
++    value.solar = float4(value.radiance.xyz+disk.radiance.xyz, 1.0f);
++    value.transmission = sky.transmission;
++    Outputs[Offset+id.x] = value;
++}

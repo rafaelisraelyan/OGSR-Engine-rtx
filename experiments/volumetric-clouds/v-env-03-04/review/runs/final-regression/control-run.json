@@ -1,0 +1,15 @@
+{
+  "Executable": "D:\\Coding Project\\OGSR ENGINE fork from rtx\\artifacts\\V-MATH-02A\\build-dev\\v-env-03-04\\final-controls\\OGSRCloudsTest.exe",
+  "Args": [
+    "--mode=clouds",
+    "--window=320x200",
+    "--adapter=0",
+    "--no-vsync",
+    "--atmosphere-probe=control",
+    "--debug"
+  ],
+  "Exit": 0,
+  "TimedOut": false,
+  "Started": "2026-11-30T08:27:35.8632019+03:00",
+  "End": "2026-11-30T08:28:32.4737062+03:00"
+}

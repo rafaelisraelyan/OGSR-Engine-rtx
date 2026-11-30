@@ -1,0 +1,1074 @@
+{
+  "fixedExposure": 12,
+  "nightExposure": 22000000,
+  "failures": [],
+  "rows": [
+    {
+      "name": "stars_vacuum_160",
+      "elevation": -11.4680277625724,
+      "moonElevation": 27.03338376612285,
+      "sampledMs": "63479548800000",
+      "size": [
+        160,
+        72
+      ],
+      "starSamples": 6996,
+      "visibleFlux": 99.87668539367294,
+      "blockedFlux": 0,
+      "energy": [
+        2.351220102299365e-9,
+        3.594063585965612e-9,
+        5.615724286883701e-9
+      ],
+      "vacuum": [
+        2.351220102299365e-9,
+        3.594063585965612e-9,
+        5.615724286883701e-9
+      ],
+      "fixedDifferences": 0,
+      "adaptedDifferences": 3239,
+      "adaptedWithoutMoon": 3243,
+      "peakStar": 2.157426450821731e-7,
+      "maxContrast": 2157426.4508217312,
+      "gpu": {
+        "bake": 0.147424,
+        "lookup": 0.007328,
+        "disk": 0.29488,
+        "moon_bake": 0.120864,
+        "moon_lookup": 0.00608,
+        "moon_disk": 0.346112,
+        "stars": 0.008032,
+        "compose": 0.006528,
+        "ap": 0.016128,
+        "moon_ap": 0.013984,
+        "portrait": 0.004128
+      },
+      "cpu": {
+        "celestial_us": 19.5,
+        "bin_us": 396.9
+      },
+      "defaultBytes": 8978432,
+      "cpuVisibleBytes": 5046272
+    },
+    {
+      "name": "stars_vacuum_320",
+      "elevation": -11.4680277625724,
+      "moonElevation": 27.03338376612285,
+      "sampledMs": "63479548800000",
+      "size": [
+        320,
+        144
+      ],
+      "starSamples": 6996,
+      "visibleFlux": 99.87668499807711,
+      "blockedFlux": 0,
+      "energy": [
+        2.3512222318958035e-9,
+        3.5940668554187866e-9,
+        5.615729395885941e-9
+      ],
+      "vacuum": [
+        2.3512222318958035e-9,
+        3.5940668554187866e-9,
+        5.615729395885941e-9
+      ],
+      "fixedDifferences": 0,
+      "adaptedDifferences": 3874,
+      "adaptedWithoutMoon": 3874,
+      "peakStar": 9.905610340865678e-7,
+      "maxContrast": 9905610.340865677,
+      "gpu": {
+        "bake": 0.1464,
+        "lookup": 0.022176,
+        "disk": 0.307872,
+        "moon_bake": 0.119424,
+        "moon_lookup": 0.01984,
+        "moon_disk": 0.352928,
+        "stars": 0.020128,
+        "compose": 0.021152,
+        "ap": 0.014432,
+        "moon_ap": 0.01376,
+        "portrait": 0.004032
+      },
+      "cpu": {
+        "celestial_us": 3.7,
+        "bin_us": 316
+      },
+      "defaultBytes": 22282240,
+      "cpuVisibleBytes": 18612224
+    },
+    {
+      "name": "stars_seek_160",
+      "elevation": -11.4680277625724,
+      "moonElevation": 27.03338376612285,
+      "sampledMs": "63479548800000",
+      "size": [
+        160,
+        72
+      ],
+      "starSamples": 6996,
+      "visibleFlux": 99.87668539367294,
+      "blockedFlux": 0,
+      "energy": [
+        2.351220102299365e-9,
+        3.594063585965612e-9,
+        5.615724286883701e-9
+      ],
+      "vacuum": [
+        2.351220102299365e-9,
+        3.594063585965612e-9,
+        5.615724286883701e-9
+      ],
+      "fixedDifferences": 0,
+      "adaptedDifferences": 3239,
+      "adaptedWithoutMoon": 3243,
+      "peakStar": 2.157426450821731e-7,
+      "maxContrast": 2157426.4508217312,
+      "gpu": {
+        "bake": 0.13696,
+        "lookup": 0.007328,
+        "disk": 0.295136,
+        "moon_bake": 0.120064,
+        "moon_lookup": 0.006336,
+        "moon_disk": 0.346528,
+        "stars": 0.007328,
+        "compose": 0.006368,
+        "ap": 0.014368,
+        "moon_ap": 0.01376,
+        "portrait": 0.003968
+      },
+      "cpu": {
+        "celestial_us": 7.4,
+        "bin_us": 397.8
+      },
+      "defaultBytes": 8978432,
+      "cpuVisibleBytes": 5046272
+    },
+    {
+      "name": "stars_masked_160",
+      "elevation": -11.4680277625724,
+      "moonElevation": 27.03338376612285,
+      "sampledMs": "63479548800000",
+      "size": [
+        160,
+        72
+      ],
+      "starSamples": 6996,
+      "visibleFlux": 99.87668539367294,
+      "blockedFlux": 0,
+      "energy": [
+        0,
+        0,
+        0
+      ],
+      "vacuum": [
+        2.351220102299365e-9,
+        3.594063585965612e-9,
+        5.615724286883701e-9
+      ],
+      "fixedDifferences": 0,
+      "adaptedDifferences": 0,
+      "adaptedWithoutMoon": 0,
+      "peakStar": 0,
+      "maxContrast": 0,
+      "gpu": {
+        "bake": 0.164192,
+        "lookup": 0.00736,
+        "disk": 0.293088,
+        "moon_bake": 0.11904,
+        "moon_lookup": 0.006272,
+        "moon_disk": 0.346464,
+        "stars": 0.007552,
+        "compose": 0.006208,
+        "ap": 0.014336,
+        "moon_ap": 0.013728,
+        "portrait": 0.003968
+      },
+      "cpu": {
+        "celestial_us": 5.5,
+        "bin_us": 575.3
+      },
+      "defaultBytes": 8978432,
+      "cpuVisibleBytes": 5046272
+    },
+    {
+      "name": "stars_occulted_160",
+      "elevation": -11.4680277625724,
+      "moonElevation": 27.03338376612285,
+      "sampledMs": "63479548800000",
+      "size": [
+        160,
+        72
+      ],
+      "starSamples": 6996,
+      "visibleFlux": 99.84597873343299,
+      "blockedFlux": 0.030706660472787917,
+      "energy": [
+        2.350497229748402e-9,
+        3.592958606536338e-9,
+        5.613997756527846e-9
+      ],
+      "vacuum": [
+        2.350497229748402e-9,
+        3.592958606536338e-9,
+        5.613997756527846e-9
+      ],
+      "fixedDifferences": 0,
+      "adaptedDifferences": 3235,
+      "adaptedWithoutMoon": 3239,
+      "peakStar": 2.157426450821731e-7,
+      "maxContrast": 2157426.4508217312,
+      "gpu": {
+        "bake": 0.135584,
+        "lookup": 0.00736,
+        "disk": 0.497184,
+        "moon_bake": 0.119648,
+        "moon_lookup": 0.006272,
+        "moon_disk": 0.346368,
+        "stars": 0.007648,
+        "compose": 0.006304,
+        "ap": 0.014368,
+        "moon_ap": 0.013728,
+        "portrait": 0.003968
+      },
+      "cpu": {
+        "celestial_us": 2.7,
+        "bin_us": 257.9
+      },
+      "defaultBytes": 8978432,
+      "cpuVisibleBytes": 5046272
+    },
+    {
+      "name": "unified_255",
+      "elevation": -11.058482782422,
+      "moonElevation": -2.0114267607965184,
+      "sampledMs": "63479564100000",
+      "size": [
+        160,
+        72
+      ],
+      "starSamples": 7000,
+      "visibleFlux": 96.85001642613304,
+      "blockedFlux": 0,
+      "energy": [
+        1.8898613342001467e-9,
+        2.374089419557351e-9,
+        2.839436189597225e-9
+      ],
+      "vacuum": [
+        2.2799685057771777e-9,
+        3.48514875492825e-9,
+        5.445544852775199e-9
+      ],
+      "fixedDifferences": 0,
+      "adaptedDifferences": 582,
+      "adaptedWithoutMoon": 570,
+      "peakStar": 2.1318678022907989e-7,
+      "maxContrast": 1.4578510208182467,
+      "gpu": {
+        "bake": 0.246784,
+        "lookup": 0.00624,
+        "disk": 0.12544,
+        "moon_bake": 0.264064,
+        "moon_lookup": 0.005152,
+        "moon_disk": 0.141856,
+        "stars": 0.007168,
+        "compose": 0.006336,
+        "ap": 0.039872,
+        "moon_ap": 0.095232,
+        "portrait": 0.003936
+      },
+      "cpu": {
+        "celestial_us": 5.2,
+        "bin_us": 297
+      },
+      "defaultBytes": 8978432,
+      "cpuVisibleBytes": 5046272
+    },
+    {
+      "name": "unified_300",
+      "elevation": -6.93327179150074,
+      "moonElevation": -8.76614034129194,
+      "sampledMs": "63479566800000",
+      "size": [
+        160,
+        72
+      ],
+      "starSamples": 7004,
+      "visibleFlux": 98.99715185077629,
+      "blockedFlux": 0,
+      "energy": [
+        1.8895108419169845e-9,
+        2.3712963047023372e-9,
+        2.851532836795405e-9
+      ],
+      "vacuum": [
+        2.3305140692154136e-9,
+        3.5624124545882537e-9,
+        5.5662693860176175e-9
+      ],
+      "fixedDifferences": 0,
+      "adaptedDifferences": 3,
+      "adaptedWithoutMoon": 3,
+      "peakStar": 2.847131952421478e-7,
+      "maxContrast": 0.06391199968579211,
+      "gpu": {
+        "bake": 0.320096,
+        "lookup": 0.006144,
+        "disk": 0.125568,
+        "moon_bake": 0.2192,
+        "moon_lookup": 0.005024,
+        "moon_disk": 0.141792,
+        "stars": 0.007232,
+        "compose": 0.006176,
+        "ap": 0.092704,
+        "moon_ap": 0.038592,
+        "portrait": 0.004
+      },
+      "cpu": {
+        "celestial_us": 3.2,
+        "bin_us": 281
+      },
+      "defaultBytes": 8978432,
+      "cpuVisibleBytes": 5046272
+    },
+    {
+      "name": "unified_345",
+      "elevation": -1.90956398153378,
+      "moonElevation": -15.57778817648398,
+      "sampledMs": "63479569500000",
+      "size": [
+        160,
+        72
+      ],
+      "starSamples": 7008,
+      "visibleFlux": 96.95348237493998,
+      "blockedFlux": 0,
+      "energy": [
+        1.9111480339002282e-9,
+        2.4195583678182667e-9,
+        2.9040283030786883e-9
+      ],
+      "vacuum": [
+        2.28240513548528e-9,
+        3.488873349066326e-9,
+        5.451364538248849e-9
+      ],
+      "fixedDifferences": 0,
+      "adaptedDifferences": 0,
+      "adaptedWithoutMoon": 0,
+      "peakStar": 2.1969663066556677e-7,
+      "maxContrast": 0.00020372357112723475,
+      "gpu": {
+        "bake": 0.320832,
+        "lookup": 0.007008,
+        "disk": 0.127488,
+        "moon_bake": 0.180704,
+        "moon_lookup": 0.005248,
+        "moon_disk": 0.14208,
+        "stars": 0.00736,
+        "compose": 0.006304,
+        "ap": 0.095104,
+        "moon_ap": 0.038528,
+        "portrait": 0.003968
+      },
+      "cpu": {
+        "celestial_us": 4.9,
+        "bin_us": 310.3
+      },
+      "defaultBytes": 8978432,
+      "cpuVisibleBytes": 5046272
+    },
+    {
+      "name": "unified_361",
+      "elevation": 0.0606326342506963,
+      "moonElevation": -17.98456649440686,
+      "sampledMs": "63479570460000",
+      "size": [
+        160,
+        72
+      ],
+      "starSamples": 6984,
+      "visibleFlux": 96.01598247130366,
+      "blockedFlux": 0,
+      "energy": [
+        1.912354382108806e-9,
+        2.4300244846556016e-9,
+        2.917889992725252e-9
+      ],
+      "vacuum": [
+        2.2603353233563994e-9,
+        3.4551375789922286e-9,
+        5.398652359839858e-9
+      ],
+      "fixedDifferences": 0,
+      "adaptedDifferences": 0,
+      "adaptedWithoutMoon": 0,
+      "peakStar": 1.2639274871162343e-7,
+      "maxContrast": 0.00003786935728423751,
+      "gpu": {
+        "bake": 0.392512,
+        "lookup": 0.006592,
+        "disk": 0.166592,
+        "moon_bake": 0.172736,
+        "moon_lookup": 0.005312,
+        "moon_disk": 0.145792,
+        "stars": 0.00736,
+        "compose": 0.006144,
+        "ap": 0.058528,
+        "moon_ap": 0.038624,
+        "portrait": 0.003968
+      },
+      "cpu": {
+        "celestial_us": 3.9,
+        "bin_us": 384.2
+      },
+      "defaultBytes": 8978432,
+      "cpuVisibleBytes": 5046272
+    },
+    {
+      "name": "unified_397",
+      "elevation": 4.79154930727577,
+      "moonElevation": -23.31654952581504,
+      "sampledMs": "63479572620000",
+      "size": [
+        160,
+        72
+      ],
+      "starSamples": 6992,
+      "visibleFlux": 96.70761972219249,
+      "blockedFlux": 0,
+      "energy": [
+        1.9186199930598402e-9,
+        2.4345954100003357e-9,
+        2.9260131219695606e-9
+      ],
+      "vacuum": [
+        2.276617347510471e-9,
+        3.4800261688377373e-9,
+        5.437540818013797e-9
+      ],
+      "fixedDifferences": 0,
+      "adaptedDifferences": 0,
+      "adaptedWithoutMoon": 0,
+      "peakStar": 1.1165312940875083e-7,
+      "maxContrast": 0.000015370508791191002,
+      "gpu": {
+        "bake": 0.361472,
+        "lookup": 0.006368,
+        "disk": 0.179744,
+        "moon_bake": 0.173472,
+        "moon_lookup": 0.005088,
+        "moon_disk": 0.146144,
+        "stars": 0.007104,
+        "compose": 0.00624,
+        "ap": 0.058912,
+        "moon_ap": 0.038624,
+        "portrait": 0.003968
+      },
+      "cpu": {
+        "celestial_us": 5.1,
+        "bin_us": 602.2
+      },
+      "defaultBytes": 8978432,
+      "cpuVisibleBytes": 5046272
+    },
+    {
+      "name": "unified_540",
+      "elevation": 26.299859396689,
+      "moonElevation": -41.428525331914436,
+      "sampledMs": "63479581200000",
+      "size": [
+        160,
+        72
+      ],
+      "starSamples": 6980,
+      "visibleFlux": 98.50336437780801,
+      "blockedFlux": 0,
+      "energy": [
+        1.886454813972176e-9,
+        2.3589741041202952e-9,
+        2.8168197236594294e-9
+      ],
+      "vacuum": [
+        2.3188906053891005e-9,
+        3.544644862687548e-9,
+        5.538507531777902e-9
+      ],
+      "fixedDifferences": 0,
+      "adaptedDifferences": 0,
+      "adaptedWithoutMoon": 0,
+      "peakStar": 1.3695353118237108e-7,
+      "maxContrast": 0.000012288625331737956,
+      "gpu": {
+        "bake": 0.300192,
+        "lookup": 0.00672,
+        "disk": 0.178016,
+        "moon_bake": 0.17344,
+        "moon_lookup": 0.005408,
+        "moon_disk": 0.14672,
+        "stars": 0.007104,
+        "compose": 0.00624,
+        "ap": 0.056032,
+        "moon_ap": 0.038624,
+        "portrait": 0.003968
+      },
+      "cpu": {
+        "celestial_us": 5.6,
+        "bin_us": 306.3
+      },
+      "defaultBytes": 8978432,
+      "cpuVisibleBytes": 5046272
+    },
+    {
+      "name": "unified_840",
+      "elevation": 62.9222818190014,
+      "moonElevation": -34.69985194072646,
+      "sampledMs": "63479599200000",
+      "size": [
+        160,
+        72
+      ],
+      "starSamples": 6988,
+      "visibleFlux": 99.06013863406622,
+      "blockedFlux": 0,
+      "energy": [
+        1.860678364239724e-9,
+        2.2830609523935237e-9,
+        2.6469539881403466e-9
+      ],
+      "vacuum": [
+        2.3319981794421725e-9,
+        3.5646810486229482e-9,
+        5.569814063375748e-9
+      ],
+      "fixedDifferences": 0,
+      "adaptedDifferences": 0,
+      "adaptedWithoutMoon": 0,
+      "peakStar": 1.0117792470509812e-7,
+      "maxContrast": 0.000005051460202928726,
+      "gpu": {
+        "bake": 0.276736,
+        "lookup": 0.006336,
+        "disk": 0.176832,
+        "moon_bake": 0.17264,
+        "moon_lookup": 0.005184,
+        "moon_disk": 0.145792,
+        "stars": 0.007008,
+        "compose": 0.006176,
+        "ap": 0.053024,
+        "moon_ap": 0.038624,
+        "portrait": 0.003968
+      },
+      "cpu": {
+        "celestial_us": 6.3,
+        "bin_us": 315.3
+      },
+      "defaultBytes": 8978432,
+      "cpuVisibleBytes": 5046272
+    },
+    {
+      "name": "unified_1110",
+      "elevation": 32.6521926084557,
+      "moonElevation": 5.748717709893027,
+      "sampledMs": "63479615400000",
+      "size": [
+        160,
+        72
+      ],
+      "starSamples": 6996,
+      "visibleFlux": 95.22655732756505,
+      "blockedFlux": 0,
+      "energy": [
+        1.8502621661710446e-9,
+        2.2982963566337646e-9,
+        2.681551366277239e-9
+      ],
+      "vacuum": [
+        2.2417509702185953e-9,
+        3.426729610546677e-9,
+        5.354264926078042e-9
+      ],
+      "fixedDifferences": 0,
+      "adaptedDifferences": 0,
+      "adaptedWithoutMoon": 0,
+      "peakStar": 1.8646368005192926e-7,
+      "maxContrast": 0.000013065195717085785,
+      "gpu": {
+        "bake": 0.288448,
+        "lookup": 0.00624,
+        "disk": 0.1768,
+        "moon_bake": 0.28016,
+        "moon_lookup": 0.004864,
+        "moon_disk": 0.190112,
+        "stars": 0.007296,
+        "compose": 0.006208,
+        "ap": 0.055232,
+        "moon_ap": 0.058592,
+        "portrait": 0.003968
+      },
+      "cpu": {
+        "celestial_us": 3.4,
+        "bin_us": 287.4
+      },
+      "defaultBytes": 8978432,
+      "cpuVisibleBytes": 5046272
+    },
+    {
+      "name": "unified_1290",
+      "elevation": 5.16102921081751,
+      "moonElevation": 28.389194208382726,
+      "sampledMs": "63479626200000",
+      "size": [
+        160,
+        72
+      ],
+      "starSamples": 7008,
+      "visibleFlux": 100.63454588473908,
+      "blockedFlux": 0,
+      "energy": [
+        1.8970812552339756e-9,
+        2.329294249452198e-9,
+        2.7122080288216703e-9
+      ],
+      "vacuum": [
+        2.3690618051486346e-9,
+        3.6213363186761077e-9,
+        5.658337905666528e-9
+      ],
+      "fixedDifferences": 0,
+      "adaptedDifferences": 0,
+      "adaptedWithoutMoon": 0,
+      "peakStar": 2.48576043304638e-7,
+      "maxContrast": 0.00003315867183367636,
+      "gpu": {
+        "bake": 0.370176,
+        "lookup": 0.006144,
+        "disk": 0.180512,
+        "moon_bake": 0.216192,
+        "moon_lookup": 0.00512,
+        "moon_disk": 0.189472,
+        "stars": 0.007392,
+        "compose": 0.006272,
+        "ap": 0.058912,
+        "moon_ap": 0.055072,
+        "portrait": 0.004
+      },
+      "cpu": {
+        "celestial_us": 3.4,
+        "bin_us": 311.3
+      },
+      "defaultBytes": 8978432,
+      "cpuVisibleBytes": 5046272
+    },
+    {
+      "name": "unified_1327",
+      "elevation": 0.268794271669887,
+      "moonElevation": 31.22851110420027,
+      "sampledMs": "63479628420000",
+      "size": [
+        160,
+        72
+      ],
+      "starSamples": 7008,
+      "visibleFlux": 101.69444251671221,
+      "blockedFlux": 0,
+      "energy": [
+        1.90491825134323e-9,
+        2.3390618932584062e-9,
+        2.7244689586256218e-9
+      ],
+      "vacuum": [
+        2.394012674889289e-9,
+        3.6594761149625085e-9,
+        5.717931324439645e-9
+      ],
+      "fixedDifferences": 0,
+      "adaptedDifferences": 0,
+      "adaptedWithoutMoon": 0,
+      "peakStar": 2.3543564964256802e-7,
+      "maxContrast": 0.0000629099730764071,
+      "gpu": {
+        "bake": 0.373728,
+        "lookup": 0.006528,
+        "disk": 0.181888,
+        "moon_bake": 0.216928,
+        "moon_lookup": 0.004992,
+        "moon_disk": 0.18864,
+        "stars": 0.007136,
+        "compose": 0.006112,
+        "ap": 0.058656,
+        "moon_ap": 0.053952,
+        "portrait": 0.003968
+      },
+      "cpu": {
+        "celestial_us": 5.4,
+        "bin_us": 325.6
+      },
+      "defaultBytes": 8978432,
+      "cpuVisibleBytes": 5046272
+    },
+    {
+      "name": "unified_1380",
+      "elevation": -5.9365750993066,
+      "moonElevation": 33.64401562138398,
+      "sampledMs": "63479631600000",
+      "size": [
+        160,
+        72
+      ],
+      "starSamples": 6996,
+      "visibleFlux": 103.38046744747768,
+      "blockedFlux": 0,
+      "energy": [
+        1.925564138084156e-9,
+        2.3505864909807874e-9,
+        2.7351567606028537e-9
+      ],
+      "vacuum": [
+        2.433704594397573e-9,
+        3.7201489782639876e-9,
+        5.812732651564824e-9
+      ],
+      "fixedDifferences": 0,
+      "adaptedDifferences": 0,
+      "adaptedWithoutMoon": 3,
+      "peakStar": 2.8269849394746416e-7,
+      "maxContrast": 0.020254142393090365,
+      "gpu": {
+        "bake": 0.321696,
+        "lookup": 0.006336,
+        "disk": 0.128,
+        "moon_bake": 0.213856,
+        "moon_lookup": 0.00496,
+        "moon_disk": 0.1896,
+        "stars": 0.006912,
+        "compose": 0.006112,
+        "ap": 0.09344,
+        "moon_ap": 0.0536,
+        "portrait": 0.003968
+      },
+      "cpu": {
+        "celestial_us": 6,
+        "bin_us": 355.3
+      },
+      "defaultBytes": 8978432,
+      "cpuVisibleBytes": 5046272
+    },
+    {
+      "name": "unified_1440",
+      "elevation": -11.4680277625724,
+      "moonElevation": 33.74584342953056,
+      "sampledMs": "63479635200000",
+      "size": [
+        160,
+        72
+      ],
+      "starSamples": 7000,
+      "visibleFlux": 99.64387874101315,
+      "blockedFlux": 0,
+      "energy": [
+        1.908697548958393e-9,
+        2.3658212697576713e-9,
+        2.783164599254884e-9
+      ],
+      "vacuum": [
+        2.3457392304862886e-9,
+        3.5856855492493175e-9,
+        5.602633600603901e-9
+      ],
+      "fixedDifferences": 0,
+      "adaptedDifferences": 572,
+      "adaptedWithoutMoon": 810,
+      "peakStar": 8.058944445110683e-8,
+      "maxContrast": 0.5791815422298913,
+      "gpu": {
+        "bake": 0.252736,
+        "lookup": 0.00624,
+        "disk": 0.125632,
+        "moon_bake": 0.218016,
+        "moon_lookup": 0.005056,
+        "moon_disk": 0.1904,
+        "stars": 0.007136,
+        "compose": 0.006208,
+        "ap": 0.039392,
+        "moon_ap": 0.054112,
+        "portrait": 0.003968
+      },
+      "cpu": {
+        "celestial_us": 5.3,
+        "bin_us": 587.7
+      },
+      "defaultBytes": 8978432,
+      "cpuVisibleBytes": 5046272
+    },
+    {
+      "name": "unified_1570",
+      "elevation": -16.4838090906383,
+      "moonElevation": 24.941883406566053,
+      "sampledMs": "63479643000000",
+      "size": [
+        160,
+        72
+      ],
+      "starSamples": 7008,
+      "visibleFlux": 98.2044803778883,
+      "blockedFlux": 0,
+      "energy": [
+        1.911538737334199e-9,
+        2.3999645048510477e-9,
+        2.8573874887459545e-9
+      ],
+      "vacuum": [
+        2.311855195391132e-9,
+        3.5338905927142766e-9,
+        5.521703964880016e-9
+      ],
+      "fixedDifferences": 0,
+      "adaptedDifferences": 1121,
+      "adaptedWithoutMoon": 2999,
+      "peakStar": 2.2864482218665216e-7,
+      "maxContrast": 9.860675360462793,
+      "gpu": {
+        "bake": 0.222784,
+        "lookup": 0.006336,
+        "disk": 0.125824,
+        "moon_bake": 0.215232,
+        "moon_lookup": 0.005056,
+        "moon_disk": 0.190016,
+        "stars": 0.007072,
+        "compose": 0.006144,
+        "ap": 0.039296,
+        "moon_ap": 0.05552,
+        "portrait": 0.003968
+      },
+      "cpu": {
+        "celestial_us": 3.3,
+        "bin_us": 295.2
+      },
+      "defaultBytes": 8978432,
+      "cpuVisibleBytes": 5046272
+    },
+    {
+      "name": "unified_1740",
+      "elevation": -6.93327179150074,
+      "moonElevation": 2.243581853680303,
+      "sampledMs": "63479653200000",
+      "size": [
+        160,
+        72
+      ],
+      "starSamples": 6984,
+      "visibleFlux": 99.73011483218028,
+      "blockedFlux": 0,
+      "energy": [
+        1.8949623664009635e-9,
+        2.3757735844833998e-9,
+        2.854976631037384e-9
+      ],
+      "vacuum": [
+        2.3477692025527987e-9,
+        3.588788581008765e-9,
+        5.607482067510115e-9
+      ],
+      "fixedDifferences": 0,
+      "adaptedDifferences": 1,
+      "adaptedWithoutMoon": 4,
+      "peakStar": 3.0970974762567494e-7,
+      "maxContrast": 0.06965476817396758,
+      "gpu": {
+        "bake": 0.323104,
+        "lookup": 0.006496,
+        "disk": 0.125728,
+        "moon_bake": 0.301824,
+        "moon_lookup": 0.004992,
+        "moon_disk": 0.191168,
+        "stars": 0.007136,
+        "compose": 0.006368,
+        "ap": 0.092672,
+        "moon_ap": 0.058176,
+        "portrait": 0.003936
+      },
+      "cpu": {
+        "celestial_us": 3,
+        "bin_us": 312.1
+      },
+      "defaultBytes": 8978432,
+      "cpuVisibleBytes": 5046272
+    },
+    {
+      "name": "unified_1801",
+      "elevation": 0.0606326342506963,
+      "moonElevation": -6.993840131659162,
+      "sampledMs": "63479656860000",
+      "size": [
+        160,
+        72
+      ],
+      "starSamples": 6992,
+      "visibleFlux": 96.67561552754084,
+      "blockedFlux": 0,
+      "energy": [
+        1.9155963288515737e-9,
+        2.4321474397991575e-9,
+        2.920090554731595e-9
+      ],
+      "vacuum": [
+        2.275863576480586e-9,
+        3.4788740050262596e-9,
+        5.435740514995327e-9
+      ],
+      "fixedDifferences": 0,
+      "adaptedDifferences": 0,
+      "adaptedWithoutMoon": 0,
+      "peakStar": 1.1534558552739327e-7,
+      "maxContrast": 0.000032090024831248846,
+      "gpu": {
+        "bake": 0.401952,
+        "lookup": 0.006432,
+        "disk": 0.166784,
+        "moon_bake": 0.263712,
+        "moon_lookup": 0.005344,
+        "moon_disk": 0.14176,
+        "stars": 0.007424,
+        "compose": 0.006272,
+        "ap": 0.058496,
+        "moon_ap": 0.087456,
+        "portrait": 0.003968
+      },
+      "cpu": {
+        "celestial_us": 3.1,
+        "bin_us": 300.8
+      },
+      "defaultBytes": 8978432,
+      "cpuVisibleBytes": 5046272
+    },
+    {
+      "name": "deep_night",
+      "elevation": -24,
+      "moonElevation": -28.97973878281568,
+      "sampledMs": "63480844800000",
+      "size": [
+        160,
+        72
+      ],
+      "starSamples": 7000,
+      "visibleFlux": 96.15890288714675,
+      "blockedFlux": 0,
+      "energy": [
+        1.892718001982674e-9,
+        2.3816544703523428e-9,
+        2.8307106958224367e-9
+      ],
+      "vacuum": [
+        2.263700928393913e-9,
+        3.4602822331097514e-9,
+        5.406690879012395e-9
+      ],
+      "fixedDifferences": 0,
+      "adaptedDifferences": 2842,
+      "adaptedWithoutMoon": 2842,
+      "peakStar": 1.2081258660145977e-7,
+      "maxContrast": 1208125.8660145977,
+      "gpu": {
+        "bake": 0.225344,
+        "lookup": 0.006304,
+        "disk": 0.12896,
+        "moon_bake": 0.171904,
+        "moon_lookup": 0.005376,
+        "moon_disk": 0.146048,
+        "stars": 0.00688,
+        "compose": 0.00624,
+        "ap": 0.039264,
+        "moon_ap": 0.038656,
+        "portrait": 0.003968
+      },
+      "cpu": {
+        "celestial_us": 4.5,
+        "bin_us": 414.3
+      },
+      "defaultBytes": 8978432,
+      "cpuVisibleBytes": 5046272
+    },
+    {
+      "name": "moonlit_twilight",
+      "elevation": -16,
+      "moonElevation": 27.03338376612285,
+      "sampledMs": "63479548800000",
+      "size": [
+        160,
+        72
+      ],
+      "starSamples": 6996,
+      "visibleFlux": 99.87668539367294,
+      "blockedFlux": 0,
+      "energy": [
+        1.9087677984996382e-9,
+        2.3635919054868452e-9,
+        2.7789712553593156e-9
+      ],
+      "vacuum": [
+        2.351220102299365e-9,
+        3.594063585965612e-9,
+        5.615724286883701e-9
+      ],
+      "fixedDifferences": 0,
+      "adaptedDifferences": 1257,
+      "adaptedWithoutMoon": 2842,
+      "peakStar": 1.6220789689214143e-7,
+      "maxContrast": 7.056908106549264,
+      "gpu": {
+        "bake": 0.24576,
+        "lookup": 0.006304,
+        "disk": 0.128512,
+        "moon_bake": 0.2144,
+        "moon_lookup": 0.00512,
+        "moon_disk": 0.189696,
+        "stars": 0.007232,
+        "compose": 0.006144,
+        "ap": 0.03936,
+        "moon_ap": 0.055264,
+        "portrait": 0.003968
+      },
+      "cpu": {
+        "celestial_us": 2.4,
+        "bin_us": 298
+      },
+      "defaultBytes": 8978432,
+      "cpuVisibleBytes": 5046272
+    }
+  ],
+  "sheet": [
+    "unified_255",
+    "unified_300",
+    "unified_345",
+    "unified_361",
+    "unified_397",
+    "unified_540",
+    "unified_840",
+    "unified_1110",
+    "unified_1290",
+    "unified_1327",
+    "unified_1380",
+    "unified_1440",
+    "unified_1570",
+    "unified_1740",
+    "unified_1801",
+    "deep_night"
+  ],
+  "night": [
+    "unified_1440",
+    "unified_1570",
+    "deep_night",
+    "moonlit_twilight"
+  ],
+  "selected": [
+    "unified_345",
+    "unified_361",
+    "unified_840",
+    "unified_1327",
+    "unified_1380",
+    "unified_1570",
+    "unified_1801"
+  ]
+}

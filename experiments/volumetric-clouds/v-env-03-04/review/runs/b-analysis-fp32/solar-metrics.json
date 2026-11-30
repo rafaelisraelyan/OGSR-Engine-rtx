@@ -1,0 +1,951 @@
+{
+  "exposure": 12,
+  "failures": [],
+  "rows": [
+    {
+      "case": "vacuum_clear_disk_160",
+      "elevation": 5,
+      "width": 160,
+      "height": 72,
+      "covered": 0.9999996647238731,
+      "totalCoverage": 0.9999996647238731,
+      "integrated": [
+        1.4736123929135942,
+        1.849913388837844,
+        1.9114772934807929
+      ],
+      "aboveHorizon": [
+        1.4736123929135942,
+        1.849913388837844,
+        1.9114772934807929
+      ],
+      "apError": 0,
+      "maxSky": 0,
+      "skyTotal": 0,
+      "bakeMs": 0.250368,
+      "lookupMs": 0.00736,
+      "diskMs": 0.346304,
+      "composeMs": 0.005824,
+      "apMs": 0.015584,
+      "deviceBytes": 6488064
+    },
+    {
+      "case": "vacuum_clear_disk_320",
+      "elevation": 5,
+      "width": 320,
+      "height": 144,
+      "covered": 0.9999997923150659,
+      "totalCoverage": 0.9999997923150659,
+      "integrated": [
+        1.4739102896652823,
+        1.850287325489214,
+        1.9118636507342432
+      ],
+      "aboveHorizon": [
+        1.4739102896652823,
+        1.850287325489214,
+        1.9118636507342432
+      ],
+      "apError": 0,
+      "maxSky": 0,
+      "skyTotal": 0,
+      "bakeMs": 0.23088,
+      "lookupMs": 0.026048,
+      "diskMs": 0.355328,
+      "composeMs": 0.018432,
+      "apMs": 0.0144,
+      "deviceBytes": 13172736
+    },
+    {
+      "case": "vacuum_touch_low_160",
+      "elevation": 0.266425374735833,
+      "width": 160,
+      "height": 72,
+      "covered": 1.0000003278255463,
+      "totalCoverage": 1.0000003278255463,
+      "integrated": [
+        1.4735438255941986,
+        1.849827322533,
+        1.9113883400998335
+      ],
+      "aboveHorizon": [
+        1.4735438255941986,
+        1.849827322533,
+        1.9113883400998335
+      ],
+      "apError": 0,
+      "maxSky": 0,
+      "skyTotal": 0,
+      "bakeMs": 0.242048,
+      "lookupMs": 0.007232,
+      "diskMs": 0.34992,
+      "composeMs": 0.005664,
+      "apMs": 0.014272,
+      "deviceBytes": 6488064
+    },
+    {
+      "case": "vacuum_touch_low_320",
+      "elevation": 0.266425374735833,
+      "width": 320,
+      "height": 144,
+      "covered": 1.0000003854511306,
+      "totalCoverage": 1.0000003854511306,
+      "integrated": [
+        1.4739151618460933,
+        1.850293517525689,
+        1.911870010246655
+      ],
+      "aboveHorizon": [
+        1.4739151618460933,
+        1.850293517525689,
+        1.911870010246655
+      ],
+      "apError": 0,
+      "maxSky": 0,
+      "skyTotal": 0,
+      "bakeMs": 0.244864,
+      "lookupMs": 0.025024,
+      "diskMs": 0.357536,
+      "composeMs": 0.018432,
+      "apMs": 0.014368,
+      "deviceBytes": 13172736
+    },
+    {
+      "case": "vacuum_half_160",
+      "elevation": 0,
+      "width": 160,
+      "height": 72,
+      "covered": 0.5000000521540642,
+      "totalCoverage": 1.0000000596046448,
+      "integrated": [
+        0.736763788459208,
+        0.9249034631418509,
+        0.9556836194628712
+      ],
+      "aboveHorizon": [
+        0.736763788459208,
+        0.9249034631418509,
+        0.9556836194628712
+      ],
+      "apError": 0,
+      "maxSky": 0,
+      "skyTotal": 0,
+      "bakeMs": 0.124352,
+      "lookupMs": 0.007584,
+      "diskMs": 0.323584,
+      "composeMs": 0.0056,
+      "apMs": 0.014272,
+      "deviceBytes": 6488064
+    },
+    {
+      "case": "vacuum_half_320",
+      "elevation": 0,
+      "width": 320,
+      "height": 144,
+      "covered": 0.5000001043081284,
+      "totalCoverage": 1.0000001788139343,
+      "integrated": [
+        0.7369499488293447,
+        0.9251372016023325,
+        0.9559251002104705
+      ],
+      "aboveHorizon": [
+        0.7369499488293447,
+        0.9251372016023325,
+        0.9559251002104705
+      ],
+      "apError": 0,
+      "maxSky": 0,
+      "skyTotal": 0,
+      "bakeMs": 0.1456,
+      "lookupMs": 0.025984,
+      "diskMs": 0.334464,
+      "composeMs": 0.01776,
+      "apMs": 0.014336,
+      "deviceBytes": 13172736
+    },
+    {
+      "case": "vacuum_touch_high_160",
+      "elevation": -0.266425374735833,
+      "width": 160,
+      "height": 72,
+      "covered": 0,
+      "totalCoverage": 1.000000238418579,
+      "integrated": [
+        0,
+        0,
+        0
+      ],
+      "aboveHorizon": [
+        0,
+        0,
+        0
+      ],
+      "apError": 0,
+      "maxSky": 0,
+      "skyTotal": 0,
+      "bakeMs": 0.213408,
+      "lookupMs": 0.007456,
+      "diskMs": 0.29872,
+      "composeMs": 0.005728,
+      "apMs": 0.02656,
+      "deviceBytes": 6488064
+    },
+    {
+      "case": "vacuum_touch_high_320",
+      "elevation": -0.266425374735833,
+      "width": 320,
+      "height": 144,
+      "covered": 0,
+      "totalCoverage": 1.0000002811430022,
+      "integrated": [
+        0,
+        0,
+        0
+      ],
+      "aboveHorizon": [
+        0,
+        0,
+        0
+      ],
+      "apError": 0,
+      "maxSky": 0,
+      "skyTotal": 0,
+      "bakeMs": 0.2232,
+      "lookupMs": 0.025376,
+      "diskMs": 0.31008,
+      "composeMs": 0.017984,
+      "apMs": 0.026368,
+      "deviceBytes": 13172736
+    },
+    {
+      "case": "vacuum_hidden_160",
+      "elevation": -0.346425374735833,
+      "width": 160,
+      "height": 72,
+      "covered": 0,
+      "totalCoverage": 1.000000461935997,
+      "integrated": [
+        0,
+        0,
+        0
+      ],
+      "aboveHorizon": [
+        0,
+        0,
+        0
+      ],
+      "apError": 0,
+      "maxSky": 0,
+      "skyTotal": 0,
+      "bakeMs": 0.33856,
+      "lookupMs": 0.00704,
+      "diskMs": 0.298048,
+      "composeMs": 0.005632,
+      "apMs": 0.026176,
+      "deviceBytes": 6488064
+    },
+    {
+      "case": "vacuum_hidden_320",
+      "elevation": -0.346425374735833,
+      "width": 320,
+      "height": 144,
+      "covered": 0,
+      "totalCoverage": 1.0000002044253051,
+      "integrated": [
+        0,
+        0,
+        0
+      ],
+      "aboveHorizon": [
+        0,
+        0,
+        0
+      ],
+      "apError": 0,
+      "maxSky": 0,
+      "skyTotal": 0,
+      "bakeMs": 0.213024,
+      "lookupMs": 0.025152,
+      "diskMs": 0.309536,
+      "composeMs": 0.018048,
+      "apMs": 0.026336,
+      "deviceBytes": 13172736
+    },
+    {
+      "case": "day_255",
+      "elevation": -11.058482782422,
+      "width": 160,
+      "height": 72,
+      "covered": 0,
+      "totalCoverage": 1.0000003764871508,
+      "integrated": [
+        0,
+        0,
+        0
+      ],
+      "aboveHorizon": [
+        0,
+        0,
+        0
+      ],
+      "apError": 1.5126033758861013e-10,
+      "maxSky": 0.00006493619730463251,
+      "skyTotal": 0.000010660337146259945,
+      "bakeMs": 0.265024,
+      "lookupMs": 0.006592,
+      "diskMs": 0.14176,
+      "composeMs": 0.00576,
+      "apMs": 0.039872,
+      "deviceBytes": 6488064
+    },
+    {
+      "case": "day_300",
+      "elevation": -6.93327179150074,
+      "width": 160,
+      "height": 72,
+      "covered": 0,
+      "totalCoverage": 1.0000000968575478,
+      "integrated": [
+        0,
+        0,
+        0
+      ],
+      "aboveHorizon": [
+        0,
+        0,
+        0
+      ],
+      "apError": 3.2608795663691126e-9,
+      "maxSky": 0.0013160251546651125,
+      "skyTotal": 0.0005242136503461383,
+      "bakeMs": 0.3096,
+      "lookupMs": 0.006368,
+      "diskMs": 0.14128,
+      "composeMs": 0.00576,
+      "apMs": 0.09264,
+      "deviceBytes": 6488064
+    },
+    {
+      "case": "day_345",
+      "elevation": -1.90956398153378,
+      "width": 160,
+      "height": 72,
+      "covered": 0,
+      "totalCoverage": 1.0000001043081284,
+      "integrated": [
+        0,
+        0,
+        0
+      ],
+      "aboveHorizon": [
+        0,
+        0,
+        0
+      ],
+      "apError": 5.464244168251753e-8,
+      "maxSky": 0.028996247798204422,
+      "skyTotal": 0.04736171654893716,
+      "bakeMs": 0.337728,
+      "lookupMs": 0.006656,
+      "diskMs": 0.142112,
+      "composeMs": 0.00576,
+      "apMs": 0.095136,
+      "deviceBytes": 6488064
+    },
+    {
+      "case": "day_397",
+      "elevation": 4.79154930727577,
+      "width": 160,
+      "height": 72,
+      "covered": 1.0000003122258931,
+      "totalCoverage": 1.0000003122258931,
+      "integrated": [
+        0.7852463289291792,
+        0.44146986584169184,
+        0.11088315204889054
+      ],
+      "aboveHorizon": [
+        1.473683562331739,
+        1.8500027580733174,
+        1.9115696904519912
+      ],
+      "apError": 0.0000013629905879497528,
+      "maxSky": 0.48590824007987976,
+      "skyTotal": 0.4891357683341212,
+      "bakeMs": 0.367616,
+      "lookupMs": 0.006464,
+      "diskMs": 0.189088,
+      "composeMs": 0.005792,
+      "apMs": 0.058944,
+      "deviceBytes": 6488064
+    },
+    {
+      "case": "day_540",
+      "elevation": 26.299859396689,
+      "width": 160,
+      "height": 72,
+      "covered": 1.0000001303887984,
+      "totalCoverage": 1.0000001303887984,
+      "integrated": [
+        1.2840196388821232,
+        1.3460591885030575,
+        1.0397728982749785
+      ],
+      "aboveHorizon": [
+        1.4737135528279957,
+        1.85004056674348,
+        1.91160868973845
+      ],
+      "apError": 0.000010691583156585693,
+      "maxSky": 0.22911104559898376,
+      "skyTotal": 1.495871927476802,
+      "bakeMs": 0.294784,
+      "lookupMs": 0.006496,
+      "diskMs": 0.187584,
+      "composeMs": 0.005792,
+      "apMs": 0.056064,
+      "deviceBytes": 6488064
+    },
+    {
+      "case": "day_840",
+      "elevation": 62.9222818190014,
+      "width": 160,
+      "height": 72,
+      "covered": 0.9999999769497663,
+      "totalCoverage": 0.9999999769497663,
+      "integrated": [
+        1.375667812457147,
+        1.5778200304258743,
+        1.4100650122184082
+      ],
+      "aboveHorizon": [
+        1.47390206308749,
+        1.8502771580286552,
+        1.9118530699684397
+      ],
+      "apError": 0.000002551823854446411,
+      "maxSky": 0.21405227482318878,
+      "skyTotal": 2.318933150024335,
+      "bakeMs": 0.275424,
+      "lookupMs": 0.006464,
+      "diskMs": 0.185632,
+      "composeMs": 0.005664,
+      "apMs": 0.052896,
+      "deviceBytes": 6488064
+    },
+    {
+      "case": "day_1110",
+      "elevation": 32.6521926084557,
+      "width": 160,
+      "height": 72,
+      "covered": 0.9999999813735485,
+      "totalCoverage": 0.9999999813735485,
+      "integrated": [
+        1.3156911511467413,
+        1.4237984009488511,
+        1.1582305064859113
+      ],
+      "aboveHorizon": [
+        1.4737408315796552,
+        1.8500747662825163,
+        1.9116438634562867
+      ],
+      "apError": 0.0000030938535928726196,
+      "maxSky": 0.2187609076499939,
+      "skyTotal": 1.6893959045980573,
+      "bakeMs": 0.286368,
+      "lookupMs": 0.006272,
+      "diskMs": 0.18608,
+      "composeMs": 0.005664,
+      "apMs": 0.055296,
+      "deviceBytes": 6488064
+    },
+    {
+      "case": "day_1290",
+      "elevation": 5.16102921081751,
+      "width": 160,
+      "height": 72,
+      "covered": 0.9999999590218067,
+      "totalCoverage": 0.9999999590218067,
+      "integrated": [
+        0.8134337376612898,
+        0.4774190267280991,
+        0.1306933044861255
+      ],
+      "aboveHorizon": [
+        1.4737308025466882,
+        1.8500621660879948,
+        1.9116309247198804
+      ],
+      "apError": 0.000001092907041311264,
+      "maxSky": 0.4913669526576996,
+      "skyTotal": 0.5158619080724379,
+      "bakeMs": 0.376448,
+      "lookupMs": 0.00672,
+      "diskMs": 0.18912,
+      "composeMs": 0.00576,
+      "apMs": 0.058944,
+      "deviceBytes": 6488064
+    },
+    {
+      "case": "day_1320",
+      "elevation": 1.16277610757599,
+      "width": 160,
+      "height": 72,
+      "covered": 1.0000000446962076,
+      "totalCoverage": 1.0000000446962076,
+      "integrated": [
+        0.3603791087360464,
+        0.08518718007946105,
+        0.003043875577986538
+      ],
+      "aboveHorizon": [
+        1.473659968434135,
+        1.8499731880605854,
+        1.911538995388538
+      ],
+      "apError": 2.323649823665619e-7,
+      "maxSky": 0.310791015625,
+      "skyTotal": 0.2188588591901243,
+      "bakeMs": 0.381312,
+      "lookupMs": 0.0064,
+      "diskMs": 0.191104,
+      "composeMs": 0.005856,
+      "apMs": 0.058592,
+      "deviceBytes": 6488064
+    },
+    {
+      "case": "day_1380",
+      "elevation": -5.9365750993066,
+      "width": 160,
+      "height": 72,
+      "covered": 0,
+      "totalCoverage": 1.0000004172325134,
+      "integrated": [
+        0,
+        0,
+        0
+      ],
+      "aboveHorizon": [
+        0,
+        0,
+        0
+      ],
+      "apError": 2.080014382954687e-9,
+      "maxSky": 0.0024095356930047274,
+      "skyTotal": 0.001364941313289257,
+      "bakeMs": 0.316064,
+      "lookupMs": 0.006624,
+      "diskMs": 0.141792,
+      "composeMs": 0.005664,
+      "apMs": 0.09328,
+      "deviceBytes": 6488064
+    },
+    {
+      "case": "day_1440",
+      "elevation": -11.4680277625724,
+      "width": 160,
+      "height": 72,
+      "covered": 0,
+      "totalCoverage": 1.0000000149011612,
+      "integrated": [
+        0,
+        0,
+        0
+      ],
+      "aboveHorizon": [
+        0,
+        0,
+        0
+      ],
+      "apError": 1.2391865311656147e-11,
+      "maxSky": 0.00004488043487071991,
+      "skyTotal": 0.000006689780676516147,
+      "bakeMs": 0.253056,
+      "lookupMs": 0.006112,
+      "diskMs": 0.147584,
+      "composeMs": 0.005952,
+      "apMs": 0.039392,
+      "deviceBytes": 6488064
+    },
+    {
+      "case": "day_1740",
+      "elevation": -6.93327179150074,
+      "width": 160,
+      "height": 72,
+      "covered": 0,
+      "totalCoverage": 1.0000000968575478,
+      "integrated": [
+        0,
+        0,
+        0
+      ],
+      "aboveHorizon": [
+        0,
+        0,
+        0
+      ],
+      "apError": 3.2608795663691126e-9,
+      "maxSky": 0.0013160251546651125,
+      "skyTotal": 0.0005242136503461383,
+      "bakeMs": 0.324608,
+      "lookupMs": 0.006528,
+      "diskMs": 0.14192,
+      "composeMs": 0.00576,
+      "apMs": 0.092544,
+      "deviceBytes": 6488064
+    },
+    {
+      "case": "earth_ground_clear_disk_160",
+      "elevation": 5,
+      "width": 160,
+      "height": 72,
+      "covered": 0.9999996647238731,
+      "totalCoverage": 0.9999996647238731,
+      "integrated": [
+        0.8011156518187499,
+        0.4616081335939791,
+        0.1217969026036686
+      ],
+      "aboveHorizon": [
+        1.4736123929135942,
+        1.849913388837844,
+        1.9114772934807929
+      ],
+      "apError": 0.000001309206709265709,
+      "maxSky": 0.4868202805519104,
+      "skyTotal": 0.504112740874261,
+      "bakeMs": 0.238688,
+      "lookupMs": 0.00752,
+      "diskMs": 0.471264,
+      "composeMs": 0.00624,
+      "apMs": 0.059584,
+      "deviceBytes": 6488064
+    },
+    {
+      "case": "earth_ground_clear_disk_320",
+      "elevation": 5,
+      "width": 320,
+      "height": 144,
+      "covered": 0.9999997923150659,
+      "totalCoverage": 0.9999997923150659,
+      "integrated": [
+        0.8012782621443633,
+        0.46170205250463114,
+        0.12182181954794523
+      ],
+      "aboveHorizon": [
+        1.4739102896652823,
+        1.850287325489214,
+        1.9118636507342432
+      ],
+      "apError": 8.682254701852798e-7,
+      "maxSky": 0.5799358487129211,
+      "skyTotal": 0.5042618653304589,
+      "bakeMs": 0.233504,
+      "lookupMs": 0.025856,
+      "diskMs": 0.356064,
+      "composeMs": 0.018592,
+      "apMs": 0.238272,
+      "deviceBytes": 13172736
+    },
+    {
+      "case": "earth_ground_touch_low_160",
+      "elevation": 0.266425374735833,
+      "width": 160,
+      "height": 72,
+      "covered": 1.0000003278255463,
+      "totalCoverage": 1.0000003278255463,
+      "integrated": [
+        0.20470014417269422,
+        0.028962403002955845,
+        0.00029757588165006134
+      ],
+      "aboveHorizon": [
+        1.4735438255941986,
+        1.849827322533,
+        1.9113883400998335
+      ],
+      "apError": 1.9941944628953934e-7,
+      "maxSky": 0.220505952835083,
+      "skyTotal": 0.1576353870085398,
+      "bakeMs": 0.237984,
+      "lookupMs": 0.007456,
+      "diskMs": 0.350112,
+      "composeMs": 0.005568,
+      "apMs": 0.058912,
+      "deviceBytes": 6488064
+    },
+    {
+      "case": "earth_ground_touch_low_320",
+      "elevation": 0.266425374735833,
+      "width": 320,
+      "height": 144,
+      "covered": 1.0000003854511306,
+      "totalCoverage": 1.0000003854511306,
+      "integrated": [
+        0.2047516650505022,
+        0.028969703923234943,
+        0.00029765065399380724
+      ],
+      "aboveHorizon": [
+        1.4739151618460933,
+        1.850293517525689,
+        1.911870010246655
+      ],
+      "apError": 2.0558945834636688e-7,
+      "maxSky": 0.26720792055130005,
+      "skyTotal": 0.15763270642150112,
+      "bakeMs": 0.244544,
+      "lookupMs": 0.025824,
+      "diskMs": 0.48512,
+      "composeMs": 0.019968,
+      "apMs": 0.060224,
+      "deviceBytes": 13172736
+    },
+    {
+      "case": "earth_ground_half_160",
+      "elevation": 0,
+      "width": 160,
+      "height": 72,
+      "covered": 0.5000000521540642,
+      "totalCoverage": 1.0000000596046448,
+      "integrated": [
+        0.08858982234336651,
+        0.011053381484568369,
+        0.00008076158306401221
+      ],
+      "aboveHorizon": [
+        0.736763788459208,
+        0.9249034631418509,
+        0.9556836194628712
+      ],
+      "apError": 1.8702121451497078e-7,
+      "maxSky": 0.1912393867969513,
+      "skyTotal": 0.14054649717625414,
+      "bakeMs": 0.131744,
+      "lookupMs": 0.008096,
+      "diskMs": 0.324928,
+      "composeMs": 0.005664,
+      "apMs": 0.060512,
+      "deviceBytes": 6488064
+    },
+    {
+      "case": "earth_ground_half_320",
+      "elevation": 0,
+      "width": 320,
+      "height": 144,
+      "covered": 0.5000001043081284,
+      "totalCoverage": 1.0000001788139343,
+      "integrated": [
+        0.08861218430003888,
+        0.011056175605875216,
+        0.00008078198087937798
+      ],
+      "aboveHorizon": [
+        0.7369499488293447,
+        0.9251372016023325,
+        0.9559251002104705
+      ],
+      "apError": 2.5029294192790985e-7,
+      "maxSky": 0.23126046359539032,
+      "skyTotal": 0.14053171884588728,
+      "bakeMs": 0.12288,
+      "lookupMs": 0.026432,
+      "diskMs": 0.335392,
+      "composeMs": 0.01904,
+      "apMs": 0.05888,
+      "deviceBytes": 13172736
+    },
+    {
+      "case": "earth_ground_touch_high_160",
+      "elevation": -0.266425374735833,
+      "width": 160,
+      "height": 72,
+      "covered": 0,
+      "totalCoverage": 1.000000238418579,
+      "integrated": [
+        0,
+        0,
+        0
+      ],
+      "aboveHorizon": [
+        0,
+        0,
+        0
+      ],
+      "apError": 1.6772537492215633e-7,
+      "maxSky": 0.15605129301548004,
+      "skyTotal": 0.12403664180609857,
+      "bakeMs": 0.21392,
+      "lookupMs": 0.007776,
+      "diskMs": 0.298272,
+      "composeMs": 0.147072,
+      "apMs": 0.096064,
+      "deviceBytes": 6488064
+    },
+    {
+      "case": "earth_ground_touch_high_320",
+      "elevation": -0.266425374735833,
+      "width": 320,
+      "height": 144,
+      "covered": 0,
+      "totalCoverage": 1.0000002811430022,
+      "integrated": [
+        0,
+        0,
+        0
+      ],
+      "aboveHorizon": [
+        0,
+        0,
+        0
+      ],
+      "apError": 1.7078127712011337e-7,
+      "maxSky": 0.18560224771499634,
+      "skyTotal": 0.12396888546379028,
+      "bakeMs": 0.215328,
+      "lookupMs": 0.025376,
+      "diskMs": 0.310848,
+      "composeMs": 0.017952,
+      "apMs": 0.229152,
+      "deviceBytes": 13172736
+    },
+    {
+      "case": "earth_ground_hidden_160",
+      "elevation": -0.346425374735833,
+      "width": 160,
+      "height": 72,
+      "covered": 0,
+      "totalCoverage": 1.000000461935997,
+      "integrated": [
+        0,
+        0,
+        0
+      ],
+      "aboveHorizon": [
+        0,
+        0,
+        0
+      ],
+      "apError": 1.682201400399208e-7,
+      "maxSky": 0.14492803812026978,
+      "skyTotal": 0.11914256819691499,
+      "bakeMs": 0.21552,
+      "lookupMs": 0.007744,
+      "diskMs": 0.609504,
+      "composeMs": 0.006272,
+      "apMs": 0.095936,
+      "deviceBytes": 6488064
+    },
+    {
+      "case": "earth_ground_hidden_320",
+      "elevation": -0.346425374735833,
+      "width": 320,
+      "height": 144,
+      "covered": 0,
+      "totalCoverage": 1.0000002044253051,
+      "integrated": [
+        0,
+        0,
+        0
+      ],
+      "aboveHorizon": [
+        0,
+        0,
+        0
+      ],
+      "apError": 7.28759914636612e-8,
+      "maxSky": 0.171390101313591,
+      "skyTotal": 0.11905470739552172,
+      "bakeMs": 0.240512,
+      "lookupMs": 0.025568,
+      "diskMs": 0.314368,
+      "composeMs": 0.017824,
+      "apMs": 0.09568,
+      "deviceBytes": 13172736
+    },
+    {
+      "case": "earth_ground_civil_160",
+      "elevation": -6,
+      "width": 160,
+      "height": 72,
+      "covered": 0,
+      "totalCoverage": 0.999999925494194,
+      "integrated": [
+        0,
+        0,
+        0
+      ],
+      "aboveHorizon": [
+        0,
+        0,
+        0
+      ],
+      "apError": 2.0686456991825253e-9,
+      "maxSky": 0.0023191627115011215,
+      "skyTotal": 0.0012832824194759494,
+      "bakeMs": 0.2136,
+      "lookupMs": 0.007392,
+      "diskMs": 0.298304,
+      "composeMs": 0.0056,
+      "apMs": 0.09296,
+      "deviceBytes": 6488064
+    },
+    {
+      "case": "earth_ground_nautical_160",
+      "elevation": -12,
+      "width": 160,
+      "height": 72,
+      "covered": 0,
+      "totalCoverage": 1.0000003698514774,
+      "integrated": [
+        0,
+        0,
+        0
+      ],
+      "aboveHorizon": [
+        0,
+        0,
+        0
+      ],
+      "apError": 8.473932666674955e-11,
+      "maxSky": 0.000026617724870448,
+      "skyTotal": 0.000004079908469121519,
+      "bakeMs": 0.134592,
+      "lookupMs": 0.007552,
+      "diskMs": 0.29776,
+      "composeMs": 0.005792,
+      "apMs": 0.039424,
+      "deviceBytes": 6488064
+    },
+    {
+      "case": "earth_ground_astronomical_160",
+      "elevation": -18,
+      "width": 160,
+      "height": 72,
+      "covered": 0,
+      "totalCoverage": 1.0000000826548785,
+      "integrated": [
+        0,
+        0,
+        0
+      ],
+      "aboveHorizon": [
+        0,
+        0,
+        0
+      ],
+      "apError": 1.549975425785277e-14,
+      "maxSky": 1.628648682583389e-8,
+      "skyTotal": 2.7827198642276166e-9,
+      "bakeMs": 0.097632,
+      "lookupMs": 0.00752,
+      "diskMs": 0.302912,
+      "composeMs": 0.00576,
+      "apMs": 0.039456,
+      "deviceBytes": 6488064
+    }
+  ]
+}

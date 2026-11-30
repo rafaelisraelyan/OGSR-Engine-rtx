@@ -1,0 +1,11 @@
+{
+  "executable": "D:\\Coding Project\\OGSR ENGINE fork from rtx\\artifacts\\V-MATH-02A\\build-dev\\v-env-03-04\\d-unified\\OGSRAtmosphereTransportProbe.exe",
+  "sha256": "6D5D06D59C3A4491BB25E4C574B4142E0D887CD9899D11FDC5283A35C4556EB8",
+  "arguments": [
+    "\"D:\\Coding Project\\OGSR ENGINE fork from rtx\\artifacts\\V-ENV-03-04-CELESTIAL-BATCH\\runs\\final-a\\raw\""
+  ],
+  "start_moscow": "2026-11-30T08:25:47.6994855+03:00",
+  "timed_out": false,
+  "exit_code": 0,
+  "end_moscow": "2026-11-30T08:25:50.5905255+03:00"
+}

@@ -1,0 +1,6 @@
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\AtmosphereTransportSky.hlsl(139,5): warning X4000: use of potentially uninitialized variable (ProbeDirection)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\AtmosphereTransport.hlsl(88,20): warning X4000: use of potentially uninitialized variable (GroundDirect)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+
+compilation object save succeeded; see D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\DirectSky.dxbc

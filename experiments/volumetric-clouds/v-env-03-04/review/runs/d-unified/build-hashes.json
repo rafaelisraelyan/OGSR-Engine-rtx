@@ -1,0 +1,37 @@
+[
+  {
+    "Algorithm": "SHA256",
+    "Hash": "6D5D06D59C3A4491BB25E4C574B4142E0D887CD9899D11FDC5283A35C4556EB8",
+    "Path": "D:\\Coding Project\\OGSR ENGINE fork from rtx\\artifacts\\V-MATH-02A\\build-dev\\v-env-03-04\\d-unified\\OGSRAtmosphereTransportProbe.exe"
+  },
+  {
+    "Algorithm": "SHA256",
+    "Hash": "86BAFC7091C572894AB21E7F558178ECE71257B525830FCCDBFACC5B0070979F",
+    "Path": "D:\\Coding Project\\OGSR ENGINE fork from rtx\\artifacts\\V-MATH-02A\\build-dev\\v-env-03-04\\d-unified\\shaders\\AtmosphereProbe.hlsl"
+  },
+  {
+    "Algorithm": "SHA256",
+    "Hash": "9FE6AD19B83A14B1C636A3CC11CA5B0D93FA0D929D42545111BD6D3C84C5D380",
+    "Path": "D:\\Coding Project\\OGSR ENGINE fork from rtx\\artifacts\\V-MATH-02A\\build-dev\\v-env-03-04\\d-unified\\shaders\\AtmosphereLutProbe.hlsl"
+  },
+  {
+    "Algorithm": "SHA256",
+    "Hash": "C26C8569E6D3B77E87E67AB5B57EF9E0287183E48709663389DED32C4E623618",
+    "Path": "D:\\Coding Project\\OGSR ENGINE fork from rtx\\artifacts\\V-MATH-02A\\build-dev\\v-env-03-04\\d-unified\\shaders\\AtmosphereTransport.hlsl"
+  },
+  {
+    "Algorithm": "SHA256",
+    "Hash": "F4821A4E589C49D0ACE51110EC8E85AB6981954C72F5F7B64B41F2885DF4D408",
+    "Path": "D:\\Coding Project\\OGSR ENGINE fork from rtx\\artifacts\\V-MATH-02A\\build-dev\\v-env-03-04\\d-unified\\shaders\\AtmosphereTransportSky.hlsl"
+  },
+  {
+    "Algorithm": "SHA256",
+    "Hash": "072A30ACAEF21DF64D81319808EFD5DCB2F68677F257352B2C4BBF096EFD2339",
+    "Path": "D:\\Coding Project\\OGSR ENGINE fork from rtx\\artifacts\\V-MATH-02A\\build-dev\\v-env-03-04\\d-unified\\shaders\\AtmosphereTransportAP.hlsl"
+  },
+  {
+    "Algorithm": "SHA256",
+    "Hash": "78385DD4BE91C5AF47413F25A75FFBE16C45639D2414FBBED18600356EA3D538",
+    "Path": "D:\\Coding Project\\OGSR ENGINE fork from rtx\\artifacts\\V-MATH-02A\\build-dev\\v-env-03-04\\d-unified\\shaders\\CelestialSky.hlsl"
+  }
+]

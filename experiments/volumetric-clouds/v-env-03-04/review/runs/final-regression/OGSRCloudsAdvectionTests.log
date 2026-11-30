@@ -1,0 +1,4 @@
+one hour at 24 m/s: 86400 m; first 36 m/s step: 86436 m
+smooth wind integration error 1.11803399 -> 0.139754249 m
+long-session phase 4000000000.400000095 m, time 1000000000.016666651 s, packed 4000000000 m, rebased 4095.600098 m
+cloud advection: 0 failures

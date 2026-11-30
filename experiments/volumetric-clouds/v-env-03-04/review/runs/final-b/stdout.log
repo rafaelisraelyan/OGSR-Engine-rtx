@@ -1,0 +1,81 @@
+[08:25:57.602][info] D3D12 debug layer enabled
+[08:25:57.615][info] adapter[0] NVIDIA GeForce RTX 5070 Laptop GPU vendor=0x10de device=0x2d18 subsys=0x605b1d05 vram=7891MiB shared=48349MiB hardware
+[08:25:57.615][info] adapter[1] AMD Radeon(TM) 610M vendor=0x1002 device=0x164e subsys=0x50051d05 vram=485MiB shared=48349MiB hardware
+[08:25:57.616][info] adapter[2] Microsoft Basic Render Driver vendor=0x1414 device=0x8c subsys=0x0 vram=0MiB shared=48349MiB software
+[08:25:57.835][info] selected device: NVIDIA GeForce RTX 5070 Laptop GPU vendor=0x10de device=0x2d18 subsys=0x605b1d05 vram=7891MiB shared=48349MiB hardware
+[08:25:57.836][info] maximum feature level: 12_2
+[08:25:57.891][info] D3D12 info queue attached
+[08:25:57.892][info] renderer initialized: 320x200, 3 back buffers, hardware adapter
+[08:25:57.917][info] shader compiled: AtmosphereLutProbe.hlsl [BakeTransmittance / cs_5_1] 6072 bytes
+[08:25:58.421][warn] HLSL warnings (BakeMultiple, cs_5_1):
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\AtmosphereTransport.hlsl(88,20): warning X4000: use of potentially uninitialized variable (GroundDirect)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+
+[08:25:58.422][info] shader compiled: AtmosphereTransport.hlsl [BakeMultiple / cs_5_1] 32288 bytes
+[08:26:00.018][warn] HLSL warnings (BakeSky, cs_5_1):
+AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+AtmosphereTransport.hlsl(88,20): warning X4000: use of potentially uninitialized variable (GroundDirect)
+AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+
+[08:26:00.019][info] shader compiled: AtmosphereTransportSky.hlsl [BakeSky / cs_5_1] 78780 bytes
+[08:26:01.914][warn] HLSL warnings (DirectSky, cs_5_1):
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\AtmosphereTransportSky.hlsl(139,5): warning X4000: use of potentially uninitialized variable (ProbeDirection)
+AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+AtmosphereTransport.hlsl(88,20): warning X4000: use of potentially uninitialized variable (GroundDirect)
+AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+
+[08:26:01.915][info] shader compiled: AtmosphereTransportSky.hlsl [DirectSky / cs_5_1] 80172 bytes
+[08:26:02.191][warn] HLSL warnings (LookupSky, cs_5_1):
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\AtmosphereTransportSky.hlsl(139,5): warning X4000: use of potentially uninitialized variable (ProbeDirection)
+
+[08:26:02.191][info] shader compiled: AtmosphereTransportSky.hlsl [LookupSky / cs_5_1] 9444 bytes
+[08:26:02.221][info] Multiple scattering fixture: earth_ground
+[08:26:02.388][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:26:02.389][info] immediate GPU work 'atmosphere multiple scattering' completed in 160.01 ms (wall, includes submit+idle wait)
+[08:26:02.394][info] immediate GPU work 'publish atmosphere transport dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:26:02.394][info] immediate GPU work 'publish atmosphere transport dependencies' completed in 3.52 ms (wall, includes submit+idle wait)
+[08:26:02.400][info] immediate GPU work 'sky generation, direct and lookup': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:26:02.400][info] immediate GPU work 'sky generation, direct and lookup' completed in 1.60 ms (wall, includes submit+idle wait)
+[08:26:02.407][info] immediate GPU work 'sky generation, direct and lookup': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:26:02.407][info] immediate GPU work 'sky generation, direct and lookup' completed in 1.48 ms (wall, includes submit+idle wait)
+[08:26:02.415][info] immediate GPU work 'sky generation, direct and lookup': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:26:02.416][info] immediate GPU work 'sky generation, direct and lookup' completed in 1.74 ms (wall, includes submit+idle wait)
+[08:26:02.423][info] immediate GPU work 'sky generation, direct and lookup': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:26:02.423][info] immediate GPU work 'sky generation, direct and lookup' completed in 2.09 ms (wall, includes submit+idle wait)
+[08:26:02.431][info] immediate GPU work 'sky generation, direct and lookup': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:26:02.432][info] immediate GPU work 'sky generation, direct and lookup' completed in 1.15 ms (wall, includes submit+idle wait)
+[08:26:02.438][info] immediate GPU work 'sky generation, direct and lookup': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:26:02.438][info] immediate GPU work 'sky generation, direct and lookup' completed in 1.26 ms (wall, includes submit+idle wait)
+[08:26:02.448][info] immediate GPU work 'sky generation, direct and lookup': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:26:02.448][info] immediate GPU work 'sky generation, direct and lookup' completed in 1.02 ms (wall, includes submit+idle wait)
+[08:26:02.455][info] immediate GPU work 'sky generation, direct and lookup': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:26:02.455][info] immediate GPU work 'sky generation, direct and lookup' completed in 1.45 ms (wall, includes submit+idle wait)
+[08:26:02.462][info] immediate GPU work 'sky generation, direct and lookup': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:26:02.463][info] immediate GPU work 'sky generation, direct and lookup' completed in 0.88 ms (wall, includes submit+idle wait)
+[08:26:02.470][info] immediate GPU work 'sky generation, direct and lookup': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:26:02.470][info] immediate GPU work 'sky generation, direct and lookup' completed in 1.31 ms (wall, includes submit+idle wait)
+[08:26:02.477][info] immediate GPU work 'sky generation, direct and lookup': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:26:02.477][info] immediate GPU work 'sky generation, direct and lookup' completed in 1.04 ms (wall, includes submit+idle wait)
+[08:26:02.484][info] immediate GPU work 'sky generation, direct and lookup': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:26:02.484][info] immediate GPU work 'sky generation, direct and lookup' completed in 1.36 ms (wall, includes submit+idle wait)
+[08:26:02.492][info] Multiple scattering fixture: aerosol3
+[08:26:02.651][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:26:02.652][info] immediate GPU work 'atmosphere multiple scattering' completed in 157.07 ms (wall, includes submit+idle wait)
+[08:26:02.654][info] immediate GPU work 'publish atmosphere transport dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:26:02.654][info] immediate GPU work 'publish atmosphere transport dependencies' completed in 0.49 ms (wall, includes submit+idle wait)
+[08:26:02.658][info] immediate GPU work 'sky generation, direct and lookup': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:26:02.658][info] immediate GPU work 'sky generation, direct and lookup' completed in 1.35 ms (wall, includes submit+idle wait)
+[08:26:02.666][info] immediate GPU work 'sky generation, direct and lookup': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:26:02.667][info] immediate GPU work 'sky generation, direct and lookup' completed in 2.00 ms (wall, includes submit+idle wait)
+[08:26:02.673][info] renderer shutdown: GPU idle
+[08:26:02.673][info] renderer shutdown: draining debug messages
+[08:26:02.673][info] debug message totals: 0 errors, 0 warnings
+[08:26:02.673][info] renderer shutdown: releasing resources
+[08:26:02.683][info] renderer shutdown: reporting live device objects
+[08:26:02.684][info] [d3d12 WARNING][live objects/274] Live ID3D12Device at 0x0000024367FBEA90, Refcount: 3
+[08:26:02.684][info] live-object messages emitted: 1 (non-device objects: 0)
+[08:26:02.728][info] renderer shutdown: requesting DXGI live object report
+[08:26:02.728][info] requesting DXGI live-object summary (OutputDebugString; capture with a debugger)
+[08:26:02.728][info] renderer shutdown complete
+[08:26:02.728][info] Atmosphere transport errors=0 warnings=1

@@ -1,0 +1,10 @@
+c8fa2de55537dd0c765cd468f6c4c8c3071750e38504c49910c835f18aecc026  V-MATH-02A/V_MATH_02A.patch
+509ccb1d7414ebad4276019a54c6c39f967a23a8e37145672072a80f3c8d5f44  V-MATH-02B/V_MATH_02B.patch
+893163c6910fdbb9301aa2b51f184b0f00480b55f54c3cd33bff9eb2fc2e1e32  V-MATH-03A/V_MATH_03A.patch
+b3b06a47aff3bb4c387351eaca8324042be39ae4482edad5e1285af1ff5104cd  V-ENV-02A/V_ENV_02A.patch
+f50ed70004244c706bb88a2fd87d96a9d1da0f4839bbb5b2a485890bf5224927  V-ENV-02B-1/V_ENV_02B_1.patch
+935d724436d5bb92508e0f8067d35f22f2a84a2ffd3937d396a75eb098b5003a  V-ENV-02B-NIGHT-BATCH/V_ENV_cumulative.patch
+V-ENV-02B baseline: 156/156 byte-identical
+d411a392368dbefa059c2452de82341b727a82f667ae9a42edfe86d39c3b883e  V-ENV-03-04-CELESTIAL-BATCH/V_ENV_03_04_cumulative.patch
+Final source export: 169/169 byte-identical, no line-ending conversion
+Temporary source replay: C:\Users\GR\AppData\Local\Packages\openai.codex_2p2nqsd0c76g0\AC\#!sandbox.{946f693a-2375-4701-aa47-ffd71305e1a1}\Temp\ogsr-publication-replay-23d92893921847bfbe4a83c67f7e4341

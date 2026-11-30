@@ -1,0 +1,10 @@
+{
+  "earth_ground": {
+    "tau": "35e443cf311e14d819ed0db6aa88c3db4c5dcda651351dfd942822713ebac150",
+    "multiple": "ccea3abbdfc875f01ee730b253790b724e7db12a7c658f1a2b72685bbb67ba3e"
+  },
+  "aerosol3": {
+    "tau": "9acbebd3caa13c307536242427a572d39f720606857a30eddb67f11507867202",
+    "multiple": "5f08159a7de358aff5b12fd76a0e43789eac1440c84043da1587b529c75ecd92"
+  }
+}

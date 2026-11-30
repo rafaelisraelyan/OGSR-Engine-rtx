@@ -1,0 +1,31 @@
+node:internal/assert/utils:146
+  throw error;
+  ^
+
+AssertionError [ERR_ASSERTION]: day_397 disk On/Off
+day_540 disk On/Off
+day_840 disk On/Off
+day_1110 disk On/Off
+day_1290 disk On/Off
+earth_ground_clear_disk_160 disk On/Off
+earth_ground_clear_disk_320 disk On/Off
+
+7 !== 0
+
+    at Object.<anonymous> (D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-ENV-03-04-CELESTIAL-BATCH\check-celestial.cjs:108:8)
+    at Module._compile (node:internal/modules/cjs/loader:1956:14)
+    at Object..js (node:internal/modules/cjs/loader:2096:10)
+    at Module.load (node:internal/modules/cjs/loader:1678:32)
+    at Module._load (node:internal/modules/cjs/loader:1470:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)
+    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:171:5)
+    at node:internal/main/run_main_module:33:47 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: 7,
+  expected: 0,
+  operator: 'strictEqual',
+  diff: 'simple'
+}
+
+Node.js v26.10.0

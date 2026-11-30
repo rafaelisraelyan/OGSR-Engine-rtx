@@ -1,0 +1,495 @@
+{
+  "limits": {
+    "panoramaRelativePeak": 0.035,
+    "horizonRelativePeak": 0.06,
+    "transmissionAbsolute": 0.012
+  },
+  "findings": [
+    {
+      "name": "day_96",
+      "medium": "earth_ground",
+      "heightKm": 0.002,
+      "sunDegrees": 45,
+      "dimensions": [
+        96,
+        64,
+        8
+      ],
+      "bytes": 786432,
+      "allocation": 786432,
+      "sha256": "fe15f53acaba8fcd947b6347883a56403336482bff7a28b77017ac59b6090ce0",
+      "raySha256": "965a2e44d71b335032fb77e7350c66065d6c941eef87fd149841cdf3483c023a",
+      "peak": 0.221693255007267,
+      "errors": {
+        "single": 0.004315819591283798,
+        "multiple": 0.00030146725475788116,
+        "ground": 0.000003460794687271118,
+        "combined": 0.004617286846041679,
+        "transmission": 0.0032219290733337402
+      },
+      "panoramaRelativePeak": 0.020827367282285278,
+      "horizonRelativePeak": 0.010898351597109276,
+      "rmseMaxChannel": 0.00045623523600363887,
+      "horizonT": 0.01669442653656006,
+      "sunError": 0.00032942555844783783,
+      "wrapError": 0.00007556378841400146,
+      "seam": 0,
+      "bakeMs": 0.11535999999999999,
+      "directMs": 0.117216,
+      "lookupMs": 0.0057599999999999995
+    },
+    {
+      "name": "day_192",
+      "medium": "earth_ground",
+      "heightKm": 0.002,
+      "sunDegrees": 45,
+      "dimensions": [
+        192,
+        128,
+        8
+      ],
+      "bytes": 3145728,
+      "allocation": 3145728,
+      "sha256": "148ece3eceb125895c74630831515f717c4ff90eb7bb88b53037855b0d253741",
+      "raySha256": "42e2e09bbb925e8df102fdfe5df9a69597fce6953660e3dc158a3c0f4bb342b4",
+      "peak": 0.221693255007267,
+      "errors": {
+        "single": 0.0027931369841098785,
+        "multiple": 0.00014844350516796112,
+        "ground": 0.0000020153820514678955,
+        "combined": 0.0029415804892778397,
+        "transmission": 0.0015860795974731445
+      },
+      "panoramaRelativePeak": 0.013268696375906502,
+      "horizonRelativePeak": 0.00125466452630997,
+      "rmseMaxChannel": 0.00026465979453823137,
+      "horizonT": 0.0019283294677734375,
+      "sunError": 0.00004792120307683945,
+      "wrapError": 0.000010125339031219482,
+      "seam": 0,
+      "bakeMs": 0.277952,
+      "directMs": 0.117024,
+      "lookupMs": 0.005536
+    },
+    {
+      "name": "sunset_96",
+      "medium": "earth_ground",
+      "heightKm": 0.002,
+      "sunDegrees": 0,
+      "dimensions": [
+        96,
+        64,
+        8
+      ],
+      "bytes": 786432,
+      "allocation": 786432,
+      "sha256": "6ffda79206515e8d86c4327e9533b2f30b2fb25a7c5ebbac3c82fbd75fded0e5",
+      "raySha256": "a8fb63badd91ff0f112c81553c95a0ac93dded1462d5993320597095470bc8b9",
+      "peak": 0.159259800799191,
+      "errors": {
+        "single": 0.00012726173736155033,
+        "multiple": 0.0000316534424200654,
+        "ground": 1.3783392205368727e-9,
+        "combined": 0.00015891517978161573,
+        "transmission": 0.0032219290733337402
+      },
+      "panoramaRelativePeak": 0.0009978361079453454,
+      "horizonRelativePeak": 0.007681641026500782,
+      "rmseMaxChannel": 0.000018631239889911353,
+      "horizonT": 0.01669454574584961,
+      "sunError": 0.0003474489785730839,
+      "wrapError": 0.000011455733329057693,
+      "seam": 0,
+      "bakeMs": 0.510976,
+      "directMs": 0.28937599999999997,
+      "lookupMs": 0.005344
+    },
+    {
+      "name": "sunset_192",
+      "medium": "earth_ground",
+      "heightKm": 0.002,
+      "sunDegrees": 0,
+      "dimensions": [
+        192,
+        128,
+        8
+      ],
+      "bytes": 3145728,
+      "allocation": 3145728,
+      "sha256": "7d42f8e870b16f202e29beaeeacd2707b22c3a4e9e75c2c6caf2ecc0574b6498",
+      "raySha256": "859839493e131fd8815916048cef084c35c3a0d73cdf3dd064e835456ca35f0b",
+      "peak": 0.159259800799191,
+      "errors": {
+        "single": 0.00006644474342465401,
+        "multiple": 0.000017571495845913887,
+        "ground": 9.999610028899042e-10,
+        "combined": 0.0000840162392705679,
+        "transmission": 0.0015860795974731445
+      },
+      "panoramaRelativePeak": 0.0005275420341414534,
+      "horizonRelativePeak": 0.0010019852158576971,
+      "rmseMaxChannel": 0.00000791950442246001,
+      "horizonT": 0.0019283294677734375,
+      "sunError": 0.00005256710574030876,
+      "wrapError": 0.000001691165380179882,
+      "seam": 0,
+      "bakeMs": 0.866432,
+      "directMs": 0.28358399999999995,
+      "lookupMs": 0.005344
+    },
+    {
+      "name": "twilight_96",
+      "medium": "earth_ground",
+      "heightKm": 0.002,
+      "sunDegrees": -6,
+      "dimensions": [
+        96,
+        64,
+        8
+      ],
+      "bytes": 786432,
+      "allocation": 786432,
+      "sha256": "6cf360c56e6a9a557593d873127fd86d4292d6b26039525d895dbee649ada023",
+      "raySha256": "8909d248e62a2cf68cef4965f64f837c1bed49cbaaa79b009bd142adb67b105c",
+      "peak": 0.0022687461460009217,
+      "errors": {
+        "single": 0.0000020794104784727097,
+        "multiple": 4.557186912279576e-7,
+        "ground": 0,
+        "combined": 0.0000021552987163886428,
+        "transmission": 0.003222644329071045
+      },
+      "panoramaRelativePeak": 0.0009499955383671943,
+      "horizonRelativePeak": 0.000992591431786971,
+      "rmseMaxChannel": 2.2887944817360777e-7,
+      "horizonT": 0.01669442653656006,
+      "sunError": 1.3708145729651733e-11,
+      "wrapError": 8.5165083874017e-9,
+      "seam": 0,
+      "bakeMs": 0.16736,
+      "directMs": 0.152352,
+      "lookupMs": 0.005568
+    },
+    {
+      "name": "twilight_192",
+      "medium": "earth_ground",
+      "heightKm": 0.002,
+      "sunDegrees": -6,
+      "dimensions": [
+        192,
+        128,
+        8
+      ],
+      "bytes": 3145728,
+      "allocation": 3145728,
+      "sha256": "033ae411c004e171926142780b640b9bf4e9b8480a5d609228586464ad193580",
+      "raySha256": "4c7280b00eb0d94715b17ceb01c417ea44678160d125ffe907347b61c890af2b",
+      "peak": 0.0022687461460009217,
+      "errors": {
+        "single": 8.998845260066446e-7,
+        "multiple": 2.6101042749360204e-7,
+        "ground": 0,
+        "combined": 0.0000011608949535002466,
+        "transmission": 0.0015868544578552246
+      },
+      "panoramaRelativePeak": 0.0005116901049271359,
+      "horizonRelativePeak": 0.0003992507125142925,
+      "rmseMaxChannel": 1.0859117838972487e-7,
+      "horizonT": 0.0019283294677734375,
+      "sunError": 6.743050562363351e-12,
+      "wrapError": 6.6102074924856424e-9,
+      "seam": 0,
+      "bakeMs": 0.347072,
+      "directMs": 0.148928,
+      "lookupMs": 0.005536
+    },
+    {
+      "name": "twilight_step_sun_96",
+      "medium": "earth_ground",
+      "heightKm": 0.002,
+      "sunDegrees": -5.95,
+      "dimensions": [
+        96,
+        64,
+        8
+      ],
+      "bytes": 786432,
+      "allocation": 786432,
+      "sha256": "b8d7e41b1b408348aa6d97732d6fa2c19a126cb635d91b80949e994210e010a8",
+      "raySha256": "80d63ab4eb9da9a2f64a06272ab34995a3bf9f04621025c020cd1dd46f308963",
+      "peak": 0.0023388101399177685,
+      "errors": {
+        "single": 0.000002105487510561943,
+        "multiple": 4.639023245545104e-7,
+        "ground": 0,
+        "combined": 0.0000022206077119335532,
+        "transmission": 0.003223121166229248
+      },
+      "panoramaRelativePeak": 0.0009494604431686057,
+      "horizonRelativePeak": 0.0009979915046874565,
+      "rmseMaxChannel": 2.4125759707175375e-7,
+      "horizonT": 0.01669442653656006,
+      "sunError": 3.817390847871138e-12,
+      "wrapError": 1.9143044482916594e-8,
+      "seam": 0,
+      "bakeMs": 0.175296,
+      "directMs": 0.151072,
+      "lookupMs": 0.0056960000000000005
+    },
+    {
+      "name": "twilight_step_sun_192",
+      "medium": "earth_ground",
+      "heightKm": 0.002,
+      "sunDegrees": -5.95,
+      "dimensions": [
+        192,
+        128,
+        8
+      ],
+      "bytes": 3145728,
+      "allocation": 3145728,
+      "sha256": "ccd5e919b922267d26293ca9ade4e185b8a45664ae67a3a4e407356a3ef52ae3",
+      "raySha256": "190ed05da20a1fbc1c1856eebf184bfc0297b4c71e4a68ff3bb62e77a46c2fec",
+      "peak": 0.0023388101399177685,
+      "errors": {
+        "single": 9.778032108442858e-7,
+        "multiple": 2.6699672162067145e-7,
+        "ground": 0,
+        "combined": 0.0000012447999324649572,
+        "transmission": 0.001586616039276123
+      },
+      "panoramaRelativePeak": 0.0005322364185186591,
+      "horizonRelativePeak": 0.00038353849041109287,
+      "rmseMaxChannel": 1.1528013130337374e-7,
+      "horizonT": 0.0019283294677734375,
+      "sunError": 7.885248010097712e-12,
+      "wrapError": 8.098140824586153e-9,
+      "seam": 0,
+      "bakeMs": 0.32064000000000004,
+      "directMs": 0.14979199999999998,
+      "lookupMs": 0.005632
+    },
+    {
+      "name": "twilight_step_height_96",
+      "medium": "earth_ground",
+      "heightKm": 0.0025,
+      "sunDegrees": -6,
+      "dimensions": [
+        96,
+        64,
+        8
+      ],
+      "bytes": 786432,
+      "allocation": 786432,
+      "sha256": "4206ed55f6d85a44c9edf7fda8a0ac0e3f82f8b5cc9fb45069e755ad8186dc6e",
+      "raySha256": "86444bca646e0796406256f0ef91cbd1ab9a93e31a3c50a19ac7a9cb71865a70",
+      "peak": 0.0022689796751365066,
+      "errors": {
+        "single": 0.0000019245781004428864,
+        "multiple": 4.554804036160931e-7,
+        "ground": 0,
+        "combined": 0.0000020198640413582325,
+        "transmission": 0.0032228827476501465
+      },
+      "panoramaRelativePeak": 0.0008902080805270824,
+      "horizonRelativePeak": 0.0010012692410879271,
+      "rmseMaxChannel": 2.2657792625686385e-7,
+      "horizonT": 0.017642498016357422,
+      "sunError": 1.495337187407131e-11,
+      "wrapError": 7.777998689562082e-9,
+      "seam": 0,
+      "bakeMs": 0.17478400000000002,
+      "directMs": 0.15193600000000002,
+      "lookupMs": 0.005568
+    },
+    {
+      "name": "twilight_step_height_192",
+      "medium": "earth_ground",
+      "heightKm": 0.0025,
+      "sunDegrees": -6,
+      "dimensions": [
+        192,
+        128,
+        8
+      ],
+      "bytes": 3145728,
+      "allocation": 3145728,
+      "sha256": "470b1ebc5830f884422a6fe6d4650fb4329bf78a9a3ee4c73c84eb2a290211a2",
+      "raySha256": "fe768026fce704859911154c7813f6ff0052cfb41519a034b44897f2daf91230",
+      "peak": 0.0022689796751365066,
+      "errors": {
+        "single": 9.000268619274721e-7,
+        "multiple": 2.6090856408700347e-7,
+        "ground": 0,
+        "combined": 0.0000011609354260144755,
+        "transmission": 0.0015869736671447754
+      },
+      "panoramaRelativePeak": 0.0005116552778043863,
+      "horizonRelativePeak": 0.0004016210658105455,
+      "rmseMaxChannel": 1.0969992499183982e-7,
+      "horizonT": 0.0018912553787231445,
+      "sunError": 7.506884003305458e-12,
+      "wrapError": 1.648004399612546e-9,
+      "seam": 0,
+      "bakeMs": 0.33136,
+      "directMs": 0.14976,
+      "lookupMs": 0.005024
+    },
+    {
+      "name": "high_96",
+      "medium": "earth_ground",
+      "heightKm": 16,
+      "sunDegrees": -6,
+      "dimensions": [
+        96,
+        64,
+        8
+      ],
+      "bytes": 786432,
+      "allocation": 786432,
+      "sha256": "6ec59e01e8ff08b76eebd88ddd81bbdd289be6e76c3a2f15d81c38008474254d",
+      "raySha256": "b48acd468e3412697ce32399b9316ed4b807532266a725504bdf0c5e6d5d2562",
+      "peak": 0.013915438379626721,
+      "errors": {
+        "single": 0.00004924926906824112,
+        "multiple": 0.0000035760458558797836,
+        "ground": 0,
+        "combined": 0.00005281367339193821,
+        "transmission": 0.0008234679698944092
+      },
+      "panoramaRelativePeak": 0.0037953294715645835,
+      "horizonRelativePeak": 0.004538381338653796,
+      "rmseMaxChannel": 0.000002635548839309618,
+      "horizonT": 0.007964253425598145,
+      "sunError": 1.5128898667171597e-7,
+      "wrapError": 1.8593709683045745e-8,
+      "seam": 0,
+      "bakeMs": 0.190624,
+      "directMs": 0.168768,
+      "lookupMs": 0.0057599999999999995
+    },
+    {
+      "name": "high_192",
+      "medium": "earth_ground",
+      "heightKm": 16,
+      "sunDegrees": -6,
+      "dimensions": [
+        192,
+        128,
+        8
+      ],
+      "bytes": 3145728,
+      "allocation": 3145728,
+      "sha256": "3cc7da309f9038b05c6d57f59d1ba7ce233d4d7e5187a28fa3772d313f028415",
+      "raySha256": "212ceee92e6ba149efa0760aa3548fe3bae1275843b819170591e7498c2883fc",
+      "peak": 0.013915438379626721,
+      "errors": {
+        "single": 0.000023313798010349274,
+        "multiple": 0.0000017430284060537815,
+        "ground": 0,
+        "combined": 0.000023637781850993633,
+        "transmission": 0.00032263994216918945
+      },
+      "panoramaRelativePeak": 0.001698673171921136,
+      "horizonRelativePeak": 0.0017166933446511841,
+      "rmseMaxChannel": 0.0000012896237323938335,
+      "horizonT": 0.00012009311467409134,
+      "sunError": 2.410524757578969e-8,
+      "wrapError": 3.939931048080325e-9,
+      "seam": 0,
+      "bakeMs": 0.32528,
+      "directMs": 0.158336,
+      "lookupMs": 0.005568
+    },
+    {
+      "name": "aerosol_96",
+      "medium": "aerosol3",
+      "heightKm": 0.002,
+      "sunDegrees": 0,
+      "dimensions": [
+        96,
+        64,
+        8
+      ],
+      "bytes": 786432,
+      "allocation": 786432,
+      "sha256": "63da1f93f0a04d17bb5017f90fa51b21f04f64c090a63ac97596e41a0a5d18ff",
+      "raySha256": "b97472efee5d0d3b5bcf5a58ebc5add1f9f5de3d70167a9eb75582783e2809ac",
+      "peak": 0.23015494272112846,
+      "errors": {
+        "single": 0.000147208571434021,
+        "multiple": 0.000031897216103971004,
+        "ground": 5.241176381787227e-10,
+        "combined": 0.0001573491608723998,
+        "transmission": 0.0033127665519714355
+      },
+      "panoramaRelativePeak": 0.0006836662250745354,
+      "horizonRelativePeak": 0.0059032602948050185,
+      "rmseMaxChannel": 0.000018737579691653692,
+      "horizonT": 0.019980788230895996,
+      "sunError": 0.00003629457205533981,
+      "wrapError": 0.000013038748875260353,
+      "seam": 0,
+      "bakeMs": 0.39648,
+      "directMs": 0.28640000000000004,
+      "lookupMs": 0.005632
+    },
+    {
+      "name": "aerosol_192",
+      "medium": "aerosol3",
+      "heightKm": 0.002,
+      "sunDegrees": 0,
+      "dimensions": [
+        192,
+        128,
+        8
+      ],
+      "bytes": 3145728,
+      "allocation": 3145728,
+      "sha256": "a0f8a717e08938be3e519ef3c8464291818fb4b9dbb0550f65b6edfee65a3574",
+      "raySha256": "52487b05f28fb1c8afe17f983a2fea4f0a2e362d854e144514c9766f71298b74",
+      "peak": 0.23015494272112846,
+      "errors": {
+        "single": 0.00006552250124514103,
+        "multiple": 0.00001770735252648592,
+        "ground": 3.8043168615331524e-10,
+        "combined": 0.00008322985377162695,
+        "transmission": 0.0016309022903442383
+      },
+      "panoramaRelativePeak": 0.0003616253154835521,
+      "horizonRelativePeak": 0.0007678060595994199,
+      "rmseMaxChannel": 0.000007881685952315162,
+      "horizonT": 0.0022361278533935547,
+      "sunError": 0.000059485435485839844,
+      "wrapError": 0.0000018884893506765366,
+      "seam": 0,
+      "bakeMs": 0.884,
+      "directMs": 0.28736,
+      "lookupMs": 0.004896
+    }
+  ],
+  "temporal": [
+    {
+      "name": "twilight_step_sun_192",
+      "peakDelta": 0.00007006399391684681,
+      "lookupDelta": 0.0000700034579494968,
+      "deltaError": 1.0039366316050291e-7
+    },
+    {
+      "name": "twilight_step_height_192",
+      "peakDelta": 2.42682290263474e-7,
+      "lookupDelta": 1.9543222151696682e-7,
+      "deltaError": 1.565422280691564e-7
+    }
+  ],
+  "dependencies": {
+    "earth_ground": {
+      "tau": "35e443cf311e14d819ed0db6aa88c3db4c5dcda651351dfd942822713ebac150",
+      "multiple": "ccea3abbdfc875f01ee730b253790b724e7db12a7c658f1a2b72685bbb67ba3e"
+    },
+    "aerosol3": {
+      "tau": "9acbebd3caa13c307536242427a572d39f720606857a30eddb67f11507867202",
+      "multiple": "5f08159a7de358aff5b12fd76a0e43789eac1440c84043da1587b529c75ecd92"
+    }
+  }
+}

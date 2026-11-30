@@ -1,0 +1,38 @@
+[08:01:53.900][info] D3D12 debug layer enabled
+[08:01:53.914][info] adapter[0] NVIDIA GeForce RTX 5070 Laptop GPU vendor=0x10de device=0x2d18 subsys=0x605b1d05 vram=7891MiB shared=48349MiB hardware
+[08:01:53.915][info] adapter[1] AMD Radeon(TM) 610M vendor=0x1002 device=0x164e subsys=0x50051d05 vram=485MiB shared=48349MiB hardware
+[08:01:53.915][info] adapter[2] Microsoft Basic Render Driver vendor=0x1414 device=0x8c subsys=0x0 vram=0MiB shared=48349MiB software
+[08:01:54.228][info] selected device: NVIDIA GeForce RTX 5070 Laptop GPU vendor=0x10de device=0x2d18 subsys=0x605b1d05 vram=7891MiB shared=48349MiB hardware
+[08:01:54.228][info] maximum feature level: 12_2
+[08:01:54.290][info] D3D12 info queue attached
+[08:01:54.290][info] renderer initialized: 320x200, 3 back buffers, hardware adapter
+[08:01:54.323][info] shader compiled: AtmosphereLutProbe.hlsl [BakeTransmittance / cs_5_1] 6072 bytes
+[08:01:54.944][warn] HLSL warnings (BakeMultiple, cs_5_1):
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-shadow-split\shaders\AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-shadow-split\shaders\AtmosphereTransport.hlsl(88,20): warning X4000: use of potentially uninitialized variable (GroundDirect)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-shadow-split\shaders\AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+
+[08:01:54.944][info] shader compiled: AtmosphereTransport.hlsl [BakeMultiple / cs_5_1] 32288 bytes
+[08:01:56.415][warn] HLSL warnings (TwilightAp, cs_5_1):
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-shadow-split\shaders\AtmosphereTransportAP.hlsl(81,47): warning X4000: use of potentially uninitialized variable (EvaluateAp)
+AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+
+[08:01:56.416][info] shader compiled: AtmosphereTransportAP.hlsl [TwilightAp / cs_5_1] 63028 bytes
+[08:01:56.623][info] Multiple scattering fixture: earth_ground
+[08:01:56.789][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:01:56.790][info] immediate GPU work 'atmosphere multiple scattering' completed in 159.90 ms (wall, includes submit+idle wait)
+[08:01:56.793][info] immediate GPU work 'publish atmosphere transport dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:01:56.793][info] immediate GPU work 'publish atmosphere transport dependencies' completed in 0.52 ms (wall, includes submit+idle wait)
+[08:01:56.798][info] immediate GPU work 'twilight AP regression': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:01:56.798][info] immediate GPU work 'twilight AP regression' completed in 3.01 ms (wall, includes submit+idle wait)
+[08:01:56.803][info] renderer shutdown: GPU idle
+[08:01:56.803][info] renderer shutdown: draining debug messages
+[08:01:56.803][info] debug message totals: 0 errors, 0 warnings
+[08:01:56.803][info] renderer shutdown: releasing resources
+[08:01:56.813][info] renderer shutdown: reporting live device objects
+[08:01:56.814][info] [d3d12 WARNING][live objects/274] Live ID3D12Device at 0x0000020DA1CD3360, Refcount: 3
+[08:01:56.814][info] live-object messages emitted: 1 (non-device objects: 0)
+[08:01:56.858][info] renderer shutdown: requesting DXGI live object report
+[08:01:56.858][info] requesting DXGI live-object summary (OutputDebugString; capture with a debugger)
+[08:01:56.858][info] renderer shutdown complete
+[08:01:56.858][info] Atmosphere transport errors=0 warnings=1

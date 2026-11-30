@@ -1,0 +1,23 @@
+AtmosphereTransportProbe.cpp
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\source\src\CelestialProbe.inl(128): error C2664: "UINT64 `anonymous-namespace'::DrawCelestialFrame::<lambda_2>::operator ()(ID3D12Resource *) const": невозможно преобразовать аргумент 1 из "const Microsoft::WRL::ComPtr<ID3D12Resource>" в "ID3D12Resource *"
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\source\src\CelestialProbe.inl(128): note: Для выполнения данного преобразования нет доступного оператора преобразования, определенного пользователем, или вызов оператора невозможен
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\source\src\CelestialProbe.inl(121): note:  см. объявление "`anonymous-namespace'::DrawCelestialFrame::<lambda_2>::operator ()"
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\source\src\CelestialProbe.inl(128): note: при попытке сопоставить список аргументов "(const Microsoft::WRL::ComPtr<ID3D12Resource>)"
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\source\src\CelestialProbe.inl(128): error C2664: "UINT64 `anonymous-namespace'::DrawCelestialFrame::<lambda_2>::operator ()(ID3D12Resource *) const": невозможно преобразовать аргумент 1 из "const Microsoft::WRL::ComPtr<ID3D12Resource>" в "ID3D12Resource *"
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\source\src\CelestialProbe.inl(128): note: Для выполнения данного преобразования нет доступного оператора преобразования, определенного пользователем, или вызов оператора невозможен
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\source\src\CelestialProbe.inl(121): note:  см. объявление "`anonymous-namespace'::DrawCelestialFrame::<lambda_2>::operator ()"
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\source\src\CelestialProbe.inl(128): note: при попытке сопоставить список аргументов "(const Microsoft::WRL::ComPtr<ID3D12Resource>)"
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\source\src\CelestialProbe.inl(128): error C2664: "UINT64 `anonymous-namespace'::DrawCelestialFrame::<lambda_2>::operator ()(ID3D12Resource *) const": невозможно преобразовать аргумент 1 из "const Microsoft::WRL::ComPtr<ID3D12Resource>" в "ID3D12Resource *"
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\source\src\CelestialProbe.inl(128): note: Для выполнения данного преобразования нет доступного оператора преобразования, определенного пользователем, или вызов оператора невозможен
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\source\src\CelestialProbe.inl(121): note:  см. объявление "`anonymous-namespace'::DrawCelestialFrame::<lambda_2>::operator ()"
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\source\src\CelestialProbe.inl(128): note: при попытке сопоставить список аргументов "(const Microsoft::WRL::ComPtr<ID3D12Resource>)"
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\source\src\CelestialProbe.inl(128): error C2664: "UINT64 `anonymous-namespace'::DrawCelestialFrame::<lambda_2>::operator ()(ID3D12Resource *) const": невозможно преобразовать аргумент 1 из "const Microsoft::WRL::ComPtr<ID3D12Resource>" в "ID3D12Resource *"
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\source\src\CelestialProbe.inl(128): note: Для выполнения данного преобразования нет доступного оператора преобразования, определенного пользователем, или вызов оператора невозможен
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\source\src\CelestialProbe.inl(121): note:  см. объявление "`anonymous-namespace'::DrawCelestialFrame::<lambda_2>::operator ()"
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\source\src\CelestialProbe.inl(128): note: при попытке сопоставить список аргументов "(const Microsoft::WRL::ComPtr<ID3D12Resource>)"
+AtmosphereReference.cpp
+Renderer.cpp
+Window.cpp
+Common.cpp
+CloudFaultInjection.cpp
+Создание кода...

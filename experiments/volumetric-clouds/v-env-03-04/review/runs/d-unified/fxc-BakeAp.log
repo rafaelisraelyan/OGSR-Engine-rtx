@@ -1,0 +1,5 @@
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\AtmosphereTransportAP.hlsl(115,20): warning X4000: use of potentially uninitialized variable (SliceDepth)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\AtmosphereTransportAP.hlsl(81,47): warning X4000: use of potentially uninitialized variable (EvaluateAp)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+
+compilation object save succeeded; see D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\BakeAp.dxbc

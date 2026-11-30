@@ -1,0 +1,48 @@
+[08:27:35.951][info] command line: "D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\final-controls\OGSRCloudsTest.exe" --mode=clouds --window=320x200 --adapter=0 --no-vsync --atmosphere-probe=control --debug
+[08:27:35.952][info] weather source: developer-standalone (developer controls registered)
+[08:27:35.952][info] options: mode=clouds preset=clear window=320x200 steps=128 shadow=6 sunShadow=6000 coverage=0.30 density=0.85 time=0.00 size=128 seed=1337 adapter=0 warp=0 debug=1 gpuValidation=0 testNoValidation=0 testNoInfoQueue=0 vsync=0 selftest=0 capture=0 frames=0 ablation=none shape=none formula=none densityModel=legacy referenceStage=height noiseMix=rb coordinateMode=plain fieldMode=direct shape=0.580-0.880 multi=0.730/0.250 mod=0.100 densityScale=1.00 storm=0/0/0/0 macro=6000/2500/0.42/0.10/0.45/0.35/0.15/0.35/1337/0/0/0/0 noiseFieldAxis=0 noiseFieldOffset=0.500 jitter=spatial lighting=full atmosphere=1 profile=quality sequence=0 motion=static wind=1 injectError=0
+[08:27:35.953][info] storm front: mode=0 debug=0 raw_cloud=0
+[08:27:35.953][info] weather mode: legacy preset path
+[08:27:35.953][info] === OGSR Volumetric Clouds V2 (standalone D3D12) ===
+[08:27:35.953][info] build: Release
+[08:27:35.953][info] executable directory: D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\final-controls
+[08:27:35.953][info] render mode: clouds
+[08:27:35.961][info] D3D12 debug layer enabled
+[08:27:35.973][info] adapter[0] NVIDIA GeForce RTX 5070 Laptop GPU vendor=0x10de device=0x2d18 subsys=0x605b1d05 vram=7891MiB shared=48349MiB hardware
+[08:27:35.973][info] adapter[1] AMD Radeon(TM) 610M vendor=0x1002 device=0x164e subsys=0x50051d05 vram=485MiB shared=48349MiB hardware
+[08:27:35.974][info] adapter[2] Microsoft Basic Render Driver vendor=0x1414 device=0x8c subsys=0x0 vram=0MiB shared=48349MiB software
+[08:27:36.213][info] selected device: NVIDIA GeForce RTX 5070 Laptop GPU vendor=0x10de device=0x2d18 subsys=0x605b1d05 vram=7891MiB shared=48349MiB hardware
+[08:27:36.213][info] maximum feature level: 12_2
+[08:27:36.271][info] D3D12 info queue attached
+[08:27:36.271][info] renderer initialized: 320x200, 3 back buffers, hardware adapter
+[08:27:36.271][info] validation preflight: debug requested=1 layer=1 infoQueue=1 gpu requested=0 enabled=0 errors=0 -> PASS
+[08:27:36.272][info] atmosphere probe adapter: NVIDIA GeForce RTX 5070 Laptop GPU vendor=0x10de device=0x2d18 subsys=0x605b1d05 vram=7891MiB shared=48349MiB hardware
+[08:27:37.265][info] shader compiled: AtmosphereProbe.hlsl [AtmosphereProbe / cs_5_1] 59324 bytes
+[08:27:40.156][info] shader compiled: AtmosphereLutProbe.hlsl [RobustDirect / cs_5_1] 93332 bytes
+[08:27:42.665][info] shader compiled: AtmosphereLutProbe.hlsl [LutScatter / cs_5_1] 86636 bytes
+[08:27:42.958][info] shader compiled: AtmosphereLutProbe.hlsl [LutFinite / cs_5_1] 18348 bytes
+[08:27:43.044][info] shader compiled: AtmosphereLutProbe.hlsl [BakeTransmittance / cs_5_1] 6072 bytes
+[08:27:43.193][info] immediate GPU work 'atmosphere LUT and transport readbacks': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:27:43.194][info] immediate GPU work 'atmosphere LUT and transport readbacks' completed in 66.39 ms (wall, includes submit+idle wait)
+[08:28:32.375][info] atmosphere LUT: 155 fixtures, 114601 records, 45 texture builds, 146 dispatches
+[08:28:32.391][info] shutdown: GPU idle; releasing resources
+[08:28:32.391][info] gpu timestamps: no completed samples
+[08:28:32.392][info] shutdown: cloud ray marcher
+[08:28:32.392][info] shutdown: weather map
+[08:28:32.392][info] shutdown: cloud compositor
+[08:28:32.392][info] shutdown: slice viewer
+[08:28:32.392][info] shutdown: noise volume
+[08:28:32.392][info] shutdown: renderer
+[08:28:32.392][info] renderer shutdown: GPU idle
+[08:28:32.393][info] renderer shutdown: draining debug messages
+[08:28:32.393][info] debug message totals: 0 errors, 0 warnings
+[08:28:32.393][info] renderer shutdown: releasing resources
+[08:28:32.405][info] renderer shutdown: reporting live device objects
+[08:28:32.405][info] [d3d12 WARNING][live objects/274] Live ID3D12Device at 0x000002122F732300, Refcount: 3
+[08:28:32.405][info] live-object messages emitted: 1 (non-device objects: 0)
+[08:28:32.455][info] renderer shutdown: requesting DXGI live object report
+[08:28:32.455][info] requesting DXGI live-object summary (OutputDebugString; capture with a debugger)
+[08:28:32.456][info] renderer shutdown complete
+[08:28:32.456][info] shutdown: window
+[08:28:32.457][info] shutdown: complete
+[08:28:32.457][info] application finished with code 0

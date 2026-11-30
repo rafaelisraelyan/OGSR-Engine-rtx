@@ -1,0 +1,6 @@
+shadow_crossings=13
+steps=24 max_abs=0.00073623225063 crossing_max_abs=0.000174334392596
+steps=48 max_abs=0.000240249722131 crossing_max_abs=0.000240249722131
+steps=96 max_abs=0.00026463360978 crossing_max_abs=0.00026463360978
+steps=192 max_abs=0.000131496996752 crossing_max_abs=0.000131496996752
+PASS twilight AP

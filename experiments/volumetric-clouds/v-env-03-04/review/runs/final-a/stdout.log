@@ -1,0 +1,71 @@
+[08:25:47.785][info] D3D12 debug layer enabled
+[08:25:47.798][info] adapter[0] NVIDIA GeForce RTX 5070 Laptop GPU vendor=0x10de device=0x2d18 subsys=0x605b1d05 vram=7891MiB shared=48349MiB hardware
+[08:25:47.798][info] adapter[1] AMD Radeon(TM) 610M vendor=0x1002 device=0x164e subsys=0x50051d05 vram=485MiB shared=48349MiB hardware
+[08:25:47.799][info] adapter[2] Microsoft Basic Render Driver vendor=0x1414 device=0x8c subsys=0x0 vram=0MiB shared=48349MiB software
+[08:25:48.078][info] selected device: NVIDIA GeForce RTX 5070 Laptop GPU vendor=0x10de device=0x2d18 subsys=0x605b1d05 vram=7891MiB shared=48349MiB hardware
+[08:25:48.078][info] maximum feature level: 12_2
+[08:25:48.143][info] D3D12 info queue attached
+[08:25:48.143][info] renderer initialized: 320x200, 3 back buffers, hardware adapter
+[08:25:48.170][info] shader compiled: AtmosphereLutProbe.hlsl [BakeTransmittance / cs_5_1] 6072 bytes
+[08:25:48.719][warn] HLSL warnings (BakeMultiple, cs_5_1):
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\AtmosphereTransport.hlsl(88,20): warning X4000: use of potentially uninitialized variable (GroundDirect)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+
+[08:25:48.719][info] shader compiled: AtmosphereTransport.hlsl [BakeMultiple / cs_5_1] 32288 bytes
+[08:25:48.823][info] Multiple scattering fixture: vacuum
+[08:25:48.846][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:25:48.847][info] immediate GPU work 'atmosphere multiple scattering' completed in 17.84 ms (wall, includes submit+idle wait)
+[08:25:49.010][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:25:49.010][info] immediate GPU work 'atmosphere multiple scattering' completed in 157.21 ms (wall, includes submit+idle wait)
+[08:25:49.015][info] Multiple scattering fixture: zero_irradiance
+[08:25:49.034][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:25:49.034][info] immediate GPU work 'atmosphere multiple scattering' completed in 16.15 ms (wall, includes submit+idle wait)
+[08:25:49.198][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:25:49.199][info] immediate GPU work 'atmosphere multiple scattering' completed in 157.53 ms (wall, includes submit+idle wait)
+[08:25:49.203][info] Multiple scattering fixture: absorption
+[08:25:49.222][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:25:49.222][info] immediate GPU work 'atmosphere multiple scattering' completed in 16.49 ms (wall, includes submit+idle wait)
+[08:25:49.385][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:25:49.386][info] immediate GPU work 'atmosphere multiple scattering' completed in 157.31 ms (wall, includes submit+idle wait)
+[08:25:49.389][info] Multiple scattering fixture: rayleigh
+[08:25:49.408][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:25:49.409][info] immediate GPU work 'atmosphere multiple scattering' completed in 16.20 ms (wall, includes submit+idle wait)
+[08:25:49.573][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:25:49.574][info] immediate GPU work 'atmosphere multiple scattering' completed in 158.51 ms (wall, includes submit+idle wait)
+[08:25:49.578][info] Multiple scattering fixture: earth_black
+[08:25:49.597][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:25:49.597][info] immediate GPU work 'atmosphere multiple scattering' completed in 16.60 ms (wall, includes submit+idle wait)
+[08:25:49.762][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:25:49.763][info] immediate GPU work 'atmosphere multiple scattering' completed in 157.47 ms (wall, includes submit+idle wait)
+[08:25:49.767][info] Multiple scattering fixture: earth_ground
+[08:25:49.787][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:25:49.787][info] immediate GPU work 'atmosphere multiple scattering' completed in 16.40 ms (wall, includes submit+idle wait)
+[08:25:49.950][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:25:49.951][info] immediate GPU work 'atmosphere multiple scattering' completed in 157.40 ms (wall, includes submit+idle wait)
+[08:25:49.954][info] Multiple scattering fixture: aerosol3
+[08:25:49.974][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:25:49.974][info] immediate GPU work 'atmosphere multiple scattering' completed in 16.41 ms (wall, includes submit+idle wait)
+[08:25:50.138][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:25:50.138][info] immediate GPU work 'atmosphere multiple scattering' completed in 158.05 ms (wall, includes submit+idle wait)
+[08:25:50.144][info] Multiple scattering fixture: thick
+[08:25:50.163][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:25:50.163][info] immediate GPU work 'atmosphere multiple scattering' completed in 16.50 ms (wall, includes submit+idle wait)
+[08:25:50.326][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:25:50.327][info] immediate GPU work 'atmosphere multiple scattering' completed in 157.24 ms (wall, includes submit+idle wait)
+[08:25:50.331][info] Multiple scattering fixture: vacuum_mirror_limit
+[08:25:50.351][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:25:50.351][info] immediate GPU work 'atmosphere multiple scattering' completed in 16.12 ms (wall, includes submit+idle wait)
+[08:25:50.514][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:25:50.514][info] immediate GPU work 'atmosphere multiple scattering' completed in 157.32 ms (wall, includes submit+idle wait)
+[08:25:50.518][info] renderer shutdown: GPU idle
+[08:25:50.518][info] renderer shutdown: draining debug messages
+[08:25:50.518][info] debug message totals: 0 errors, 0 warnings
+[08:25:50.518][info] renderer shutdown: releasing resources
+[08:25:50.529][info] renderer shutdown: reporting live device objects
+[08:25:50.530][info] [d3d12 WARNING][live objects/274] Live ID3D12Device at 0x000001F8606312C0, Refcount: 3
+[08:25:50.530][info] live-object messages emitted: 1 (non-device objects: 0)
+[08:25:50.566][info] renderer shutdown: requesting DXGI live object report
+[08:25:50.567][info] requesting DXGI live-object summary (OutputDebugString; capture with a debugger)
+[08:25:50.567][info] renderer shutdown complete
+[08:25:50.567][info] Atmosphere transport errors=0 warnings=1

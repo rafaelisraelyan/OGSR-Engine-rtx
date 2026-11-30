@@ -1,0 +1,605 @@
+diff --git a/experiments/volumetric-clouds/01c-b-r4-r1/source/CMakeLists.txt b/experiments/volumetric-clouds/01c-b-r4-r1/source/CMakeLists.txt
+index c0d09be67..54322521c 100644
+--- a/experiments/volumetric-clouds/01c-b-r4-r1/source/CMakeLists.txt
++++ b/experiments/volumetric-clouds/01c-b-r4-r1/source/CMakeLists.txt
+@@ -114,13 +114,15 @@ if(OGSR_WEATHER_DEVELOPER_TOOLS)
+ 
+     add_executable(OGSRAtmosphereTwilightTests tests/atmosphere_twilight_test.cpp src/AtmosphereReference.cpp)
+     add_executable(OGSRCelestialContractTests tests/celestial_contract_test.cpp src/AtmosphereReference.cpp)
+-    foreach(target OGSRAtmosphereTwilightTests OGSRCelestialContractTests)
++    add_executable(OGSRLunarEphemerisTests tests/lunar_ephemeris_test.cpp src/AtmosphereReference.cpp)
++    foreach(target OGSRAtmosphereTwilightTests OGSRCelestialContractTests OGSRLunarEphemerisTests)
+         target_include_directories(${target} PRIVATE src)
+         target_compile_features(${target} PRIVATE cxx_std_20)
+         target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8 /EHsc)
+         set_property(TARGET ${target} PROPERTY FOLDER "Tests")
+     endforeach()
+     add_test(NAME OGSRCelestialContractTests COMMAND OGSRCelestialContractTests)
++    add_test(NAME OGSRLunarEphemerisTests COMMAND OGSRLunarEphemerisTests)
+ endif()
+ add_executable(OGSRAtmosphereReferenceTests
+     tests/atmosphere_reference_test.cpp src/AtmosphereReference.cpp)
+diff --git a/experiments/volumetric-clouds/01c-b-r4-r1/source/src/AtmosphereTransportProbe.cpp b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/AtmosphereTransportProbe.cpp
+index a21cd9c8b..6776452b4 100644
+--- a/experiments/volumetric-clouds/01c-b-r4-r1/source/src/AtmosphereTransportProbe.cpp
++++ b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/AtmosphereTransportProbe.cpp
+@@ -1,6 +1,7 @@
+ #include "AtmosphereTransportFixtures.h"
+ #include "celestial/CelestialRadiometry.h"
+ #include "celestial/CelestialState.h"
++#include "celestial/LunarEphemeris.h"
+ #include "Renderer.h"
+ #include "Window.h"
+ 
+@@ -351,9 +352,10 @@ int wmain(int argc, wchar_t** argv)
+         const bool apMode = argc == 3 && std::wstring(argv[2]) == L"--ap";
+         const bool timing = argc == 3 && std::wstring(argv[2]) == L"--timing";
+         const bool twilightMode = argc == 3 && std::wstring(argv[2]) == L"--twilight-ap";
+-        const bool celestialMode = argc == 3 && std::wstring(argv[2]) == L"--celestial";
++        const bool lunarMode = argc == 3 && std::wstring(argv[2]) == L"--lunar";
++        const bool celestialMode = lunarMode || (argc == 3 && std::wstring(argv[2]) == L"--celestial");
+         if (argc < 2 || argc > 3 || (argc == 3 && !skyMode && !apMode && !timing && !twilightMode && !celestialMode))
+-            Fail("Expected new output directory [--timing|--sky|--ap|--twilight-ap|--celestial]");
++            Fail("Expected new output directory [--timing|--sky|--ap|--twilight-ap|--celestial|--lunar]");
+         const std::filesystem::path directory(argv[1]);
+         if (std::filesystem::exists(directory) || !std::filesystem::create_directories(directory))
+             Fail("Expected a new output directory");
+@@ -394,6 +396,11 @@ int wmain(int argc, wchar_t** argv)
+                 celestial.disk = Pipeline(device, layout.Get(), "CelestialSky.hlsl", "DrawSolarDisk");
+                 celestial.compose = Pipeline(device, layout.Get(), "CelestialSky.hlsl", "ComposeCelestialSky");
+                 celestial.ap = Pipeline(device, layout.Get(), "AtmosphereTransportAP.hlsl", "TwilightAp");
++                if (lunarMode)
++                {
++                    celestial.moonDisk = Pipeline(device, layout.Get(), "CelestialSky.hlsl", "DrawLunarDisk");
++                    celestial.moonPortrait = Pipeline(device, layout.Get(), "CelestialSky.hlsl", "LunarPortrait");
++                }
+             }
+             ComPtr<ID3D12PipelineState> twilight;
+             if (twilightMode)
+diff --git a/experiments/volumetric-clouds/01c-b-r4-r1/source/src/CelestialProbe.inl b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/CelestialProbe.inl
+index c31e68e3b..8fde0cbb7 100644
+--- a/experiments/volumetric-clouds/01c-b-r4-r1/source/src/CelestialProbe.inl
++++ b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/CelestialProbe.inl
+@@ -1,18 +1,20 @@
+ struct CelestialPipelines
+ {
+-    ComPtr<ID3D12PipelineState> bake, lookup, disk, compose, ap;
++    ComPtr<ID3D12PipelineState> bake, lookup, disk, compose, ap, moonDisk, moonPortrait;
+ };
+ 
+ void DrawCelestialFrame(Renderer& renderer, ID3D12RootSignature* layout, const CelestialPipelines& pipelines,
+     const TransportFixture& fixture, Grid grid, ID3D12Resource* tau, ID3D12Resource* multiple,
+     const celestial::State& state, double height, UINT width, UINT heightPx, const std::string& name,
+-    const std::filesystem::path& directory, std::ostream& csv)
++    const std::filesystem::path& directory, std::ostream& csv, const celestial::MoonState* moon = nullptr)
+ {
+-    constexpr UINT skyWidth = 192, skyHeight = 128, skyLayers = 8, passes = 5;
++    constexpr UINT skyWidth = 192, skyHeight = 128, skyLayers = 8, portrait = 64*64;
++    const UINT passes = moon ? 10 : 5;
+     auto* device = renderer.Device();
+     const UINT count = width*heightPx;
+-    const UINT64 bytes = UINT64(3*count+1)*sizeof(Diagnostic);
+-    const auto input = Buffer(device, 2*sizeof(Input), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
++    const UINT apOffset = (moon ? 5 : 3)*count;
++    const UINT64 bytes = UINT64(apOffset+(moon ? 2+portrait : 1))*sizeof(Diagnostic);
++    const auto input = Buffer(device, (moon ? 4 : 2)*sizeof(Input), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
+     const auto output = Buffer(device, bytes, D3D12_HEAP_TYPE_DEFAULT,
+         D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+     const auto readback = Buffer(device, bytes+2*passes*sizeof(UINT64),
+@@ -24,12 +26,20 @@ void DrawCelestialFrame(Renderer& renderer, ID3D12RootSignature* layout, const C
+     const double az = ((double(width/2)+.5)/width-.5)*2*std::numbers::pi;
+     const double el = std::numbers::pi*(.5-(double(heightPx/3)+.5)/heightPx*.75);
+     packed.view = Pack({std::cos(el)*std::cos(az), std::sin(el), std::cos(el)*std::sin(az)}, fixture.medium.homogeneous);
+-    std::array<Input, 2> rays{packed, packed};
++    std::array<Input, 4> rays{packed, packed, packed, packed};
+     rays[1].sun = Pack({std::hypot(state.toSun.x, state.toSun.z), state.toSun.y, 0.0}, fixture.medium.g);
++    if (moon)
++    {
++        rays[2].sun = Pack(moon->toMoon, fixture.medium.g);
++        rays[2].irradiance = Pack(celestial::LunarIrradiance(fixture.medium.irradiance, *moon));
++        rays[3] = rays[2];
++        rays[3].sun = Pack({std::hypot(moon->toMoon.x, moon->toMoon.z), moon->toMoon.y, 0.0}, fixture.medium.g);
++    }
++    const size_t inputBytes = (moon ? 4 : 2)*sizeof(Input);
+     const D3D12_RANGE noRead{0,0};
+     void* map = nullptr;
+     ThrowIfFailed(input->Map(0, &noRead, &map), "Map celestial inputs");
+-    std::memcpy(map, rays.data(), sizeof(rays));
++    std::memcpy(map, rays.data(), inputBytes);
+     input->Unmap(0, nullptr);
+ 
+     D3D12_DESCRIPTOR_HEAP_DESC desc{};
+@@ -69,6 +79,11 @@ void DrawCelestialFrame(Renderer& renderer, ID3D12RootSignature* layout, const C
+         std::array<Float4, 3> celestialOptions{};
+         celestialOptions[0] = {float(std::sin(celestial::SolarAngularRadius)),
+             float(celestial::DiskProjectedSolidAngle(celestial::SolarAngularRadius)), 1, 0};
++        if (moon)
++        {
++            celestialOptions[1] = Pack(moon->toMoon, std::sin(moon->angularRadius));
++            celestialOptions[2] = Pack(moon->moonToSun, celestial::LunarDiffuseAlbedo);
++        }
+         list->SetComputeRoot32BitConstants(2, 4, batch, 0);
+         list->SetComputeRoot32BitConstants(3, 4, tauOptions, 0);
+         list->SetComputeRoot32BitConstants(4, 8, &multipleOptions, 0);
+@@ -100,10 +115,32 @@ void DrawCelestialFrame(Renderer& renderer, ID3D12RootSignature* layout, const C
+         };
+         pass(pipelines.lookup.Get(), 0, count, 1);
+         pass(pipelines.disk.Get(), count, count, 2);
++        if (moon)
++        {
++            TransitionResource(list, sky.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
++                D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
++            list->SetComputeRootShaderResourceView(0, input->GetGPUVirtualAddress()+3*sizeof(Input));
++            list->SetPipelineState(pipelines.bake.Get());
++            list->EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 10);
++            list->Dispatch(DispatchGroupCount(skyWidth,8), DispatchGroupCount(skyHeight,8), 2);
++            TransitionResource(list, sky.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
++                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
++            list->EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 11);
++            list->SetComputeRootShaderResourceView(0, input->GetGPUVirtualAddress()+2*sizeof(Input));
++            pass(pipelines.lookup.Get(), 3*count, count, 6);
++            list->SetComputeRootShaderResourceView(0, input->GetGPUVirtualAddress());
++            pass(pipelines.moonDisk.Get(), 4*count, count, 7);
++            pass(pipelines.moonPortrait.Get(), apOffset+2, portrait, 9);
++        }
+         pass(pipelines.compose.Get(), 2*count, count, 3);
+         celestialOptions = {};
+         list->SetComputeRoot32BitConstants(12, 12, celestialOptions.data(), 0);
+-        pass(pipelines.ap.Get(), 3*count, 1, 4);
++        pass(pipelines.ap.Get(), apOffset, 1, 4);
++        if (moon)
++        {
++            list->SetComputeRootShaderResourceView(0, input->GetGPUVirtualAddress()+2*sizeof(Input));
++            pass(pipelines.ap.Get(), apOffset+1, 1, 8);
++        }
+         TransitionResource(list, output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+         list->CopyBufferRegion(readback.Get(), 0, output.Get(), 0, bytes);
+         list->ResolveQueryData(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 2*passes, readback.Get(), bytes);
+@@ -113,11 +150,11 @@ void DrawCelestialFrame(Renderer& renderer, ID3D12RootSignature* layout, const C
+     ThrowIfFailed(readback->Map(0, &read, &map), "Map celestial readback");
+     const auto* data = static_cast<const char*>(map);
+     const std::vector<char> capture(data,data+bytes);
+-    std::array<UINT64, 2*passes> ticks{};
+-    std::memcpy(ticks.data(), data+bytes, sizeof(ticks));
++    std::vector<UINT64> ticks(2*passes);
++    std::memcpy(ticks.data(), data+bytes, ticks.size()*sizeof(UINT64));
+     readback->Unmap(0, &noRead);
+     Write(directory/(name+".celestial.f32"), capture.data(), capture.size());
+-    Write(directory/(name+".input.f32"), rays.data(), sizeof(rays));
++    Write(directory/(name+".input.f32"), rays.data(), inputBytes);
+     const auto memory = [&](ID3D12Resource* resource) {
+         const auto d = resource->GetDesc();
+         return device->GetResourceAllocationInfo(0, 1, &d).SizeInBytes;
+@@ -128,7 +165,11 @@ void DrawCelestialFrame(Renderer& renderer, ID3D12RootSignature* layout, const C
+         << memory(tau)+memory(multiple)+memory(sky.Get())+memory(output.Get()) << ',' << memory(input.Get())+memory(readback.Get());
+     for (const auto tick : ticks)
+         csv << ',' << tick;
+-    csv << ',' << frequency << '\n';
++    csv << ',' << frequency;
++    if (moon)
++        csv << ',' << moon->toMoon.x << ',' << moon->toMoon.y << ',' << moon->toMoon.z << ','
++            << moon->illuminatedFraction << ',' << moon->lambertPhase << ',' << moon->angularRadius;
++    csv << '\n';
+     if (!csv)
+         Fail("Write celestial frame metadata");
+ }
+@@ -141,15 +182,51 @@ void ProbeCelestial(Renderer& renderer, ID3D12RootSignature* layout, const Celes
+     const bool first = !std::filesystem::exists(filename);
+     std::ofstream csv(filename, std::ios::app);
+     csv << std::setprecision(15);
++    const bool lunar = bool(pipelines.moonDisk);
+     if (first)
++    {
+         csv << "case,medium,sampled_ms,sun_x,sun_y,sun_z,elevation_deg,height_km,width,height,pick_x,pick_y,"
+             "default_bytes,cpu_visible_bytes,bake_start,bake_end,lookup_start,lookup_end,disk_start,disk_end,"
+-            "compose_start,compose_end,ap_start,ap_end,frequency\n";
++            "compose_start,compose_end,ap_start,ap_end";
++        if (lunar)
++            csv << ",moon_bake_start,moon_bake_end,moon_lookup_start,moon_lookup_end,moon_disk_start,moon_disk_end,"
++                "moon_ap_start,moon_ap_end,portrait_start,portrait_end";
++        csv << ",frequency";
++        if (lunar)
++            csv << ",moon_x,moon_y,moon_z,moon_fraction,moon_lambert,moon_radius";
++        csv << '\n';
++    }
+     constexpr uint64_t base = uint64_t((std::chrono::sys_days(std::chrono::year{2012}/8/3)-celestial::Epoch).count())*
+         envsun::DayMilliseconds;
+     const auto timeAt = [&](uint64_t ms, uint64_t frame) {
+         return celestial::TimeSample{base+ms, base+ms, frame, 1, 1, 1, false, celestial::Discontinuity::None};
+     };
++    if (lunar)
++    {
++        if (std::string_view(fixture.name) == "earth_ground")
++            for (unsigned frame = 0; frame < 15; ++frame)
++            {
++                const auto time = timeAt((uint64_t(frame/5)*1440+(frame%5)*330)*60000, frame+1);
++                const auto sun = celestial::CaptureSun01(time);
++                const auto moon = celestial::CaptureMoon(*sun);
++                if (!moon)
++                    Fail("Invalid lunar timestamp");
++                DrawCelestialFrame(renderer, layout, pipelines, fixture, grid, tau, multiple, *sun,
++                    .002, 160, 72, "lunar_time_"+std::to_string(frame), directory, csv, &*moon);
++            }
++        else
++            for (unsigned i = 0; i < 8; ++i)
++            {
++                const double phase = std::numbers::pi*(1.0-i/4.0);
++                const auto centre = Direction(30, 0);
++                const auto light = centre*(-std::cos(phase))+Vec3{std::sin(phase),0,0};
++                const auto moon = celestial::MoonGeometry(centre*380000, light*149597870.7+centre*380000);
++                const auto sun = celestial::Capture(timeAt(0, i+1), celestial::SolarSource::DirectionFixture, light);
++                DrawCelestialFrame(renderer, layout, pipelines, fixture, grid, tau, multiple, *sun,
++                    0, 160, 72, "lunar_phase_"+std::to_string(i), directory, csv, &moon);
++            }
++        return;
++    }
+     if (std::string_view(fixture.name) != "vacuum")
+     {
+         constexpr std::array<unsigned, 12> minutes{255, 300, 345, 397, 540, 840, 1110, 1290, 1320, 1380, 1440, 1740};
+diff --git a/experiments/volumetric-clouds/01c-b-r4-r1/source/shaders/CelestialSky.hlsl b/experiments/volumetric-clouds/01c-b-r4-r1/source/shaders/CelestialSky.hlsl
+index 5e95e04e2..82a2650c6 100644
+--- a/experiments/volumetric-clouds/01c-b-r4-r1/source/shaders/CelestialSky.hlsl
++++ b/experiments/volumetric-clouds/01c-b-r4-r1/source/shaders/CelestialSky.hlsl
+@@ -3,7 +3,8 @@
+ cbuffer CelestialOptions : register(b4)
+ {
+     float4 Disk; // sin(радиус), проекционный телесный угол, переключатель диска
+-    float4 ReservedCelestial[2];
++    float4 MoonDisk; // Направление и sin(углового радиуса).
++    float4 MoonLighting; // Направление от Луны к Солнцу и диффузное альбедо.
+ };
+ 
+ static const float ElevationSpan = 0.75f*Pi;
+@@ -62,33 +63,48 @@ void LookupCelestialSky(uint3 id : SV_DispatchThreadID)
+     Outputs[Offset+id.x] = value;
+ }
+ 
+-[numthreads(32,1,1)]
+-void DrawSolarDisk(uint3 id : SV_DispatchThreadID)
++float3 DiskTangent(float3 centre)
+ {
+-    if (id.x >= Count)
++    return normalize(cross(abs(centre.y) < .99f ? float3(0,1,0) : float3(1,0,0), centre));
++}
++
++float MoonCosine(float3 centre, float3 radial, float rho, float sinRadius, float cosTheta, float3 light)
++{
++    const float depth = sqrt(max(0.0f, 1.0f-rho*rho));
++    const float3 normal = radial*rho*(cosTheta-sinRadius*depth)-
++        centre*(sinRadius*rho*rho+cosTheta*depth);
++    return max(0.0f, dot(normal, light));
++}
++
++void DrawDisk(uint lane, bool lunar)
++{
++    if (lane >= Count)
+         return;
+-    const uint2 pix = uint2(id.x%FrameWidth, id.x/FrameWidth);
++    const uint2 pix = uint2(lane%FrameWidth, lane/FrameWidth);
+     const InputRay a = Inputs[0];
+-    const float3 sun = normalize(a.sun.xyz);
+-    const float bound = asin(Disk.x) + 2.0f*Pi/FrameWidth + ElevationSpan/FrameHeight;
++    const float3 centre = lunar ? normalize(MoonDisk.xyz) : normalize(a.sun.xyz);
++    const float radius = lunar ? MoonDisk.w : Disk.x;
++    const float projected = lunar ? Pi*radius*radius : Disk.y;
++    const float bound = asin(radius) + 2.0f*Pi/FrameWidth + ElevationSpan/FrameHeight;
+     OutputRay value = (OutputRay)0;
+-    if (Disk.z > 0.0f && dot(sun, CelestialDirection(pix)) >= cos(bound))
++    if (radius > 0.0f && (lunar || Disk.z > 0.0f) && dot(centre, CelestialDirection(pix)) >= cos(bound))
+     {
+-        const float3 u = normalize(cross(abs(sun.y) < .99f ? float3(0,1,0) : float3(1,0,0), sun));
+-        const float3 v = cross(sun, u);
++        const float3 u = DiskTangent(centre), v = cross(centre, u);
+         const uint radialCount = 16, azimuthCount = 32;
+         const float samples = radialCount*azimuthCount;
+-        const float3 radiance = a.irradiance.xyz/Disk.y;
++        const float3 radiance = a.irradiance.xyz*(lunar ? MoonLighting.w/Pi : 1.0f/projected);
+         float3 accumulated = 0.0f;
+         float visibleMeasure = 0.0f, visibleFraction = 0.0f, unoccludedFraction = 0.0f;
+         [loop] for (uint j = 0; j < radialCount; ++j)
+         {
+-            const float r = Disk.x*sqrt((j+.5f)/radialCount);
++            const float rho = sqrt((j+.5f)/radialCount);
++            const float r = radius*rho;
+             const float cosTheta = sqrt(1.0f-r*r);
+             [loop] for (uint k = 0; k < azimuthCount; ++k)
+             {
+                 const float phi = 2.0f*Pi*(k+.5f)/azimuthCount;
+-                const float3 ray = sun*cosTheta+r*(u*cos(phi)+v*sin(phi));
++                const float3 radial = u*cos(phi)+v*sin(phi);
++                const float3 ray = centre*cosTheta+r*radial;
+                 const float weight = PixelWeight(ray, pix)/samples;
+                 if (!(weight > 0.0f))
+                     continue;
+@@ -96,19 +112,26 @@ void DrawSolarDisk(uint3 id : SV_DispatchThreadID)
+                 const Segment path = BoundedSegment(a, (RayPoint)0, ray, 1e30f).span;
+                 if (path.ground)
+                     continue;
+-                const float measure = weight/cosTheta;
++                const float reflection = lunar ? MoonCosine(centre, radial, rho, radius, cosTheta, MoonLighting.xyz) : 1.0f;
++                const float measure = weight/cosTheta*reflection;
+                 visibleFraction += weight;
+                 visibleMeasure += measure;
+                 accumulated += measure*exp(-TailSample(a, 0.0f, path.exit));
+             }
+         }
+-        const float scale = Disk.y/PixelSolidAngle(pix.y);
++        const float scale = projected/PixelSolidAngle(pix.y);
+         value.radiance = float4(radiance*accumulated*scale, visibleFraction);
+         value.solar = float4(radiance*visibleMeasure*scale, unoccludedFraction);
+     }
+-    Outputs[Offset+id.x] = value;
++    Outputs[Offset+lane] = value;
+ }
+ 
++[numthreads(32,1,1)]
++void DrawSolarDisk(uint3 id : SV_DispatchThreadID) { DrawDisk(id.x, false); }
++
++[numthreads(32,1,1)]
++void DrawLunarDisk(uint3 id : SV_DispatchThreadID) { DrawDisk(id.x, true); }
++
+ [numthreads(32,1,1)]
+ void ComposeCelestialSky(uint3 id : SV_DispatchThreadID)
+ {
+@@ -120,5 +143,39 @@ void ComposeCelestialSky(uint3 id : SV_DispatchThreadID)
+     value.radiance = float4(sky.radiance.xyz+sky.solar.xyz+sky.interval.xyz, 1.0f);
+     value.solar = float4(value.radiance.xyz+disk.radiance.xyz, 1.0f);
+     value.transmission = sky.transmission;
++    if (MoonDisk.w > 0.0f)
++    {
++        const OutputRay moonAir = Outputs[3*Count+id.x];
++        const OutputRay moonDisk = Outputs[4*Count+id.x];
++        value.interval = float4(moonAir.radiance.xyz+moonAir.solar.xyz+moonAir.interval.xyz, 1.0f);
++        value.solar.xyz += value.interval.xyz+moonDisk.radiance.xyz;
++    }
++    Outputs[Offset+id.x] = value;
++}
++
++[numthreads(32,1,1)]
++void LunarPortrait(uint3 id : SV_DispatchThreadID)
++{
++    if (id.x >= Count)
++        return;
++    const uint2 pixel = uint2(id.x%64, id.x/64);
++    const float3 centre = normalize(MoonDisk.xyz);
++    const float3 u = DiskTangent(centre), v = cross(centre, u);
++    float incidence = 0.0f, coverage = 0.0f;
++    [unroll] for (uint y = 0; y < 4; ++y)
++        [unroll] for (uint x = 0; x < 4; ++x)
++        {
++            const float2 uv = ((float2(pixel)+(float2(x,y)+.5f)*.25f)/32.0f-1.0f)*1.12f;
++            const float rho = length(uv);
++            if (rho <= 1.0f)
++            {
++                const float3 radial = (uv.x*u-uv.y*v)/max(rho, 1e-6f);
++                const float s = rho*MoonDisk.w;
++                incidence += MoonCosine(centre, radial, rho, MoonDisk.w, sqrt(1-s*s), MoonLighting.xyz);
++                coverage += 1.0f;
++            }
++        }
++    OutputRay value = (OutputRay)0;
++    value.radiance = float4(Inputs[0].irradiance.xyz*(MoonLighting.w/Pi)*incidence/16.0f, coverage/16.0f);
+     Outputs[Offset+id.x] = value;
+ }
+diff --git a/experiments/volumetric-clouds/01c-b-r4-r1/source/src/celestial/LunarEphemeris.h b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/celestial/LunarEphemeris.h
+new file mode 100644
+index 000000000..f4af8d9bc
+--- /dev/null
++++ b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/celestial/LunarEphemeris.h
+@@ -0,0 +1,134 @@
++#pragma once
++
++#include "CelestialState.h"
++
++#include <algorithm>
++
++namespace celestial
++{
++inline constexpr double Radians = envsun::Radians;
++inline constexpr double LunarRadiusKm = 1737.4;
++inline constexpr double LunarDiffuseAlbedo = .18;
++inline constexpr double EarthEquatorialKm = 6378.137;
++inline constexpr double Latitude = 50.27*Radians;
++inline constexpr double Longitude = 30.4*Radians;
++
++inline double Length(Vec3 v) { return std::hypot(v.x, v.y, v.z); }
++inline Vec3 Unit(Vec3 v) { return v*(1/Length(v)); }
++
++inline double DaysFrom(uint64_t ms, std::chrono::sys_days date)
++{
++    const auto day = ms/envsun::DayMilliseconds;
++    return double(day)-double((date-Epoch).count())+SecondsOfDay(ms)/envsun::DaySeconds;
++}
++
++inline double SiderealAngle(uint64_t gameMs)
++{
++    const double d = DaysFrom(gameMs, std::chrono::year{2000}/1/1)-.5;
++    return std::remainder((280.46061837+360.98564736629*d)*Radians+Longitude, 2*std::numbers::pi);
++}
++
++inline Vec3 EquatorialToLocal(Vec3 v, double sidereal)
++{
++    const double c = std::cos(sidereal), s = std::sin(sidereal);
++    const double cl = std::cos(Latitude), sl = std::sin(Latitude);
++    const double meridian = v.x*c+v.y*s;
++    return {-v.x*s+v.y*c, meridian*cl+v.z*sl, -meridian*sl+v.z*cl};
++}
++
++inline Vec3 EclipticToEquatorial(Vec3 ecliptic, double obliquity)
++{
++    const double c = std::cos(obliquity), s = std::sin(obliquity);
++    return {ecliptic.x, c*ecliptic.y-s*ecliptic.z, s*ecliptic.y+c*ecliptic.z};
++}
++
++struct EllipsePoint { double longitude, distance; };
++inline EllipsePoint OrbitalPlane(double m, double e)
++{
++    double eccentric = m;
++    for (int i = 0; i < 5; ++i)
++        eccentric -= (eccentric-e*std::sin(eccentric)-m)/(1-e*std::cos(eccentric));
++    const double x = std::cos(eccentric)-e, y = std::sqrt(1-e*e)*std::sin(eccentric);
++    return {std::atan2(y, x), std::hypot(x, y)};
++}
++
++struct LunarReference
++{
++    Vec3 moonFromObserverKm, sunFromObserverKm;
++    double elongation; // Ориентированная разность эклиптических долгот для waxing/waning.
++};
++
++inline std::optional<LunarReference> EvaluateLunarReference(uint64_t time)
++{
++    const auto date = GregorianDate(time);
++    if (!date || int(date->year()) < 1990 || int(date->year()) > 2050)
++        return std::nullopt;
++    // Усечённая модель элементов Schlyter на эпоху 1999-12-31 00:00.
++    const double d = DaysFrom(time, std::chrono::year{1999}/12/31);
++    const auto angle = [](double degrees) { return std::remainder(degrees,360.0)*Radians; };
++    const double ms = angle(356.0470+.9856002585*d), ws = angle(282.9404+4.70935e-5*d);
++    const auto earthOrbit = OrbitalPlane(ms, .016709-1.151e-9*d);
++    const double solarLongitude = earthOrbit.longitude+ws;
++    const double mm = angle(115.3654+13.0649929509*d), wm = angle(318.0634+.1643573223*d);
++    const double node = angle(125.1228-.0529538083*d), inclination = 5.1454*Radians;
++    const auto orbit = OrbitalPlane(mm, .054900);
++    const double argument = orbit.longitude+wm;
++    const double x = std::cos(argument), y = std::sin(argument)*std::cos(inclination);
++    double longitude = node+std::atan2(y, x);
++    double latitude = std::atan2(std::sin(argument)*std::sin(inclination), std::hypot(x,y));
++    const double meanElongation = mm+wm+node-ms-ws, latitudeArgument = mm+wm;
++    const double d2 = 2*meanElongation, f = latitudeArgument;
++    longitude += Radians*(-1.274*std::sin(mm-d2)+.658*std::sin(d2)-.186*std::sin(ms)
++        -.059*std::sin(2*mm-d2)-.057*std::sin(mm-d2+ms)+.053*std::sin(mm+d2)
++        +.046*std::sin(d2-ms)+.041*std::sin(mm-ms)-.035*std::sin(meanElongation)
++        -.031*std::sin(mm+ms)-.015*std::sin(2*f-d2)+.011*std::sin(mm-2*d2));
++    latitude += Radians*(-.173*std::sin(f-d2)-.055*std::sin(mm-f-d2)-.046*std::sin(mm+f-d2)
++        +.033*std::sin(f+d2)+.017*std::sin(2*mm+f));
++    const double moonDistance = (60.2666*orbit.distance-.58*std::cos(mm-d2)-.46*std::cos(d2))*EarthEquatorialKm;
++    const double obliquity = (23.4393-3.563e-7*d)*Radians;
++    const double sidereal = SiderealAngle(time);
++    const auto local = [&](double lon, double lat, double range) {
++        const Vec3 direction{std::cos(lat)*std::cos(lon), std::cos(lat)*std::sin(lon), std::sin(lat)};
++        return EquatorialToLocal(EclipticToEquatorial(direction, obliquity), sidereal)*range;
++    };
++    constexpr double e2 = .0066943799901413165;
++    const double sinLat = std::sin(Latitude), cosLat = std::cos(Latitude);
++    const double primeVertical = EarthEquatorialKm/std::sqrt(1-e2*sinLat*sinLat);
++    const Vec3 observer{0, primeVertical*(1-e2*sinLat*sinLat), -primeVertical*e2*sinLat*cosLat};
++    const Vec3 moon = local(longitude, latitude, moonDistance)-observer;
++    const Vec3 sun = local(solarLongitude, 0, earthOrbit.distance*149597870.7)-observer;
++    return LunarReference{moon, sun, std::remainder(longitude-solarLongitude, 2*std::numbers::pi)};
++}
++
++struct MoonState
++{
++    Vec3 toMoon, moonToSun;
++    double distanceKm, angularRadius, phaseCosine, illuminatedFraction, lambertPhase;
++};
++
++inline MoonState MoonGeometry(Vec3 moonFromObserver, Vec3 sunFromObserver)
++{
++    const double distance = Length(moonFromObserver);
++    const Vec3 toMoon = moonFromObserver*(1/distance);
++    const Vec3 moonToSun = Unit(sunFromObserver-moonFromObserver);
++    const double cosine = std::clamp(-toMoon.Dot(moonToSun), -1.0, 1.0);
++    const double angle = std::acos(cosine);
++    const double phase = std::max(0.0, (std::sin(angle)+(std::numbers::pi-angle)*cosine)/std::numbers::pi);
++    return {toMoon, moonToSun, distance, std::asin(LunarRadiusKm/distance), cosine, (1+cosine)/2, phase};
++}
++
++inline std::optional<MoonState> CaptureMoon(const State& celestial)
++{
++    const auto ref = EvaluateLunarReference(celestial.time.sampledMs);
++    if (!ref)
++        return std::nullopt;
++    // Локальная траектория остаётся эфемеридой, фаза game mode привязана к SUN-01.
++    return MoonGeometry(ref->moonFromObserverKm, celestial.toSun*Length(ref->sunFromObserverKm));
++}
++
++inline Vec3 LunarIrradiance(Vec3 solarIrradiance, const MoonState& moon)
++{
++    const double r = LunarRadiusKm/moon.distanceKm;
++    return solarIrradiance*(LunarDiffuseAlbedo*(2.0/3.0)*r*r*moon.lambertPhase);
++}
++} // namespace celestial
+diff --git a/experiments/volumetric-clouds/01c-b-r4-r1/source/tests/lunar_ephemeris_test.cpp b/experiments/volumetric-clouds/01c-b-r4-r1/source/tests/lunar_ephemeris_test.cpp
+new file mode 100644
+index 000000000..d78e34f91
+--- /dev/null
++++ b/experiments/volumetric-clouds/01c-b-r4-r1/source/tests/lunar_ephemeris_test.cpp
+@@ -0,0 +1,76 @@
++#include "celestial/LunarEphemeris.h"
++
++#include <iomanip>
++#include <iostream>
++#include <stdexcept>
++
++namespace
++{
++using namespace celestial;
++using namespace std::chrono;
++constexpr uint64_t Start = uint64_t((sys_days(2012y/8/3)-Epoch).count())*envsun::DayMilliseconds;
++
++void Check(bool valid, const char* message)
++{
++    if (!valid)
++        throw std::runtime_error(message);
++}
++
++void Emit(uint64_t time, const char* sample, uint64_t offset)
++{
++    const auto ref = EvaluateLunarReference(time);
++    Check(bool(ref), "Missing orbital reference");
++    const auto moon = MoonGeometry(ref->moonFromObserverKm, ref->sunFromObserverKm);
++    auto sampleState = TimeSample{time, time, offset+1, 1, 1, 10.0, false, Discontinuity::None};
++    const auto sun = CaptureSun01(sampleState);
++    const auto gameplay = CaptureMoon(*sun);
++    Check(bool(gameplay), "Missing game Moon");
++    sampleState.timeEpoch = 2;
++    sampleState.timeFactor = .25;
++    sampleState.discontinuity = Discontinuity::Load;
++    const auto seekSun = CaptureSun01(sampleState);
++    const auto seekMoon = CaptureMoon(*seekSun);
++    Check(Length(seekMoon->toMoon-gameplay->toMoon) == 0 &&
++          seekMoon->illuminatedFraction == gameplay->illuminatedFraction, "Seek/reload changed same sampled state");
++    Check(moon.illuminatedFraction >= 0 && moon.illuminatedFraction <= 1 && moon.angularRadius > 0,
++        "Invalid Moon geometry");
++    const auto light = LunarIrradiance(atmosphere::Earth().irradiance, moon);
++    Check(light.x >= 0 && light.x < 1e-5, "Lunar radiometry");
++    std::cout << sample << ',' << offset << ',' << moon.toMoon.x << ',' << moon.toMoon.y << ',' << moon.toMoon.z
++              << ',' << moon.moonToSun.x << ',' << moon.moonToSun.y << ',' << moon.moonToSun.z << ',' << moon.distanceKm
++              << ',' << moon.illuminatedFraction << ',' << ref->elongation << ',' << gameplay->illuminatedFraction << ','
++              << moon.lambertPhase << ',' << light.x << '\n';
++}
++}
++
++int main()
++{
++    try
++    {
++        const auto full = MoonGeometry({0,0,380000}, {0,0,-149597870.7});
++        const auto newMoon = MoonGeometry({0,0,380000}, {0,0,149597870.7});
++        const auto quarter = MoonGeometry({0,0,380000}, {149597870.7,0,380000});
++        Check(full.illuminatedFraction == 1 && full.lambertPhase == 1, "Full phase");
++        Check(newMoon.illuminatedFraction == 0 && newMoon.lambertPhase < 1e-15, "New phase");
++        Check(std::abs(quarter.lambertPhase-1.0/std::numbers::pi) < 1e-15 && quarter.illuminatedFraction == .5,
++            "Quarter Lambert brightness");
++        Check(!EvaluateLunarReference(0), "Date domain");
++        const auto last = EvaluateLunarReference(Start+envsun::DayMilliseconds-1);
++        const auto next = EvaluateLunarReference(Start+envsun::DayMilliseconds);
++        Check(Length(Unit(last->moonFromObserverKm)-Unit(next->moonFromObserverKm)) < 1e-5, "Midnight continuity");
++
++        std::cout << std::setprecision(15) << "sample,offset_minutes,x,y,z,sun_x,sun_y,sun_z,range_km,"
++            "fraction,elongation,game_fraction,lambert,irradiance_680\n";
++        for (uint64_t day = 0; day <= 31; ++day)
++            Emit(Start+day*envsun::DayMilliseconds,"cycle",day*1440);
++        for (uint64_t minutes = 0; minutes <= 1440; minutes += 10)
++            Emit(Start+minutes*60000,"day",minutes);
++        std::cerr << "PASS lunar geometry, Lambert response, midnight and seek/reload\n";
++        return 0;
++    }
++    catch (const std::exception& error)
++    {
++        std::cerr << error.what() << '\n';
++        return 1;
++    }
++}

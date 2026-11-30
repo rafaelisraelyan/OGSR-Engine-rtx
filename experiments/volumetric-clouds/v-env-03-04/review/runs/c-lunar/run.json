@@ -1,0 +1,12 @@
+{
+  "executable": "D:\\Coding Project\\OGSR ENGINE fork from rtx\\artifacts\\V-MATH-02A\\build-dev\\v-env-03-04\\c-lunar\\OGSRAtmosphereTransportProbe.exe",
+  "sha256": "D53E07B6818F9CCB158C939C82AD5781B09672114AB1907128B8F9FF51507259",
+  "arguments": [
+    "\"D:\\Coding Project\\OGSR ENGINE fork from rtx\\artifacts\\V-ENV-03-04-CELESTIAL-BATCH\\runs\\c-lunar\\raw\"",
+    "--lunar"
+  ],
+  "start_moscow": "2026-11-30T08:19:32.8192863+03:00",
+  "timed_out": false,
+  "exit_code": 0,
+  "end_moscow": "2026-11-30T08:19:38.8274701+03:00"
+}

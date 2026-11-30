@@ -1,0 +1,482 @@
+diff --git a/experiments/volumetric-clouds/01c-b-r4-r1/source/CMakeLists.txt b/experiments/volumetric-clouds/01c-b-r4-r1/source/CMakeLists.txt
+index 54322521c..3dd16c898 100644
+--- a/experiments/volumetric-clouds/01c-b-r4-r1/source/CMakeLists.txt
++++ b/experiments/volumetric-clouds/01c-b-r4-r1/source/CMakeLists.txt
+@@ -115,7 +115,8 @@ if(OGSR_WEATHER_DEVELOPER_TOOLS)
+     add_executable(OGSRAtmosphereTwilightTests tests/atmosphere_twilight_test.cpp src/AtmosphereReference.cpp)
+     add_executable(OGSRCelestialContractTests tests/celestial_contract_test.cpp src/AtmosphereReference.cpp)
+     add_executable(OGSRLunarEphemerisTests tests/lunar_ephemeris_test.cpp src/AtmosphereReference.cpp)
+-    foreach(target OGSRAtmosphereTwilightTests OGSRCelestialContractTests OGSRLunarEphemerisTests)
++    add_executable(OGSRStarFieldTests tests/star_field_test.cpp src/AtmosphereReference.cpp)
++    foreach(target OGSRAtmosphereTwilightTests OGSRCelestialContractTests OGSRLunarEphemerisTests OGSRStarFieldTests)
+         target_include_directories(${target} PRIVATE src)
+         target_compile_features(${target} PRIVATE cxx_std_20)
+         target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8 /EHsc)
+@@ -123,6 +124,7 @@ if(OGSR_WEATHER_DEVELOPER_TOOLS)
+     endforeach()
+     add_test(NAME OGSRCelestialContractTests COMMAND OGSRCelestialContractTests)
+     add_test(NAME OGSRLunarEphemerisTests COMMAND OGSRLunarEphemerisTests)
++    add_test(NAME OGSRStarFieldTests COMMAND OGSRStarFieldTests)
+ endif()
+ add_executable(OGSRAtmosphereReferenceTests
+     tests/atmosphere_reference_test.cpp src/AtmosphereReference.cpp)
+diff --git a/experiments/volumetric-clouds/01c-b-r4-r1/source/src/AtmosphereTransportProbe.cpp b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/AtmosphereTransportProbe.cpp
+index 6776452b4..94b485ac7 100644
+--- a/experiments/volumetric-clouds/01c-b-r4-r1/source/src/AtmosphereTransportProbe.cpp
++++ b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/AtmosphereTransportProbe.cpp
+@@ -2,6 +2,7 @@
+ #include "celestial/CelestialRadiometry.h"
+ #include "celestial/CelestialState.h"
+ #include "celestial/LunarEphemeris.h"
++#include "celestial/StarField.h"
+ #include "Renderer.h"
+ #include "Window.h"
+ 
+@@ -86,7 +87,7 @@ ComPtr<ID3D12RootSignature> Layout(ID3D12Device* device)
+         {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 2, 0, 0},
+         {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 3, 0, 0},
+         {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 3, 0, 0}};
+-    D3D12_ROOT_PARAMETER parameters[13]{};
++    D3D12_ROOT_PARAMETER parameters[15]{};
+     parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+     parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+     for (UINT i = 0; i < 3; ++i)
+@@ -105,6 +106,11 @@ ComPtr<ID3D12RootSignature> Layout(ID3D12Device* device)
+     parameters[11].Constants = {3, 0, 4};
+     parameters[12].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+     parameters[12].Constants = {4, 0, 12};
++    for (UINT i = 0; i < 2; ++i)
++    {
++        parameters[13+i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
++        parameters[13+i].Descriptor = {4+i, 0};
++    }
+     D3D12_STATIC_SAMPLER_DESC sampler{};
+     sampler.Filter = D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+     sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+@@ -158,6 +164,7 @@ constexpr float MinSeriesDenominator = .025f;
+ #include "AtmosphereTransportSky.inl"
+ #include "AtmosphereTransportAP.inl"
+ #include "AtmosphereTwilightProbe.inl"
++#include "CelestialStarProbe.inl"
+ #include "CelestialProbe.inl"
+ 
+ void Bake(Renderer& renderer, ID3D12RootSignature* layout, ID3D12PipelineState* tauPso,
+@@ -352,10 +359,11 @@ int wmain(int argc, wchar_t** argv)
+         const bool apMode = argc == 3 && std::wstring(argv[2]) == L"--ap";
+         const bool timing = argc == 3 && std::wstring(argv[2]) == L"--timing";
+         const bool twilightMode = argc == 3 && std::wstring(argv[2]) == L"--twilight-ap";
+-        const bool lunarMode = argc == 3 && std::wstring(argv[2]) == L"--lunar";
++        const bool unifiedMode = argc == 3 && std::wstring(argv[2]) == L"--unified";
++        const bool lunarMode = unifiedMode || (argc == 3 && std::wstring(argv[2]) == L"--lunar");
+         const bool celestialMode = lunarMode || (argc == 3 && std::wstring(argv[2]) == L"--celestial");
+         if (argc < 2 || argc > 3 || (argc == 3 && !skyMode && !apMode && !timing && !twilightMode && !celestialMode))
+-            Fail("Expected new output directory [--timing|--sky|--ap|--twilight-ap|--celestial|--lunar]");
++            Fail("Expected new output directory [--timing|--sky|--ap|--twilight-ap|--celestial|--lunar|--unified]");
+         const std::filesystem::path directory(argv[1]);
+         if (std::filesystem::exists(directory) || !std::filesystem::create_directories(directory))
+             Fail("Expected a new output directory");
+@@ -401,6 +409,8 @@ int wmain(int argc, wchar_t** argv)
+                     celestial.moonDisk = Pipeline(device, layout.Get(), "CelestialSky.hlsl", "DrawLunarDisk");
+                     celestial.moonPortrait = Pipeline(device, layout.Get(), "CelestialSky.hlsl", "LunarPortrait");
+                 }
++                if (unifiedMode)
++                    celestial.stars = Pipeline(device, layout.Get(), "CelestialSky.hlsl", "DrawStars");
+             }
+             ComPtr<ID3D12PipelineState> twilight;
+             if (twilightMode)
+diff --git a/experiments/volumetric-clouds/01c-b-r4-r1/source/src/CelestialProbe.inl b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/CelestialProbe.inl
+index 8fde0cbb7..e880f29d4 100644
+--- a/experiments/volumetric-clouds/01c-b-r4-r1/source/src/CelestialProbe.inl
++++ b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/CelestialProbe.inl
+@@ -1,18 +1,19 @@
+ struct CelestialPipelines
+ {
+-    ComPtr<ID3D12PipelineState> bake, lookup, disk, compose, ap, moonDisk, moonPortrait;
++    ComPtr<ID3D12PipelineState> bake, lookup, disk, compose, ap, moonDisk, moonPortrait, stars;
+ };
+ 
+ void DrawCelestialFrame(Renderer& renderer, ID3D12RootSignature* layout, const CelestialPipelines& pipelines,
+     const TransportFixture& fixture, Grid grid, ID3D12Resource* tau, ID3D12Resource* multiple,
+     const celestial::State& state, double height, UINT width, UINT heightPx, const std::string& name,
+-    const std::filesystem::path& directory, std::ostream& csv, const celestial::MoonState* moon = nullptr)
++    const std::filesystem::path& directory, std::ostream& csv, const celestial::MoonState* moon = nullptr,
++    const BinnedStars* stars = nullptr, double celestialMicros = 0, double binMicros = 0, float backgroundVisibility = 1)
+ {
+     constexpr UINT skyWidth = 192, skyHeight = 128, skyLayers = 8, portrait = 64*64;
+-    const UINT passes = moon ? 10 : 5;
++    const UINT passes = stars ? 11 : moon ? 10 : 5;
+     auto* device = renderer.Device();
+     const UINT count = width*heightPx;
+-    const UINT apOffset = (moon ? 5 : 3)*count;
++    const UINT apOffset = (stars ? 6 : moon ? 5 : 3)*count;
+     const UINT64 bytes = UINT64(apOffset+(moon ? 2+portrait : 1))*sizeof(Diagnostic);
+     const auto input = Buffer(device, (moon ? 4 : 2)*sizeof(Input), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
+     const auto output = Buffer(device, bytes, D3D12_HEAP_TYPE_DEFAULT,
+@@ -41,6 +42,20 @@ void DrawCelestialFrame(Renderer& renderer, ID3D12RootSignature* layout, const C
+     ThrowIfFailed(input->Map(0, &noRead, &map), "Map celestial inputs");
+     std::memcpy(map, rays.data(), inputBytes);
+     input->Unmap(0, nullptr);
++    ComPtr<ID3D12Resource> starSamples, starRanges;
++    if (stars)
++    {
++        const auto upload = [&](const void* data, size_t size)
++        {
++            auto resource = Buffer(device, size, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
++            ThrowIfFailed(resource->Map(0, &noRead, &map), "Map star upload");
++            std::memcpy(map, data, size);
++            resource->Unmap(0, nullptr);
++            return resource;
++        };
++        starSamples = upload(stars->samples.data(), stars->samples.size()*sizeof(Float4));
++        starRanges = upload(stars->ranges.data(), stars->ranges.size()*sizeof(StarRange));
++    }
+ 
+     D3D12_DESCRIPTOR_HEAP_DESC desc{};
+     desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+@@ -78,7 +93,7 @@ void DrawCelestialFrame(Renderer& renderer, ID3D12RootSignature* layout, const C
+         UINT batch[]{0, count, 96, 0};
+         std::array<Float4, 3> celestialOptions{};
+         celestialOptions[0] = {float(std::sin(celestial::SolarAngularRadius)),
+-            float(celestial::DiskProjectedSolidAngle(celestial::SolarAngularRadius)), 1, 0};
++            float(celestial::DiskProjectedSolidAngle(celestial::SolarAngularRadius)), 1, stars ? backgroundVisibility : 0};
+         if (moon)
+         {
+             celestialOptions[1] = Pack(moon->toMoon, std::sin(moon->angularRadius));
+@@ -132,6 +147,12 @@ void DrawCelestialFrame(Renderer& renderer, ID3D12RootSignature* layout, const C
+             pass(pipelines.moonDisk.Get(), 4*count, count, 7);
+             pass(pipelines.moonPortrait.Get(), apOffset+2, portrait, 9);
+         }
++        if (stars)
++        {
++            list->SetComputeRootShaderResourceView(13, starSamples->GetGPUVirtualAddress());
++            list->SetComputeRootShaderResourceView(14, starRanges->GetGPUVirtualAddress());
++            pass(pipelines.stars.Get(), 5*count, count, 10);
++        }
+         pass(pipelines.compose.Get(), 2*count, count, 3);
+         celestialOptions = {};
+         list->SetComputeRoot32BitConstants(12, 12, celestialOptions.data(), 0);
+@@ -162,13 +183,17 @@ void DrawCelestialFrame(Renderer& renderer, ID3D12RootSignature* layout, const C
+     csv << name << ',' << fixture.name << ',' << state.time.sampledMs << ',' << state.toSun.x << ','
+         << state.toSun.y << ',' << state.toSun.z << ',' << state.sunElevation/envsun::Radians << ',' << height
+         << ',' << width << ',' << heightPx << ',' << width/2 << ',' << heightPx/3 << ','
+-        << memory(tau)+memory(multiple)+memory(sky.Get())+memory(output.Get()) << ',' << memory(input.Get())+memory(readback.Get());
++        << memory(tau)+memory(multiple)+memory(sky.Get())+memory(output.Get()) << ','
++        << memory(input.Get())+memory(readback.Get())+(stars ? memory(starSamples.Get())+memory(starRanges.Get()) : 0);
+     for (const auto tick : ticks)
+         csv << ',' << tick;
+     csv << ',' << frequency;
+     if (moon)
+         csv << ',' << moon->toMoon.x << ',' << moon->toMoon.y << ',' << moon->toMoon.z << ','
+             << moon->illuminatedFraction << ',' << moon->lambertPhase << ',' << moon->angularRadius;
++    if (stars)
++        csv << ',' << celestialMicros << ',' << binMicros << ',' << stars->samples.size() << ',' << stars->visibleFlux
++            << ',' << backgroundVisibility;
+     csv << '\n';
+     if (!csv)
+         Fail("Write celestial frame metadata");
+@@ -183,6 +208,7 @@ void ProbeCelestial(Renderer& renderer, ID3D12RootSignature* layout, const Celes
+     std::ofstream csv(filename, std::ios::app);
+     csv << std::setprecision(15);
+     const bool lunar = bool(pipelines.moonDisk);
++    const bool unified = bool(pipelines.stars);
+     if (first)
+     {
+         csv << "case,medium,sampled_ms,sun_x,sun_y,sun_z,elevation_deg,height_km,width,height,pick_x,pick_y,"
+@@ -191,9 +217,13 @@ void ProbeCelestial(Renderer& renderer, ID3D12RootSignature* layout, const Celes
+         if (lunar)
+             csv << ",moon_bake_start,moon_bake_end,moon_lookup_start,moon_lookup_end,moon_disk_start,moon_disk_end,"
+                 "moon_ap_start,moon_ap_end,portrait_start,portrait_end";
++        if (unified)
++            csv << ",stars_start,stars_end";
+         csv << ",frequency";
+         if (lunar)
+             csv << ",moon_x,moon_y,moon_z,moon_fraction,moon_lambert,moon_radius";
++        if (unified)
++            csv << ",celestial_us,bin_us,star_samples,visible_flux,visibility";
+         csv << '\n';
+     }
+     constexpr uint64_t base = uint64_t((std::chrono::sys_days(std::chrono::year{2012}/8/3)-celestial::Epoch).count())*
+@@ -201,6 +231,48 @@ void ProbeCelestial(Renderer& renderer, ID3D12RootSignature* layout, const Celes
+     const auto timeAt = [&](uint64_t ms, uint64_t frame) {
+         return celestial::TimeSample{base+ms, base+ms, frame, 1, 1, 1, false, celestial::Discontinuity::None};
+     };
++    if (unified)
++    {
++        using Clock = std::chrono::steady_clock;
++        using Micros = std::chrono::duration<double, std::micro>;
++        const auto render = [&](celestial::TimeSample time, const std::string& name, UINT width, double height,
++            std::optional<Vec3> sunFixture = {}, bool alignStar = false, float visibility = 1.0f)
++        {
++            const auto start = Clock::now();
++            const auto sun = sunFixture ? celestial::Capture(time, celestial::SolarSource::DirectionFixture, *sunFixture)
++                                        : celestial::CaptureSun01(time);
++            const auto state = celestial::CaptureUnified(*sun);
++            const auto end = Clock::now();
++            if (!state)
++                Fail("Invalid unified celestial snapshot");
++            const UINT rows = width*9/20;
++            const auto stars = BinStars(*state, fixture.medium, height, width, rows, alignStar);
++            const auto binTime = Micros(Clock::now()-end).count();
++            DrawCelestialFrame(renderer, layout, pipelines, fixture, grid, tau, multiple, state->sun, height,
++                width, rows, name, directory, csv, &state->moon, &stars, Micros(end-start).count(), binTime, visibility);
++        };
++        if (std::string_view(fixture.name) == "vacuum")
++        {
++            auto time = timeAt(0,1);
++            render(time,"stars_vacuum_160",160,0);
++            render(time,"stars_vacuum_320",320,0);
++            time.discontinuity = celestial::Discontinuity::Seek;
++            time.timeEpoch++;
++            render(time,"stars_seek_160",160,0);
++            render(time,"stars_masked_160",160,0,{},false,0);
++            render(time,"stars_occulted_160",160,0,{},true);
++        }
++        else
++        {
++            constexpr std::array<unsigned, 15> minutes{255, 300, 345, 361, 397, 540, 840, 1110,
++                1290, 1327, 1380, 1440, 1570, 1740, 1801};
++            for (size_t i = 0; i < minutes.size(); ++i)
++                render(timeAt(minutes[i]*60000u,i+1),"unified_"+std::to_string(minutes[i]),160,.002);
++            render(timeAt(15ull*envsun::DayMilliseconds,16),"deep_night",160,.002,Direction(-24,90));
++            render(timeAt(0,17),"moonlit_twilight",160,.002,Direction(-16,90));
++        }
++        return;
++    }
+     if (lunar)
+     {
+         if (std::string_view(fixture.name) == "earth_ground")
+diff --git a/experiments/volumetric-clouds/01c-b-r4-r1/source/shaders/CelestialSky.hlsl b/experiments/volumetric-clouds/01c-b-r4-r1/source/shaders/CelestialSky.hlsl
+index 82a2650c6..4756c621d 100644
+--- a/experiments/volumetric-clouds/01c-b-r4-r1/source/shaders/CelestialSky.hlsl
++++ b/experiments/volumetric-clouds/01c-b-r4-r1/source/shaders/CelestialSky.hlsl
+@@ -2,12 +2,14 @@
+ 
+ cbuffer CelestialOptions : register(b4)
+ {
+-    float4 Disk; // sin(радиус), проекционный телесный угол, переключатель диска
++    float4 Disk; // sin(радиус), проекционный телесный угол, переключатель диска, видимость фона
+     float4 MoonDisk; // Направление и sin(углового радиуса).
+     float4 MoonLighting; // Направление от Луны к Солнцу и диффузное альбедо.
+ };
+ 
+ static const float ElevationSpan = 0.75f*Pi;
++StructuredBuffer<float4> FrameStars : register(t4);
++StructuredBuffer<uint2> StarRanges : register(t5);
+ 
+ float3 CelestialDirection(uint2 pixel)
+ {
+@@ -150,6 +152,42 @@ void ComposeCelestialSky(uint3 id : SV_DispatchThreadID)
+         value.interval = float4(moonAir.radiance.xyz+moonAir.solar.xyz+moonAir.interval.xyz, 1.0f);
+         value.solar.xyz += value.interval.xyz+moonDisk.radiance.xyz;
+     }
++    if (Disk.w > 0.0f)
++        value.solar.xyz += Outputs[5*Count+id.x].radiance.xyz;
++    Outputs[Offset+id.x] = value;
++}
++
++[numthreads(32,1,1)]
++void DrawStars(uint3 id : SV_DispatchThreadID)
++{
++    if (id.x >= Count)
++        return;
++    const uint2 range = StarRanges[id.x];
++    const InputRay atmosphere = Inputs[0];
++    const float moonCosine = sqrt(1.0f-MoonDisk.w*MoonDisk.w);
++    float3 sum = 0.0f;
++    float vacuum = 0.0f, blocked = 0.0f;
++    [loop] for (uint i = 0; i < range.y; ++i)
++    {
++        const float4 star = FrameStars[range.x+i];
++        if (dot(normalize(star.xyz), MoonDisk.xyz) >= moonCosine)
++        {
++            blocked += star.w;
++            continue;
++        }
++        const Segment path = BoundedSegment(atmosphere, (RayPoint)0, star.xyz, 1e30f).span;
++        if (path.ground)
++            continue;
++        vacuum += star.w;
++        sum += star.w*exp(-TailSample(atmosphere, 0.0f, path.exit));
++    }
++    // 3631 Jy для AB=0. Спектр постоянен по F_nu, а каналы транспорта измерены в F_lambda.
++    const float3 wavelengthNm = float3(680.0f,550.0f,440.0f);
++    const float3 zeroPoint = (3.631e-23f*299792458.0f*1.0e9f)/(wavelengthNm*wavelengthNm);
++    const float3 scale = zeroPoint/PixelSolidAngle(id.x/FrameWidth);
++    OutputRay value = (OutputRay)0;
++    value.radiance = float4(sum*scale*Disk.w, vacuum);
++    value.solar = float4(vacuum*scale, blocked);
+     Outputs[Offset+id.x] = value;
+ }
+ 
+diff --git a/experiments/volumetric-clouds/01c-b-r4-r1/source/src/CelestialStarProbe.inl b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/CelestialStarProbe.inl
+new file mode 100644
+index 000000000..190b918ac
+--- /dev/null
++++ b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/CelestialStarProbe.inl
+@@ -0,0 +1,58 @@
++struct StarRange { UINT offset, count; };
++struct BinnedStars
++{
++    std::vector<StarRange> ranges;
++    std::vector<Float4> samples;
++    double visibleFlux = 0;
++};
++
++BinnedStars BinStars(const celestial::UnifiedState& state, const Model& medium, double height,
++    UINT width, UINT rows, bool alignWithMoon)
++{
++    using namespace celestial;
++    static const auto catalogue = [] {
++        std::array<Star,StarCount> stars{};
++        for (unsigned i = 0; i < StarCount; ++i)
++            stars[i] = ProceduralStar(i);
++        return stars;
++    }();
++    struct PixelSample { UINT pixel; Float4 star; };
++    std::vector<PixelSample> assigned;
++    assigned.reserve(StarCount*4);
++    BinnedStars frame;
++    frame.ranges.resize(width*rows);
++    const double ratio = medium.radius/(medium.radius+height);
++    const double horizon = -std::sqrt((1-ratio)*(1+ratio));
++    const double lunarLimit = std::cos(state.moon.angularRadius);
++    for (unsigned i = 0; i < StarCount; ++i)
++    {
++        const auto& star = catalogue[i];
++        const Vec3 direction = alignWithMoon && i == 0 ? state.moon.toMoon : EquatorialToLocal(star.equatorial, state.sidereal);
++        if (direction.y < -std::sqrt(.5))
++            continue;
++        if (direction.y >= horizon && direction.Dot(state.moon.toMoon) < lunarLimit)
++            frame.visibleFlux += star.relativeFlux;
++        const double px = (.5+std::atan2(direction.z,direction.x)/(2*std::numbers::pi))*width-.5;
++        const double py = (.5*std::numbers::pi-std::atan2(direction.y,std::hypot(direction.x,direction.z)))/StarElevationSpan*rows-.5;
++        const int left = int(std::floor(px)), top = int(std::floor(py));
++        const double fx = px-left, fy = py-top;
++        for (int dy = 0; dy < 2; ++dy)
++            for (int dx = 0; dx < 2; ++dx)
++            {
++                const auto x = UINT((left+dx+int(width))%int(width));
++                const auto y = UINT(std::clamp(top+dy, 0, int(rows)-1));
++                const double weight = (dx ? fx : 1-fx)*(dy ? fy : 1-fy);
++                assigned.push_back({y*width+x, Pack(direction, star.relativeFlux*weight)});
++            }
++    }
++    std::stable_sort(assigned.begin(), assigned.end(), [](const auto& a, const auto& b) { return a.pixel < b.pixel; });
++    frame.samples.reserve(assigned.size());
++    for (const auto& element : assigned)
++    {
++        auto& range = frame.ranges[element.pixel];
++        if (range.count++ == 0)
++            range.offset = UINT(frame.samples.size());
++        frame.samples.push_back(element.star);
++    }
++    return frame;
++}
+diff --git a/experiments/volumetric-clouds/01c-b-r4-r1/source/src/celestial/StarField.h b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/celestial/StarField.h
+new file mode 100644
+index 000000000..172f17549
+--- /dev/null
++++ b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/celestial/StarField.h
+@@ -0,0 +1,45 @@
++#pragma once
++
++#include "LunarEphemeris.h"
++
++namespace celestial
++{
++inline constexpr double StarElevationSpan = .75*std::numbers::pi;
++inline constexpr unsigned StarCount = 2048;
++
++struct UnifiedState
++{
++    const State sun;
++    const MoonState moon;
++    const double sidereal;
++};
++
++inline std::optional<UnifiedState> CaptureUnified(const State& sun)
++{
++    const auto moon = CaptureMoon(sun);
++    if (!moon)
++        return std::nullopt;
++    return UnifiedState{sun, *moon, SiderealAngle(sun.time.sampledMs)};
++}
++
++struct Star { Vec3 equatorial; double relativeFlux; };
++
++inline uint32_t MixBits(uint32_t value)
++{
++    value ^= value >> 16;
++    value *= 0x7feb352du;
++    value ^= value >> 15;
++    value *= 0x846ca68bu;
++    return value ^ (value >> 16);
++}
++
++inline Star ProceduralStar(unsigned i)
++{
++    const auto sample = [](uint32_t v) { return double(MixBits(v)) / 4294967296.0; };
++    const double z = 1.0-2.0*(i+.1+.8*sample(3*i+1))/StarCount;
++    const double phi = 2*std::numbers::pi*std::fmod(i*.61803398874989485+.016*sample(3*i+2), 1.0);
++    const double horizontal = std::sqrt((1-z)*(1+z));
++    const double magnitude = -1.2+8.7*std::sqrt(sample(3*i+3));
++    return {{horizontal*std::cos(phi), horizontal*std::sin(phi), z}, std::pow(10.0, -.4*magnitude)};
++}
++} // namespace celestial
+diff --git a/experiments/volumetric-clouds/01c-b-r4-r1/source/tests/star_field_test.cpp b/experiments/volumetric-clouds/01c-b-r4-r1/source/tests/star_field_test.cpp
+new file mode 100644
+index 000000000..a788e75b0
+--- /dev/null
++++ b/experiments/volumetric-clouds/01c-b-r4-r1/source/tests/star_field_test.cpp
+@@ -0,0 +1,51 @@
++#include "celestial/StarField.h"
++
++#include <iostream>
++#include <stdexcept>
++
++using namespace celestial;
++using namespace std::chrono;
++
++int main()
++{
++    try
++    {
++        constexpr uint64_t midnight = uint64_t((sys_days(2012y/8/3)-Epoch).count())*envsun::DayMilliseconds;
++        auto t = TimeSample{midnight, midnight, 1, 1, 1, 10, false, Discontinuity::FirstSample};
++        const auto first = CaptureUnified(*CaptureSun01(t));
++        if (!first)
++            throw std::runtime_error("Unified snapshot missing");
++        const double dayMotion = std::remainder(SiderealAngle(midnight+envsun::DayMilliseconds)-first->sidereal, 2*std::numbers::pi);
++        if (std::abs(dayMotion/Radians-.98564736629) > 1e-7)
++            throw std::runtime_error("Wrong sidereal residual after civil day");
++        const double siderealReturn = SiderealAngle(midnight+86164090);
++        if (std::abs(std::remainder(siderealReturn-first->sidereal,2*std::numbers::pi)) > 1e-7)
++            throw std::runtime_error("Wrong sidereal rotation period");
++        t.frame++;
++        t.timeEpoch++;
++        t.discontinuity = Discontinuity::Seek;
++        const auto replay = CaptureUnified(*CaptureSun01(t));
++        if (!replay || replay->sidereal != first->sidereal)
++            throw std::runtime_error("Seek changed identical sampled rotation");
++        double minFlux = 1.0, maxFlux = 0;
++        for (unsigned i = 0; i < StarCount; ++i)
++        {
++            const auto star = ProceduralStar(i);
++            const auto local = EquatorialToLocal(star.equatorial, first->sidereal);
++            const auto same = EquatorialToLocal(ProceduralStar(i).equatorial, replay->sidereal);
++            if (std::abs(Length(local)-1.0) > 1e-12 || Length(local-same) != 0.0 || !(star.relativeFlux > 0))
++                throw std::runtime_error("Catalogue or rotation integrity");
++            minFlux = std::min(minFlux, star.relativeFlux);
++            maxFlux = std::max(maxFlux, star.relativeFlux);
++        }
++        if (maxFlux/minFlux < 1000)
++            throw std::runtime_error("Procedural flux range");
++        std::cout << "PASS sidereal period, civil-day residual and stable directions for " << StarCount << " stars\n";
++        return 0;
++    }
++    catch (const std::exception& error)
++    {
++        std::cerr << error.what() << '\n';
++        return 1;
++    }
++}

@@ -1,0 +1,3 @@
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\shaders\AtmosphereTransportSky.hlsl(139,5): warning X4000: use of potentially uninitialized variable (ProbeDirection)
+
+compilation object save succeeded; see D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\d-unified\LookupSky.dxbc

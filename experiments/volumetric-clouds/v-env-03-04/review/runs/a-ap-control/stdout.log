@@ -1,0 +1,95 @@
+[08:05:08.217][info] D3D12 debug layer enabled
+[08:05:08.262][info] adapter[0] NVIDIA GeForce RTX 5070 Laptop GPU vendor=0x10de device=0x2d18 subsys=0x605b1d05 vram=7891MiB shared=48349MiB hardware
+[08:05:08.263][info] adapter[1] AMD Radeon(TM) 610M vendor=0x1002 device=0x164e subsys=0x50051d05 vram=485MiB shared=48349MiB hardware
+[08:05:08.263][info] adapter[2] Microsoft Basic Render Driver vendor=0x1414 device=0x8c subsys=0x0 vram=0MiB shared=48349MiB software
+[08:05:08.681][info] selected device: NVIDIA GeForce RTX 5070 Laptop GPU vendor=0x10de device=0x2d18 subsys=0x605b1d05 vram=7891MiB shared=48349MiB hardware
+[08:05:08.681][info] maximum feature level: 12_2
+[08:05:08.752][info] D3D12 info queue attached
+[08:05:08.753][info] renderer initialized: 320x200, 3 back buffers, hardware adapter
+[08:05:08.789][info] shader compiled: AtmosphereLutProbe.hlsl [BakeTransmittance / cs_5_1] 6072 bytes
+[08:05:09.594][warn] HLSL warnings (BakeMultiple, cs_5_1):
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-gate\shaders\AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-gate\shaders\AtmosphereTransport.hlsl(88,20): warning X4000: use of potentially uninitialized variable (GroundDirect)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-gate\shaders\AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+
+[08:05:09.598][info] shader compiled: AtmosphereTransport.hlsl [BakeMultiple / cs_5_1] 32288 bytes
+[08:05:11.490][warn] HLSL warnings (BakeAp, cs_5_1):
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-gate\shaders\AtmosphereTransportAP.hlsl(115,20): warning X4000: use of potentially uninitialized variable (SliceDepth)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-gate\shaders\AtmosphereTransportAP.hlsl(81,47): warning X4000: use of potentially uninitialized variable (EvaluateAp)
+AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+
+[08:05:11.490][info] shader compiled: AtmosphereTransportAP.hlsl [BakeAp / cs_5_1] 62724 bytes
+[08:05:26.782][warn] HLSL warnings (DirectAp, cs_5_1):
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-gate\shaders\AtmosphereTransportAP.hlsl(78,10-27): warning X3577: value cannot be infinity, isfinite() may not be necessary.  /Gis may force isfinite() to be performed
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-gate\shaders\AtmosphereTransportAP.hlsl(81,47): warning X4000: use of potentially uninitialized variable (EvaluateAp)
+AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-gate\shaders\AtmosphereTransportAP.hlsl(171,54): warning X4000: use of potentially uninitialized variable (ApFrame)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-gate\shaders\AtmosphereTransportAP.hlsl(81,47): warning X4000: use of potentially uninitialized variable (EvaluateAp)
+AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-gate\shaders\AtmosphereTransportAP.hlsl(81,47): warning X4000: use of potentially uninitialized variable (EvaluateAp)
+AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+
+[08:05:26.876][info] shader compiled: AtmosphereTransportAP.hlsl [DirectAp / cs_5_1] 182892 bytes
+[08:05:44.292][warn] HLSL warnings (LookupAp, cs_5_1):
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-gate\shaders\AtmosphereTransportAP.hlsl(78,10-27): warning X3577: value cannot be infinity, isfinite() may not be necessary.  /Gis may force isfinite() to be performed
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-gate\shaders\AtmosphereTransportAP.hlsl(81,47): warning X4000: use of potentially uninitialized variable (EvaluateAp)
+AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-gate\shaders\AtmosphereTransportAP.hlsl(171,54): warning X4000: use of potentially uninitialized variable (ApFrame)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-gate\shaders\AtmosphereTransportAP.hlsl(81,47): warning X4000: use of potentially uninitialized variable (EvaluateAp)
+AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-gate\shaders\AtmosphereTransportAP.hlsl(139,47): warning X4000: use of potentially uninitialized variable (AtlasAp)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-gate\shaders\AtmosphereTransportAP.hlsl(115,20): warning X4000: use of potentially uninitialized variable (SliceDepth)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-gate\shaders\AtmosphereTransportAP.hlsl(81,47): warning X4000: use of potentially uninitialized variable (EvaluateAp)
+AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+
+[08:05:44.295][info] shader compiled: AtmosphereTransportAP.hlsl [LookupAp / cs_5_1] 188284 bytes
+[08:06:01.188][warn] HLSL warnings (ComposeAp, cs_5_1):
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-gate\shaders\AtmosphereTransportAP.hlsl(78,10-27): warning X3577: value cannot be infinity, isfinite() may not be necessary.  /Gis may force isfinite() to be performed
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-gate\shaders\AtmosphereTransportAP.hlsl(78,10-27): warning X3577: value cannot be infinity, isfinite() may not be necessary.  /Gis may force isfinite() to be performed
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-gate\shaders\AtmosphereTransportAP.hlsl(78,10-27): warning X3577: value cannot be infinity, isfinite() may not be necessary.  /Gis may force isfinite() to be performed
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-gate\shaders\AtmosphereTransportAP.hlsl(81,47): warning X4000: use of potentially uninitialized variable (EvaluateAp)
+AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-gate\shaders\AtmosphereTransportAP.hlsl(81,47): warning X4000: use of potentially uninitialized variable (EvaluateAp)
+AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+D:\Coding Project\OGSR ENGINE fork from rtx\artifacts\V-MATH-02A\build-dev\v-env-03-04\a-gate\shaders\AtmosphereTransportAP.hlsl(81,47): warning X4000: use of potentially uninitialized variable (EvaluateAp)
+AtmosphereTransport.hlsl(34,20): warning X4000: use of potentially uninitialized variable (DirectIncident)
+
+[08:06:01.189][info] shader compiled: AtmosphereTransportAP.hlsl [ComposeAp / cs_5_1] 172792 bytes
+[08:06:02.148][info] Multiple scattering fixture: vacuum
+[08:06:02.317][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:06:02.317][info] immediate GPU work 'atmosphere multiple scattering' completed in 160.37 ms (wall, includes submit+idle wait)
+[08:06:02.322][info] immediate GPU work 'publish atmosphere transport dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:06:02.323][info] immediate GPU work 'publish atmosphere transport dependencies' completed in 0.85 ms (wall, includes submit+idle wait)
+[08:06:02.331][info] immediate GPU work 'aerial perspective transport, atlas and composition': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:06:02.331][info] immediate GPU work 'aerial perspective transport, atlas and composition' completed in 2.33 ms (wall, includes submit+idle wait)
+[08:06:02.341][info] immediate GPU work 'aerial perspective transport, atlas and composition': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:06:02.341][info] immediate GPU work 'aerial perspective transport, atlas and composition' completed in 1.22 ms (wall, includes submit+idle wait)
+[08:06:02.349][info] Multiple scattering fixture: earth_ground
+[08:06:02.511][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:06:02.512][info] immediate GPU work 'atmosphere multiple scattering' completed in 158.56 ms (wall, includes submit+idle wait)
+[08:06:02.517][info] immediate GPU work 'publish atmosphere transport dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:06:02.518][info] immediate GPU work 'publish atmosphere transport dependencies' completed in 1.45 ms (wall, includes submit+idle wait)
+[08:06:02.522][info] immediate GPU work 'aerial perspective transport, atlas and composition': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:06:02.523][info] immediate GPU work 'aerial perspective transport, atlas and composition' completed in 1.20 ms (wall, includes submit+idle wait)
+[08:06:02.532][info] immediate GPU work 'aerial perspective transport, atlas and composition': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:06:02.532][info] immediate GPU work 'aerial perspective transport, atlas and composition' completed in 1.53 ms (wall, includes submit+idle wait)
+[08:06:02.539][info] Multiple scattering fixture: dense
+[08:06:02.692][info] immediate GPU work 'atmosphere multiple scattering': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:06:02.692][info] immediate GPU work 'atmosphere multiple scattering' completed in 148.31 ms (wall, includes submit+idle wait)
+[08:06:02.696][info] immediate GPU work 'publish atmosphere transport dependencies': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:06:02.696][info] immediate GPU work 'publish atmosphere transport dependencies' completed in 0.78 ms (wall, includes submit+idle wait)
+[08:06:02.701][info] immediate GPU work 'aerial perspective transport, atlas and composition': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:06:02.701][info] immediate GPU work 'aerial perspective transport, atlas and composition' completed in 0.84 ms (wall, includes submit+idle wait)
+[08:06:02.711][info] immediate GPU work 'aerial perspective transport, atlas and composition': SUBMITTED -> SIGNALLED -> COMPLETION CONFIRMED
+[08:06:02.711][info] immediate GPU work 'aerial perspective transport, atlas and composition' completed in 1.08 ms (wall, includes submit+idle wait)
+[08:06:02.720][info] renderer shutdown: GPU idle
+[08:06:02.720][info] renderer shutdown: draining debug messages
+[08:06:02.721][info] debug message totals: 0 errors, 0 warnings
+[08:06:02.721][info] renderer shutdown: releasing resources
+[08:06:02.739][info] renderer shutdown: reporting live device objects
+[08:06:02.740][info] [d3d12 WARNING][live objects/274] Live ID3D12Device at 0x0000023C3C5BCD70, Refcount: 3
+[08:06:02.741][info] live-object messages emitted: 1 (non-device objects: 0)
+[08:06:03.237][info] renderer shutdown: requesting DXGI live object report
+[08:06:03.238][info] requesting DXGI live-object summary (OutputDebugString; capture with a debugger)
+[08:06:03.239][info] renderer shutdown complete
+[08:06:03.239][info] Atmosphere transport errors=0 warnings=1

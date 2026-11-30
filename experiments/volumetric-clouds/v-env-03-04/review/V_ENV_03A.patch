@@ -1,0 +1,748 @@
+diff --git a/experiments/volumetric-clouds/01c-b-r4-r1/source/CMakeLists.txt b/experiments/volumetric-clouds/01c-b-r4-r1/source/CMakeLists.txt
+index e1ebd77a7..c0d09be67 100644
+--- a/experiments/volumetric-clouds/01c-b-r4-r1/source/CMakeLists.txt
++++ b/experiments/volumetric-clouds/01c-b-r4-r1/source/CMakeLists.txt
+@@ -54,6 +54,7 @@ if(OGSR_WEATHER_DEVELOPER_TOOLS)
+         src/AtmosphereTransportProbe.cpp src/AtmosphereReference.cpp src/Renderer.cpp
+         src/Window.cpp src/Common.cpp src/CloudFaultInjection.cpp)
+     target_compile_definitions(OGSRAtmosphereTransportProbe PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
++    target_compile_features(OGSRAtmosphereTransportProbe PRIVATE cxx_std_20)
+     target_compile_options(OGSRAtmosphereTransportProbe PRIVATE /W4 /permissive- /utf-8 /EHsc)
+     target_link_libraries(OGSRAtmosphereTransportProbe PRIVATE d3d12 dxgi dxguid d3dcompiler user32 bcrypt)
+     add_custom_command(TARGET OGSRAtmosphereTransportProbe POST_BUILD
+@@ -110,6 +111,16 @@ if(OGSR_WEATHER_DEVELOPER_TOOLS)
+     target_compile_options(OGSRAtmosphereTransportTests PRIVATE /W4 /permissive- /utf-8 /EHsc)
+     add_test(NAME OGSRAtmosphereTransportTests COMMAND OGSRAtmosphereTransportTests)
+     set_property(TARGET OGSRAtmosphereTransportTests PROPERTY FOLDER "Tests")
++
++    add_executable(OGSRAtmosphereTwilightTests tests/atmosphere_twilight_test.cpp src/AtmosphereReference.cpp)
++    add_executable(OGSRCelestialContractTests tests/celestial_contract_test.cpp src/AtmosphereReference.cpp)
++    foreach(target OGSRAtmosphereTwilightTests OGSRCelestialContractTests)
++        target_include_directories(${target} PRIVATE src)
++        target_compile_features(${target} PRIVATE cxx_std_20)
++        target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8 /EHsc)
++        set_property(TARGET ${target} PROPERTY FOLDER "Tests")
++    endforeach()
++    add_test(NAME OGSRCelestialContractTests COMMAND OGSRCelestialContractTests)
+ endif()
+ add_executable(OGSRAtmosphereReferenceTests
+     tests/atmosphere_reference_test.cpp src/AtmosphereReference.cpp)
+diff --git a/experiments/volumetric-clouds/01c-b-r4-r1/source/shaders/AtmosphereTransportAP.hlsl b/experiments/volumetric-clouds/01c-b-r4-r1/source/shaders/AtmosphereTransportAP.hlsl
+index 5bf67e1c1..23a91caca 100644
+--- a/experiments/volumetric-clouds/01c-b-r4-r1/source/shaders/AtmosphereTransportAP.hlsl
++++ b/experiments/volumetric-clouds/01c-b-r4-r1/source/shaders/AtmosphereTransportAP.hlsl
+@@ -42,7 +42,8 @@ void ApSpan(InputRay a, float3 raw, float3 sun, float2 phase, float lo, float hi
+         if (any(rayleigh+mie > 0.0f))
+         {
+             const float3 primary = (rayleigh*phase.x+mie*phase.y)*DirectIncident(a, location, sun);
+-            const float3 higher = (rayleigh+mie)*MultipleIncident(a, displacement, sun);
++            const float3 higher = BaseEmission.w == 0.0f
++                ? (rayleigh+mie)*MultipleIncident(a, displacement, sun) : 0.0f;
+             source += (primary+higher)*a.irradiance.xyz;
+         }
+         // Обе среды участвуют в одном экспоненциальном затухании каждого узла.
+@@ -62,6 +63,14 @@ OutputRay ApOutput(ApIntegral value, float exit, bool blocked, float status)
+     return outRay;
+ }
+ 
++void ApRegion(InputRay a, float3 raw, float3 direction, float3 sun, float2 phase,
++              float lo, float hi, inout ApIntegral sum)
++{
++    const float pivot = clamp(-RadialDot(a, 0.0f, direction), lo, hi);
++    ApSpan(a, raw, sun, phase, lo, pivot, false, sum);
++    ApSpan(a, raw, sun, phase, pivot, hi, true, sum);
++}
++
+ OutputRay EvaluateAp(InputRay origin, float3 raw, float lengthKm)
+ {
+     ApIntegral sum = (ApIntegral)0;
+@@ -75,9 +84,28 @@ OutputRay EvaluateAp(InputRay origin, float3 raw, float lengthKm)
+     const float3 direction = normalize(raw), sun = normalize(origin.sun.xyz);
+     const float2 phase = PhasePair(dot(direction, sun), origin.sun.w);
+     const Segment span = BoundedSegment(origin, (RayPoint)0, raw, lengthKm).span;
+-    const float pivot = clamp(-RadialDot(origin, 0.0f, direction), span.entry, span.exit);
+-    ApSpan(origin, raw, sun, phase, span.entry, pivot, false, sum);
+-    ApSpan(origin, raw, sun, phase, pivot, span.exit, true, sum);
++    // Границы ночной половины цилиндра отделяют скачок прямого источника.
++    const float alignment = dot(direction, sun);
++    const float3 projected = direction-sun*alignment;
++    const float radius = origin.planet.x+origin.planet.z;
++    const float radialSun = radius*sun.y;
++    const float c = RadialDelta(origin, 0.0f, 0.0f)-radialSun*radialSun;
++    float t0, t1;
++    float begin = span.entry;
++    if (Roots(dot(projected, projected), radius*projected.y, c, t0, t1))
++    {
++        if (begin < t0 && t0 < span.exit && radialSun+t0*alignment < 0.0f)
++        {
++            ApRegion(origin, raw, direction, sun, phase, begin, t0, sum);
++            begin = t0;
++        }
++        if (begin < t1 && t1 < span.exit && radialSun+t1*alignment < 0.0f)
++        {
++            ApRegion(origin, raw, direction, sun, phase, begin, t1, sum);
++            begin = t1;
++        }
++    }
++    ApRegion(origin, raw, direction, sun, phase, begin, span.exit, sum);
+     return ApOutput(sum, span.exit, span.ground, 1.0f);
+ }
+ 
+@@ -167,6 +195,15 @@ void DirectAp(uint3 id : SV_DispatchThreadID)
+     Outputs[id.x] = EvaluateAp(a, a.view.xyz, a.planet.w);
+ }
+ 
++[numthreads(32, 1, 1)]
++void TwilightAp(uint3 id : SV_DispatchThreadID)
++{
++    if (id.x >= Count)
++        return;
++    const InputRay a = Inputs[id.x];
++    Outputs[Offset+id.x] = EvaluateAp(a, a.view.xyz, a.planet.w);
++}
++
+ [numthreads(32, 1, 1)]
+ void LookupAp(uint3 id : SV_DispatchThreadID)
+ {
+diff --git a/experiments/volumetric-clouds/01c-b-r4-r1/source/src/AtmosphereTransportProbe.cpp b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/AtmosphereTransportProbe.cpp
+index a57f50f5f..6bb7743f7 100644
+--- a/experiments/volumetric-clouds/01c-b-r4-r1/source/src/AtmosphereTransportProbe.cpp
++++ b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/AtmosphereTransportProbe.cpp
+@@ -153,11 +153,13 @@ constexpr float MinSeriesDenominator = .025f;
+ 
+ #include "AtmosphereTransportSky.inl"
+ #include "AtmosphereTransportAP.inl"
++#include "AtmosphereTwilightProbe.inl"
+ 
+ void Bake(Renderer& renderer, ID3D12RootSignature* layout, ID3D12PipelineState* tauPso,
+           ID3D12PipelineState* multiplePso, const TransportFixture& fixture, Grid grid,
+           const std::filesystem::path& directory, std::ostream& csv,
+-          const SkyPipelines* skyShaders, const ApPipelines* apShaders = nullptr)
++          const SkyPipelines* skyShaders, const ApPipelines* apShaders = nullptr,
++          ID3D12PipelineState* twilight = nullptr)
+ {
+     auto* device = renderer.Device();
+     const auto cellCount = grid.width * grid.height;
+@@ -291,7 +293,7 @@ void Bake(Renderer& renderer, ID3D12RootSignature* layout, ID3D12PipelineState*
+     Write(directory / (name + ".diag.f32"), diagnostic.data(), diagnostic.size());
+     Write(directory / (name + ".ms.rgba32f"), texture.data(), texture.size());
+     // Во втором разрешении та же среда и тот же τ32. Выход сохраняет одну таблицу.
+-    if (grid.width == 24 || skyShaders || apShaders)
++    if (grid.width == 24 || skyShaders || apShaders || twilight)
+         Write(directory / (std::string(fixture.name) + ".tau.rgba32f"), tauTexture.data(), tauTexture.size());
+     else
+     {
+@@ -317,7 +319,7 @@ void Bake(Renderer& renderer, ID3D12RootSignature* layout, ID3D12PipelineState*
+         if (cell.state.w != 1.0f)
+             Fail("Unsupported multiple scattering configuration, consult preserved raw output");
+     }
+-    if (skyShaders || apShaders)
++    if (skyShaders || apShaders || twilight)
+     {
+         renderer.ExecuteImmediate([&](ID3D12GraphicsCommandList* list)
+         {
+@@ -329,6 +331,8 @@ void Bake(Renderer& renderer, ID3D12RootSignature* layout, ID3D12PipelineState*
+             ProbeSky(renderer, layout, *skyShaders, fixture, grid, tau.Get(), multiple.Get(), directory);
+         if (apShaders)
+             ProbeAp(renderer, layout, *apShaders, fixture, grid, tau.Get(), multiple.Get(), directory);
++        if (twilight)
++            ProbeTwilight(renderer, layout, twilight, fixture, grid, tau.Get(), multiple.Get(), directory);
+     }
+ }
+ }
+@@ -340,8 +344,9 @@ int wmain(int argc, wchar_t** argv)
+         const bool skyMode = argc == 3 && std::wstring(argv[2]) == L"--sky";
+         const bool apMode = argc == 3 && std::wstring(argv[2]) == L"--ap";
+         const bool timing = argc == 3 && std::wstring(argv[2]) == L"--timing";
+-        if (argc < 2 || argc > 3 || (argc == 3 && !skyMode && !apMode && !timing))
+-            Fail("Expected new output directory [--timing|--sky|--ap]");
++        const bool twilightMode = argc == 3 && std::wstring(argv[2]) == L"--twilight-ap";
++        if (argc < 2 || argc > 3 || (argc == 3 && !skyMode && !apMode && !timing && !twilightMode))
++            Fail("Expected new output directory [--timing|--sky|--ap|--twilight-ap]");
+         const std::filesystem::path directory(argv[1]);
+         if (std::filesystem::exists(directory) || !std::filesystem::create_directories(directory))
+             Fail("Expected a new output directory");
+@@ -374,6 +379,9 @@ int wmain(int argc, wchar_t** argv)
+             const auto ms = Pipeline(device, layout.Get(), "AtmosphereTransport.hlsl", "BakeMultiple");
+             SkyPipelines sky;
+             ApPipelines ap;
++            ComPtr<ID3D12PipelineState> twilight;
++            if (twilightMode)
++                twilight = Pipeline(device, layout.Get(), "AtmosphereTransportAP.hlsl", "TwilightAp");
+             if (skyMode)
+             {
+                 sky.bake = Pipeline(device, layout.Get(), "AtmosphereTransportSky.hlsl", "BakeSky");
+@@ -397,6 +405,8 @@ int wmain(int argc, wchar_t** argv)
+             for (const auto& fixture : fixtures)
+             {
+                 const std::string name = fixture.name;
++                if (twilightMode && name != "earth_ground")
++                    continue;
+                 if (skyMode && name != "earth_ground" && name != "aerosol3")
+                     continue;
+                 if (apMode && name != "earth_ground" && name != "vacuum" && name != "dense")
+@@ -406,6 +416,8 @@ int wmain(int argc, wchar_t** argv)
+                     Bake(renderer, layout.Get(), tau.Get(), ms.Get(), fixture, {48, 24, 24, 32, 64}, directory, csv, &sky);
+                 else if (apMode)
+                     Bake(renderer, layout.Get(), tau.Get(), ms.Get(), fixture, {48, 24, 24, 32, 64}, directory, csv, nullptr, &ap);
++                else if (twilightMode)
++                    Bake(renderer, layout.Get(), tau.Get(), ms.Get(), fixture, {48, 24, 24, 32, 64}, directory, csv, nullptr, nullptr, twilight.Get());
+                 else
+                     for (const auto& grid : {Grid{24, 12, 12, 16, 48}, Grid{48, 24, 24, 32, 64}})
+                         Bake(renderer, layout.Get(), tau.Get(), ms.Get(), fixture, grid, directory, csv, nullptr);
+diff --git a/experiments/volumetric-clouds/01c-b-r4-r1/source/src/AtmosphereTwilightProbe.inl b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/AtmosphereTwilightProbe.inl
+new file mode 100644
+index 000000000..ef2f9ab8f
+--- /dev/null
++++ b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/AtmosphereTwilightProbe.inl
+@@ -0,0 +1,107 @@
++void ProbeTwilight(Renderer& renderer, ID3D12RootSignature* layout, ID3D12PipelineState* pso,
++    const TransportFixture& fixture, Grid grid, ID3D12Resource* tau, ID3D12Resource* multiple,
++    const std::filesystem::path& directory)
++{
++    constexpr std::array<double, 7> elevations{5, 0, -2, -3, -6, -7, -12};
++    struct View { double elevation, azimuth, height, length; };
++    constexpr std::array<View, 6> views{{{90, 0, .002, 60}, {8, 90, .002, 255},
++        {0, 90, .002, 650}, {0, -90, .002, 650}, {-.4, -90, 1, 650}, {0, 0, .002, .000001}}};
++    constexpr std::array<UINT, 4> steps{24, 48, 96, 192};
++    constexpr UINT count = UINT(elevations.size()*views.size());
++    constexpr UINT passes = 2*UINT(steps.size());
++    constexpr UINT64 bytes = UINT64(count)*passes*sizeof(Diagnostic);
++    auto* device = renderer.Device();
++    std::array<Input, count> rays{};
++    size_t i = 0;
++    for (const double elevation : elevations)
++        for (const auto& view : views)
++        {
++            auto ray = PackMedium(fixture.medium);
++            ray.planet.z = float(view.height);
++            ray.planet.w = float(view.length);
++            ray.sun = Pack(Direction(elevation, 90), fixture.medium.g);
++            ray.view = Pack(Direction(view.elevation, view.azimuth), fixture.medium.homogeneous);
++            rays[i++] = ray;
++        }
++    const auto upload = Buffer(device, sizeof(rays), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
++    const auto output = Buffer(device, bytes, D3D12_HEAP_TYPE_DEFAULT,
++        D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
++    const auto readback = Buffer(device, bytes+2*passes*sizeof(UINT64),
++        D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
++    const D3D12_RANGE noRead{0, 0};
++    void* map = nullptr;
++    ThrowIfFailed(upload->Map(0, &noRead, &map), "Map twilight upload");
++    std::memcpy(map, rays.data(), sizeof(rays));
++    upload->Unmap(0, nullptr);
++
++    D3D12_DESCRIPTOR_HEAP_DESC desc{};
++    desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
++    desc.NumDescriptors = 2;
++    desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
++    ComPtr<ID3D12DescriptorHeap> heap;
++    ThrowIfFailed(device->CreateDescriptorHeap(&desc, IID_PPV_ARGS(&heap)), "Create twilight descriptors");
++    const auto stride = device->GetDescriptorHandleIncrementSize(desc.Type);
++    const auto cpu = heap->GetCPUDescriptorHandleForHeapStart().ptr;
++    const auto gpu = heap->GetGPUDescriptorHandleForHeapStart().ptr;
++    device->CreateShaderResourceView(tau, nullptr, {cpu});
++    device->CreateShaderResourceView(multiple, nullptr, {cpu+stride});
++    D3D12_QUERY_HEAP_DESC timer{};
++    timer.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
++    timer.Count = 2*passes;
++    ComPtr<ID3D12QueryHeap> queries;
++    ThrowIfFailed(device->CreateQueryHeap(&timer, IID_PPV_ARGS(&queries)), "Create twilight timestamps");
++    UINT64 frequency = 0;
++    ThrowIfFailed(renderer.Queue()->GetTimestampFrequency(&frequency), "Twilight timestamp frequency");
++    if (!frequency)
++        Fail("Twilight timestamp frequency is zero");
++
++    renderer.ExecuteImmediate([&](ID3D12GraphicsCommandList* list)
++    {
++        ID3D12DescriptorHeap* heaps[]{heap.Get()};
++        list->SetDescriptorHeaps(1, heaps);
++        list->SetComputeRootSignature(layout);
++        list->SetPipelineState(pso);
++        list->SetComputeRootShaderResourceView(0, upload->GetGPUVirtualAddress());
++        list->SetComputeRootUnorderedAccessView(1, output->GetGPUVirtualAddress());
++        const UINT lut[]{TauWidth, TauHeight, 0, 0};
++        const Options options{grid.width, grid.height, 0, 0, 0, 0,
++            float(fixture.groundAlbedo), MinSeriesDenominator};
++        list->SetComputeRoot32BitConstants(3, 4, lut, 0);
++        list->SetComputeRoot32BitConstants(4, 8, &options, 0);
++        list->SetComputeRootDescriptorTable(5, {gpu});
++        list->SetComputeRootDescriptorTable(8, {gpu+stride});
++        TransitionResource(list, output.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
++        for (UINT pass = 0; pass < passes; ++pass)
++        {
++            const UINT batch[]{pass*count, count, steps[pass%steps.size()], 0};
++            const std::array<Float4, 3> fog{{{}, {}, {0, 0, 0, pass < steps.size() ? 1.f : 0.f}}};
++            list->SetComputeRoot32BitConstants(2, 4, batch, 0);
++            list->SetComputeRoot32BitConstants(12, 12, fog.data(), 0);
++            list->EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2*pass);
++            list->Dispatch(DispatchGroupCount(count, 32), 1, 1);
++            InsertUavBarrier(list, output.Get());
++            list->EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2*pass+1);
++        }
++        TransitionResource(list, output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
++        list->CopyBufferRegion(readback.Get(), 0, output.Get(), 0, bytes);
++        list->ResolveQueryData(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 2*passes, readback.Get(), bytes);
++    }, "twilight AP regression");
++
++    const D3D12_RANGE read{0, SIZE_T(bytes+2*passes*sizeof(UINT64))};
++    ThrowIfFailed(readback->Map(0, &read, &map), "Map twilight results");
++    const auto* data = static_cast<const char*>(map);
++    const std::vector<char> capture(data, data+bytes);
++    std::array<UINT64, 2*passes> ticks{};
++    std::memcpy(ticks.data(), data+bytes, sizeof(ticks));
++    readback->Unmap(0, &noRead);
++    Write(directory/"twilight-inputs.f32", rays.data(), sizeof(rays));
++    Write(directory/"twilight-rays.f32", capture.data(), capture.size());
++    std::ofstream csv(directory/"twilight-timestamps.csv");
++    csv << "pass,mode,steps,rays,start,end,frequency\n";
++    for (UINT pass = 0; pass < passes; ++pass)
++        csv << pass << ',' << (pass < steps.size() ? "single" : "full") << ','
++            << steps[pass%steps.size()] << ',' << count << ',' << ticks[2*pass] << ','
++            << ticks[2*pass+1] << ',' << frequency << '\n';
++    if (!csv)
++        Fail("Write twilight metadata");
++}
+diff --git a/experiments/volumetric-clouds/01c-b-r4-r1/source/src/celestial/CelestialRadiometry.h b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/celestial/CelestialRadiometry.h
+new file mode 100644
+index 000000000..83db92a29
+--- /dev/null
++++ b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/celestial/CelestialRadiometry.h
+@@ -0,0 +1,37 @@
++#pragma once
++
++#include "AtmosphereReference.h"
++
++#include <cmath>
++#include <numbers>
++
++namespace celestial
++{
++using atmosphere::Vec3;
++
++inline constexpr double SolarAngularRadius = 0.00465;
++
++inline double DiskProjectedSolidAngle(double radius)
++{
++    const double s = std::sin(radius);
++    return std::numbers::pi*s*s;
++}
++
++inline Vec3 UniformDiskRadiance(Vec3 spectralIrradiance, double radius)
++{
++    return spectralIrradiance*(1.0/DiskProjectedSolidAngle(radius));
++}
++
++inline Vec3 SpectralToWorking(Vec3 s)
++{
++    // XYZ CIE 1931 × веса трёх спектральных узлов × linear sRGB D65.
++    return {Vec3{.6602755581361228,-.05991479873437255,.07197782972909639}.Dot(s),
++            Vec3{-.07074159446079459,.6709877830528778,-.07182223847834913}.Dot(s),
++            Vec3{-.004557066620354298,-.07865262481501094,.6026506203810180}.Dot(s)};
++}
++
++inline Vec3 WorkingBackground(Vec3 spectralRadiance, Vec3 spectralTransmission, Vec3 spectralBackground)
++{
++    return SpectralToWorking(spectralRadiance+spectralTransmission*spectralBackground);
++}
++} // namespace celestial
+diff --git a/experiments/volumetric-clouds/01c-b-r4-r1/source/src/celestial/CelestialState.h b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/celestial/CelestialState.h
+new file mode 100644
+index 000000000..d4806427d
+--- /dev/null
++++ b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/celestial/CelestialState.h
+@@ -0,0 +1,77 @@
++#pragma once
++
++#include "AtmosphereReference.h"
++#include "EnvironmentSunTrajectory.h"
++
++#include <chrono>
++#include <optional>
++
++namespace celestial
++{
++using atmosphere::Vec3;
++
++enum class Discontinuity { None, FirstSample, Seek, Load, SessionChange };
++enum class SolarSource { Sun01Dynamic, DirectionFixture };
++
++struct TimeSample
++{
++    uint64_t absoluteMs, sampledMs, frame, session, timeEpoch;
++    double timeFactor;
++    bool paused;
++    Discontinuity discontinuity;
++};
++
++struct LegacyLight
++{
++    Vec3 propagation, authoredColor;
++};
++
++struct State
++{
++    const TimeSample time;
++    const SolarSource source;
++    const Vec3 toSun;
++    const double sunElevation;
++    const std::optional<LegacyLight> preFx, postFx;
++    const bool thunderboltDirectionOverride;
++
++    Vec3 SunPropagation() const { return toSun * -1; }
++};
++
++inline constexpr std::chrono::sys_days Epoch = std::chrono::year{1}/1/1;
++inline constexpr uint64_t LastDay = (std::chrono::sys_days(std::chrono::year{9999}/12/31)-Epoch).count();
++
++inline std::optional<std::chrono::year_month_day> GregorianDate(uint64_t gameMs)
++{
++    const auto day = gameMs/envsun::DayMilliseconds;
++    if (day > LastDay)
++        return std::nullopt;
++    return std::chrono::year_month_day(Epoch + std::chrono::days(day));
++}
++
++inline double SecondsOfDay(uint64_t gameMs)
++{
++    return (gameMs%envsun::DayMilliseconds)/1000.0;
++}
++
++inline std::optional<State> Capture(TimeSample time, SolarSource source, Vec3 toSun,
++    std::optional<LegacyLight> preFx = {}, std::optional<LegacyLight> postFx = {}, bool directionOverride = false)
++{
++    const double length = std::hypot(toSun.x, toSun.y, toSun.z);
++    if (!(length > 0.0) || !std::isfinite(length) || !std::isfinite(time.timeFactor) || time.timeFactor < 0.0 ||
++        !GregorianDate(time.sampledMs) || !GregorianDate(time.absoluteMs) || (directionOverride && !postFx))
++        return std::nullopt;
++    toSun = {toSun.x/length, toSun.y/length, toSun.z/length};
++    return State{time, source, toSun, std::atan2(toSun.y, std::hypot(toSun.x, toSun.z)), preFx, postFx, directionOverride};
++}
++
++inline std::optional<State> CaptureSun01(TimeSample time, std::optional<LegacyLight> preFx = {},
++    std::optional<LegacyLight> postFx = {}, bool directionOverride = false)
++{
++    const auto angles = envsun::DynamicAngles(SecondsOfDay(time.sampledMs));
++    const double horizontal = std::cos(angles.altitude);
++    // Переход от X-Ray setHP для луча к геометрии направления наблюдатель → Солнце.
++    const Vec3 toSun{horizontal*std::sin(angles.heading), std::sin(angles.altitude), -horizontal*std::cos(angles.heading)};
++    return Capture(time, SolarSource::Sun01Dynamic, toSun, preFx, postFx, directionOverride);
++}
++} // namespace celestial
+diff --git a/experiments/volumetric-clouds/01c-b-r4-r1/source/src/celestial/EnvironmentSunTrajectory.h b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/celestial/EnvironmentSunTrajectory.h
+new file mode 100644
+index 000000000..a88f53fb5
+--- /dev/null
++++ b/experiments/volumetric-clouds/01c-b-r4-r1/source/src/celestial/EnvironmentSunTrajectory.h
+@@ -0,0 +1,90 @@
++#pragma once
++
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include <numbers>
++
++namespace envsun
++{
++inline constexpr uint32_t DayMilliseconds = 86400000;
++inline constexpr double DaySeconds = DayMilliseconds / 1000.0;
++inline constexpr double Radians = std::numbers::pi / 180.0;
++
++enum class Mode { Descriptor, Dynamic, Hourly, Editor };
++
++struct ClockSample
++{
++    Mode mode = Mode::Descriptor;
++    float seconds = 0.0f;
++    uint64_t gameMilliseconds = 0;
++    uint32_t deviceMilliseconds = 0;
++    float gameRate = 0.0f;
++    bool levelClock = false;
++    bool weatherDirectionOverride = false; // Относится к тому же дескриптору, что и отметка времени.
++    uint32_t saveGeneration = 0;
++};
++
++template <class T>
++struct OrbitTerms
++{
++    T declination;
++    T correction;
++};
++
++// Коэффициенты оригинального динамического солнца R4.
++template <class T>
++OrbitTerms<T> LegacyOrbit(T g) noexcept
++{
++    const T c1 = std::cos(g), s1 = std::sin(g);
++    const T c2 = std::cos(2 * g), s2 = std::sin(2 * g);
++    const T c3 = std::cos(3 * g), s3 = std::sin(3 * g);
++    return {
++        0.396372f - 22.91327f * c1 + 4.02543f * s1 - 0.387205f * c2 + 0.051967f * s2 - 0.154527f * c3 + 0.084798f * s3,
++        0.004297f + 0.107029f * c1 - 1.837877f * s1 - 0.837378f * c2 - 2.340475f * s2};
++}
++
++inline double WrapDay(double seconds) noexcept
++{
++    const double wrapped = std::fmod(seconds, DaySeconds);
++    return wrapped < 0.0 ? wrapped + DaySeconds : wrapped;
++}
++
++struct Angles
++{
++    double heading; // Heading луча по Fvector::setHP.
++    double altitude; // Геометрическая высота источника; в радианах.
++};
++
++inline Angles DynamicAngles(double seconds) noexcept
++{
++    const double time = WrapDay(seconds);
++    // R4 обнуляет дробную фазу дня в полночь. Замыкаем её в последний час,
++    // когда оригинальный динамический свет уже погашен, с непрерывной производной.
++    const double closing = (std::max)(0.0, time / 3600.0 - 23.0);
++    const double fraction = time / DaySeconds - closing * closing * (3.0 - 2.0 * closing);
++    const auto orbit = LegacyOrbit((360.0 / 365.25) * (180.0 + fraction) * Radians);
++    const double hour = (time / 240.0 - 180.0 - 30.4 + orbit.correction) * Radians;
++    const double latitude = 50.27 * Radians;
++    const double declination = orbit.declination * Radians;
++    const double c = std::cos(declination) * std::cos(hour);
++    // Компоненты той же проекции R4 сохраняют квадрант при смене знака часового угла.
++    const double rayX = std::cos(declination) * std::sin(hour);
++    const double rayZ = std::sin(latitude) * c - std::cos(latitude) * std::sin(declination);
++    const double up = std::sin(latitude) * std::sin(declination) + std::cos(latitude) * c;
++    return {std::atan2(-rayX, rayZ), std::atan2(up, std::hypot(rayX, rayZ))};
++}
++
++template <class Position>
++Angles HourlyAngles(double seconds, const Position (&positions)[24]) noexcept
++{
++    const double hour = WrapDay(seconds) / 3600.0;
++    const auto index = static_cast<unsigned>(hour);
++    const auto& from = positions[index];
++    const auto& to = positions[(index + 1) % 24];
++    const double weight = hour - index;
++    // Имена ключей LTX исторические: x поступает в heading, y в pitch.
++    const double heading = from.x + weight * std::remainder(double{to.x} - from.x, 360.0);
++    return {heading * Radians, -std::lerp(double{from.y}, double{to.y}, weight) * Radians};
++}
++}
+diff --git a/experiments/volumetric-clouds/01c-b-r4-r1/source/tests/atmosphere_twilight_test.cpp b/experiments/volumetric-clouds/01c-b-r4-r1/source/tests/atmosphere_twilight_test.cpp
+new file mode 100644
+index 000000000..3158276e8
+--- /dev/null
++++ b/experiments/volumetric-clouds/01c-b-r4-r1/source/tests/atmosphere_twilight_test.cpp
+@@ -0,0 +1,114 @@
++#include "AtmosphereReference.h"
++
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <fstream>
++#include <iomanip>
++#include <iostream>
++#include <stdexcept>
++
++namespace
++{
++using atmosphere::Vec3;
++using Input = std::array<float, 28>;
++using Output = std::array<float, 16>;
++constexpr std::array<int, 7> elevations{5, 0, -2, -3, -6, -7, -12};
++constexpr std::array<unsigned, 4> steps{24, 48, 96, 192};
++constexpr size_t ViewCount = 6, Count = elevations.size()*ViewCount;
++
++template<class T>
++T Read(const char* filename)
++{
++    T data{};
++    std::ifstream input(filename, std::ios::binary);
++    input.read(reinterpret_cast<char*>(data.data()), sizeof(data));
++    if (!input || input.peek() != std::char_traits<char>::eof())
++        throw std::runtime_error("Unexpected raw readback size");
++    return data;
++}
++
++Vec3 Get(const Input& a, size_t i) { return {a[i], a[i+1], a[i+2]}; }
++double Component(Vec3 v, size_t c) { return c == 0 ? v.x : c == 1 ? v.y : v.z; }
++}
++
++int main(int argc, char** argv)
++{
++    try
++    {
++        if (argc != 3)
++            throw std::runtime_error("Expected packed input and raw output files");
++        const auto input = Read<std::array<Input, Count>>(argv[1]);
++        const auto output = Read<std::array<Output, 2*steps.size()*Count>>(argv[2]);
++        bool passed = true;
++        unsigned crossingCount = 0;
++        std::array<double, steps.size()> maximumError{}, maximumCrossingError{};
++        std::cout << std::setprecision(12) << "elevation,view,channel,reference,reference_coarse,lit_km,exit_km,";
++        std::cout << "single24,single48,single96,single192,full24,full48,full96,full192,tau,loss,pass\n";
++        for (size_t i = 0; i < input.size(); ++i)
++        {
++            const auto& a = input[i];
++            auto medium = atmosphere::Earth();
++            medium.radius = a[0];
++            medium.thickness = a[1];
++            medium.g = a[11];
++            medium.rayleigh = Get(a, 12);
++            medium.rayleighHeight = a[15];
++            medium.mieExtinction = a[16];
++            medium.mieAlbedo = a[17];
++            medium.mieHeight = a[18];
++            medium.ozone = Get(a, 20);
++            medium.irradiance = Get(a, 24);
++            const atmosphere::Ray view{a[2], Get(a, 4), Get(a, 8), a[3]};
++            const auto coarse = atmosphere::Integrate(medium, view, 8.0);
++            const auto fine = atmosphere::Integrate(medium, view, 2.0);
++            const bool crosses = fine.litLength > 1e-7 && fine.litLength < fine.view.exit-1e-7;
++            crossingCount += crosses;
++            for (size_t c = 0; c < 3; ++c)
++            {
++                const auto reference = Component(fine.radiance, c);
++                const auto previous = Component(coarse.radiance, c);
++                bool valid = fine.valid && coarse.valid && std::abs(reference-previous) <= 2e-8+2e-5*reference;
++                std::cout << elevations[i/ViewCount] << ',' << i%ViewCount << ',' << c << ',' << reference
++                          << ',' << previous << ',' << fine.litLength << ',' << fine.view.exit;
++                for (size_t pass = 0; pass < 2*steps.size(); ++pass)
++                {
++                    const auto& row = output[pass*Count+i];
++                    valid &= std::all_of(row.begin(), row.end(), [](float x) { return std::isfinite(x) && x >= 0; });
++                    valid &= row[15] == 1 && row[4+c] <= 1 && row[8+c] > 0 && row[12+c] > 0;
++                    valid &= std::abs(row[3]-fine.view.exit) <= 5e-4;
++                    valid &= row[7] == (fine.view.ground ? 0 : 1);
++                    const auto expectedTau = -std::log(Component(fine.transmittance, c));
++                    valid &= std::abs(row[8+c]-expectedTau) <= 2e-7+.025*expectedTau;
++                    if (pass < steps.size())
++                    {
++                        const double error = std::abs(row[c]-reference);
++                        maximumError[pass] = std::max(maximumError[pass], error);
++                        if (crosses)
++                            maximumCrossingError[pass] = std::max(maximumCrossingError[pass], error);
++                        if (pass == steps.size()-1)
++                            valid &= error <= 1e-5+.015*reference;
++                    }
++                    else
++                        valid &= row[c] >= output[(pass-steps.size())*Count+i][c];
++                    std::cout << ',' << row[c];
++                }
++                const auto& last = output[(steps.size()-1)*Count+i];
++                std::cout << ',' << last[8+c] << ',' << last[12+c] << ',' << valid << '\n';
++                passed &= valid;
++            }
++        }
++        std::cerr << std::setprecision(12) << "shadow_crossings=" << crossingCount << '\n';
++        for (size_t i = 0; i < steps.size(); ++i)
++            std::cerr << "steps=" << steps[i] << " max_abs=" << maximumError[i]
++                      << " crossing_max_abs=" << maximumCrossingError[i] << '\n';
++        passed &= crossingCount >= 7 && maximumCrossingError.back() < maximumCrossingError.front();
++        std::cerr << (passed ? "PASS" : "FAIL") << " twilight AP\n";
++        return passed ? 0 : 1;
++    }
++    catch (const std::exception& error)
++    {
++        std::cerr << error.what() << '\n';
++        return 1;
++    }
++}
+diff --git a/experiments/volumetric-clouds/01c-b-r4-r1/source/tests/celestial_contract_test.cpp b/experiments/volumetric-clouds/01c-b-r4-r1/source/tests/celestial_contract_test.cpp
+new file mode 100644
+index 000000000..63f0e62e7
+--- /dev/null
++++ b/experiments/volumetric-clouds/01c-b-r4-r1/source/tests/celestial_contract_test.cpp
+@@ -0,0 +1,95 @@
++#include "celestial/CelestialRadiometry.h"
++#include "celestial/CelestialState.h"
++
++#include <array>
++#include <iostream>
++#include <limits>
++#include <stdexcept>
++
++namespace
++{
++using namespace celestial;
++using namespace std::chrono;
++
++void Check(bool condition, const char* message)
++{
++    if (!condition)
++        throw std::runtime_error(message);
++}
++
++bool Near(Vec3 a, Vec3 b, double tolerance = 1e-12)
++{
++    const Vec3 d = a-b;
++    return std::hypot(d.x, d.y, d.z) <= tolerance;
++}
++}
++
++int main()
++{
++    try
++    {
++        constexpr uint64_t midnight = uint64_t((sys_days(2024y/3/1)-Epoch).count())*envsun::DayMilliseconds;
++        Check(GregorianDate(midnight-1) == 2024y/2/29, "leap day at midnight minus 1 ms");
++        Check(GregorianDate(midnight) == 2024y/3/1, "Gregorian midnight");
++        Check(!GregorianDate(std::numeric_limits<uint64_t>::max()), "reject unrepresentable calendar");
++        TimeSample time{midnight+12, midnight-1, 123, 4, 7, 10, false, Discontinuity::None};
++        const auto before = CaptureSun01(time);
++        Check(before && before->time.absoluteMs != before->time.sampledMs, "independent sampled timestamp");
++        Check(std::abs(SecondsOfDay(time.sampledMs)-86399.999) < 1e-10, "millisecond precision");
++        time.sampledMs = midnight;
++        const auto after = CaptureSun01(time);
++        Check(after && Near(before->toSun, after->toSun, 1e-6), "SUN-01 wraps continuously");
++        time.timeFactor = .25;
++        time.paused = true;
++        time.frame++;
++        const auto paused = CaptureSun01(time);
++        Check(paused && Near(after->toSun, paused->toSun), "pause and factor preserve a sampled time");
++        time.timeEpoch++;
++        time.discontinuity = Discontinuity::Load;
++        const LegacyLight flash{{1, -.1, 0}, {1.2, 1.4, 1.7}};
++        const LegacyLight beforeFlash{{0, -1, 0}, {.92, .71, .1}};
++        const auto withFx = CaptureSun01(time, beforeFlash, flash, true);
++        Check(withFx && Near(after->toSun, withFx->toSun) && withFx->thunderboltDirectionOverride &&
++            Near(flash.authoredColor, withFx->postFx->authoredColor) &&
++            Near(beforeFlash.propagation, withFx->preFx->propagation), "seek and WFX preserve celestial geometry");
++        Check(!Capture(time, SolarSource::DirectionFixture, {}), "reject zero direction");
++        const auto zenith = Capture(time, SolarSource::DirectionFixture, {0, 1, 0});
++        Check(zenith && Near(zenith->SunPropagation(), {0, -1, 0}), "propagation sign");
++
++        const Vec3 sun = atmosphere::Earth().irradiance;
++        const double s = DiskProjectedSolidAngle(SolarAngularRadius);
++        const Vec3 radiance = UniformDiskRadiance(sun, SolarAngularRadius);
++        const double cap = 4*std::numbers::pi*std::pow(std::sin(SolarAngularRadius/2), 2);
++        Check(s > 0 && cap > s && Near(radiance*s, sun), "projected irradiance normalization");
++        double quadrature = 0;
++        constexpr int n = 1024;
++        for (int i = 0; i < n; ++i)
++        {
++            const double angle = SolarAngularRadius*(i+.5)/n;
++            quadrature += 2*std::numbers::pi*std::sin(angle)*std::cos(angle)*SolarAngularRadius/n;
++        }
++        Check(std::abs(quadrature/s-1.0) < 1e-10, "disk quadrature");
++
++        const Vec3 white{1, 1, 1};
++        const Vec3 coloredReflectance{.91, .18, .07};
++        const Vec3 coloredTransmission{.4, .7, .21};
++        const Vec3 neutralTransmission{.2, .2, .2};
++        const Vec3 colored = sun*coloredReflectance;
++        Check(Near(SpectralToWorking(sun), white), "solar white anchor");
++        Check(Near(SpectralToWorking(sun*.18), white*.18), "neutral daylight surface");
++        Check(Near(WorkingBackground({}, white, colored), SpectralToWorking(colored)), "vacuum identity");
++        Check(Near(WorkingBackground({}, neutralTransmission, colored), SpectralToWorking(colored)*.2), "neutral attenuation");
++        Check(!Near(WorkingBackground({}, coloredTransmission, colored),
++            SpectralToWorking(sun*coloredTransmission)*SpectralToWorking(colored), .01), "tinted transport does not commute");
++        for (double scale : std::array{0.0, 1e-7, .18, 1.0, 10.0, 50000.0})
++            Check(Near(SpectralToWorking(sun*scale), white*scale, 1e-10), "unclamped linear HDR ramp");
++        Check(SpectralToWorking({0, 0, 1}).y < 0.0, "signed scene-linear working color");
++        std::cout << "PASS time provenance, SUN-01 geometry, radiometry and three-channel color\n";
++        return 0;
++    }
++    catch (const std::exception& error)
++    {
++        std::cerr << error.what() << '\n';
++        return 1;
++    }
++}
