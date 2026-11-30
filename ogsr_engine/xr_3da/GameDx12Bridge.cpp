@@ -42,6 +42,7 @@
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 
 #include "Environment.h"
+#include "GameDx12EnvironmentInput.h"
 #include "../Layers/xrRender/xrRender_console.h"
 
 #ifndef NOMINMAX
@@ -2160,66 +2161,39 @@ const gamesolar12::RateOption& SolarRate()
     return rate;
 }
 
-// Заимствованные входы только для синхронного захвата на потоке владельца.
-struct EnvironmentCaptureView
+gameenv12::FrameIdentity EnvironmentFrameIdentity(const BridgeStateData& state) noexcept
 {
-    const CEnvironment* environment;
-    const CEnvDescriptorMixer* descriptor;
-};
+    return {Device.dwFrame, state.levelSession, state.captureEpoch, state.staticScene.Generation()};
+}
 
 gamelight12::FrameSnapshot CaptureLighting(BridgeStateData& state,
-                                            const EnvironmentCaptureView& source,
+                                           const gameenv12::FrameInput& source,
                                            const DirectX::XMFLOAT4X4& viewProjection,
                                             const float position[3], gamesolar12::FrameState& solarState)
 {
     gamelight12::FrameSnapshot snapshot{};
-    snapshot.levelSession = state.levelSession;
-    snapshot.levelEpoch = state.captureEpoch;
-    snapshot.frame = Device.dwFrame;
-
-    static const bool lighting = LightingFlag("OGSR_DX12_GAME_LIGHTING");
-    if (!lighting || !source.environment)
+    const auto identity = EnvironmentFrameIdentity(state);
+    snapshot.levelSession = identity.session;
+    snapshot.levelEpoch = identity.epoch;
+    snapshot.frame = identity.frame;
+    const auto* env = source.Resolve(identity);
+    if (env)
+        snapshot.ambient = env->ambient;
+    if (!env || !env->lightingReady)
     {
         CaptureLocalLights(state, viewProjection, position, snapshot);
         return snapshot;
     }
 
-    const auto& environment = *source.environment;
-    const auto* env = source.descriptor;
-    if (!env || !FiniteVector(env->ambient) || !std::isfinite(ps_r2_sun_lumscale_amb))
+    if (env->hemi)
     {
-        CaptureLocalLights(state, viewProjection, position, snapshot);
-        return snapshot;
-    }
-
-    // Ambient и оттенок отражённого света берутся из одного погодного снимка R4.
-    const float ambientScale = (std::max)(0.f, ps_r2_sun_lumscale_amb);
-    const auto ambient = [ambientScale](float value)
-    {
-        return (std::max)(value * 2.f, 0.001f) * ambientScale;
-    };
-    snapshot.ambient = {ambient(env->ambient.x), ambient(env->ambient.y), ambient(env->ambient.z)};
-    if (!std::isfinite(snapshot.ambient.x) || !std::isfinite(snapshot.ambient.y) ||
-        !std::isfinite(snapshot.ambient.z))
-    {
-        CaptureLocalLights(state, viewProjection, position, snapshot);
-        return snapshot;
-    }
-
-    static const bool hemi = LightingFlag("OGSR_DX12_GAME_HEMI");
-    if (hemi && std::isfinite(ps_r2_sun_lumscale_hemi))
-    {
-        const bool cop = environment.USED_COP_WEATHER;
-        const float scale = 2.0f * (std::max)(0.0f, ps_r2_sun_lumscale_hemi);
+        const float scale = 2.0f * (std::max)(0.0f, env->hemi->scale);
         const auto tint = [scale](float value)
         {
             return (std::max)(0.0f, value * 2.0f + EPS) * scale;
         };
-        const auto& copColor = env->hemi_color_unmodded;
-        const auto& skyColor = env->sky_color;
-        snapshot.hemi = {tint(cop ? copColor.x : skyColor.x),
-                         tint(cop ? copColor.y : skyColor.y),
-                         tint(cop ? copColor.z : skyColor.z)};
+        const auto& color = env->hemi->tint;
+        snapshot.hemi = {tint(color.x), tint(color.y), tint(color.z)};
         snapshot.hemiEnabled = std::isfinite(snapshot.hemi.x) &&
             std::isfinite(snapshot.hemi.y) && std::isfinite(snapshot.hemi.z);
         if (!snapshot.hemiEnabled)
@@ -2229,14 +2203,11 @@ gamelight12::FrameSnapshot CaptureLighting(BridgeStateData& state,
     static const bool sun = LightingFlag("OGSR_DX12_GAME_SUN");
     static const bool local = LightingFlag("OGSR_DX12_GAME_LOCAL_LIGHTS");
     static const bool shadows = LightingFlag("OGSR_DX12_GAME_SHADOWS");
-    const auto& clock = environment.GetRenderSunClock();
+    const auto& clock = env->clock;
     const auto phase = state.solarClock.Capture(state.levelSession, clock, SolarRate().value);
     const auto& control = state.solarControl;
     const auto* fixed = control.fixedSession != 0 && control.fixedSession == state.levelSession ? &control.direction : nullptr;
-    const auto& direction = env->sun_dir;
-    const auto& color = env->sun_color;
-    solarState = gamesolar12::CaptureState(phase, clock, environment.sun_hp,
-        {{direction.x, direction.y, direction.z}, {color.x, color.y, color.z}}, fixed);
+    solarState = gamesolar12::CaptureState(phase, clock, env->hourlySun, env->sun, fixed);
     const auto& sunColor = solarState.color;
     snapshot.enabled = true;
     snapshot.sunDirection = solarState.effectiveDirection;
@@ -2432,25 +2403,24 @@ void CaptureNativeParticleDiagnostics(uint64_t session, uint64_t epoch)
     }
 }
 
-gamewater12::Frame CaptureWater(const EnvironmentCaptureView& source)
+gamewater12::Frame CaptureWater(const BridgeStateData& state, const gameenv12::FrameInput& source)
 {
     gamewater12::Frame snapshot{};
-    if ((!gamewater12::WaterEnabled() && !gamewater12::PuddlesEnabled()) || !source.environment)
+    if (!gamewater12::WaterEnabled() && !gamewater12::PuddlesEnabled())
         return snapshot;
-    const auto& environment = *source.environment;
-    const auto* env = source.descriptor;
-    if (!env || !std::isfinite(Device.fTimeGlobal) || !std::isfinite(env->wind_direction) ||
-        !std::isfinite(env->wind_velocity) || !std::isfinite(env->rain_density) ||
-        !std::isfinite(environment.wetness_factor))
+    const auto* env = source.Resolve(EnvironmentFrameIdentity(state));
+    if (!env || !std::isfinite(env->deviceSeconds) || !std::isfinite(env->windDirection) ||
+        !std::isfinite(env->windVelocity) || !std::isfinite(env->rainDensity) ||
+        !std::isfinite(env->wetness))
         return snapshot;
     gamelight12::Vec3 sky;
-    if (!gamelight12::DecodeLightColor(env->sky_color.x, env->sky_color.y, env->sky_color.z, sky))
+    if (!gamelight12::DecodeLightColor(env->sky.x, env->sky.y, env->sky.z, sky))
         return snapshot;
-    const float wind = std::clamp(env->wind_velocity * 0.001f, 0.0f, 1.0f);
-    snapshot.weather = {Device.fTimeGlobal, wind * std::sin(env->wind_direction),
-        wind * std::cos(env->wind_direction), std::clamp(env->rain_density, 0.0f, 1.0f)};
+    const float wind = std::clamp(env->windVelocity * 0.001f, 0.0f, 1.0f);
+    snapshot.weather = {env->deviceSeconds, wind * std::sin(env->windDirection),
+        wind * std::cos(env->windDirection), std::clamp(env->rainDensity, 0.0f, 1.0f)};
     snapshot.sky = {sky.x, sky.y, sky.z};
-    snapshot.wetness = std::clamp(environment.wetness_factor, 0.0f, 1.0f);
+    snapshot.wetness = std::clamp(env->wetness, 0.0f, 1.0f);
     snapshot.valid = true;
     return snapshot;
 }
@@ -2559,7 +2529,16 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
             const auto captureStart = state.native.Measuring() ? FrameClock::now() : FrameClock::time_point{};
             gamesolar12::FrameState solarState;
             const CEnvironment* environmentOwner = g_pGamePersistent ? &g_pGamePersistent->Environment() : nullptr;
-            const EnvironmentCaptureView environmentSource{environmentOwner, environmentOwner ? environmentOwner->CurrentEnv : nullptr};
+            static const bool environmentLighting = LightingFlag("OGSR_DX12_GAME_LIGHTING");
+            const auto environmentSource = gameenv12::Capture(environmentOwner, EnvironmentFrameIdentity(state),
+                Device.fTimeGlobal, environmentLighting, ps_r2_sun_lumscale_amb, state.native.Measuring(),
+                []() -> std::optional<float>
+                {
+                    static const bool hemi = LightingFlag("OGSR_DX12_GAME_HEMI");
+                    if (hemi && std::isfinite(ps_r2_sun_lumscale_hemi))
+                        return ps_r2_sun_lumscale_hemi;
+                    return std::nullopt;
+                });
             pending.lighting = CaptureLighting(state, environmentSource, pending.viewProjection, pending.position, solarState);
             if (state.native.Measuring())
                 pending.lightCaptureMs = elapsed(captureStart, FrameClock::now());
@@ -2576,7 +2555,7 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
             }
             if (!pending.flyCamera)
                 CaptureNativeParticleDiagnostics(state.levelSession, state.captureEpoch);
-            pending.water = CaptureWater(environmentSource);
+            pending.water = CaptureWater(state, environmentSource);
             pending.captureOk = state.gameVisuals.Prepare(*g_pGameLevel, pending.position, state.staticScene, upload, pending.reason);
             if (pending.captureOk)
             {
@@ -2623,16 +2602,8 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
                     pending.viewProjection._34, pending.sample.forward);
                 pending.sample.sunDirection = pending.lighting.sunDirection;
                 pending.sample.sunColor = pending.lighting.sunColor;
-                if (g_pGamePersistent)
-                {
-                    const auto& environment = g_pGamePersistent->Environment();
-                    pending.sample.timeOfDay = environment.GetRenderTimeOfDay();
-                    if (const char* weather = environment.GetWeather().c_str())
-                    {
-                        for (size_t i = 0; i + 1 < pending.sample.weather.size() && weather[i]; ++i)
-                            pending.sample.weather[i] = static_cast<unsigned char>(weather[i]) > ' ' ? weather[i] : '_';
-                    }
-                }
+                pending.sample.timeOfDay = environmentSource.timeOfDay;
+                pending.sample.weather = environmentSource.weatherName;
                 pending.sample.ambient = pending.lighting.ambient;
                 pending.sample.hemi = pending.lighting.hemi;
                 pending.sample.localCount = pending.lighting.localCount;

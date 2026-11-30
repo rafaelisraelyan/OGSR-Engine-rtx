@@ -1,3 +1,4 @@
+#include "GameDx12EnvironmentInput.h"
 #include "GameDx12SolarState.h"
 #include "GameDx12SolarProbeControl.h"
 #include "GameDx12SunCascades.h"
@@ -5,6 +6,7 @@
 #include <cstdio>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 
 using gamelight12::Vec3;
@@ -218,6 +220,90 @@ void CheckWeatherDirectionOverride()
     }
 }
 
+void CheckEnvironmentInput()
+{
+    struct Descriptor
+    {
+        Vec3 ambient{0.25f, 0, 0.5f};
+        Vec3 sky_color{0.125f, 0.25f, 0.5f};
+        Vec3 hemi_color_unmodded{0.25f, 0.75f, 0.5f};
+        Vec3 sun_dir{3, -4, 0};
+        Vec3 sun_color{0.25f, 0.75f, 1.5f};
+        float wind_direction = 1.0f, wind_velocity = 600.0f, rain_density = 0.5f;
+    } descriptor;
+    struct Environment
+    {
+        const Descriptor* CurrentEnv;
+        bool USED_COP_WEATHER = true;
+        float wetness_factor = 0.25f;
+        envsun::ClockSample clock{envsun::Mode::Hourly, 43200};
+        Key sun_hp[24]{};
+        std::string weather = "test weather";
+        const envsun::ClockSample& GetRenderSunClock() const noexcept { return clock; }
+        float GetRenderTimeOfDay() const noexcept { return clock.seconds; }
+        const std::string& GetWeather() const noexcept { return weather; }
+    } owner{&descriptor};
+    owner.clock.weatherDirectionOverride = true;
+    owner.clock.saveGeneration = 5;
+    const gameenv12::FrameIdentity identity{31, 7, 2, 51};
+    uint32_t hemiReads = 0;
+    const auto readHemi = [&]()
+    {
+        ++hemiReads;
+        return std::optional<float>{1.5f};
+    };
+    const auto snapshot = gameenv12::Capture(&owner, identity, 8.0f, true, 2.0f, true, readHemi);
+    const auto* mixed = snapshot.Resolve(identity);
+    Check(mixed && mixed->lightingReady && mixed->hemi && hemiReads == 1, "valid copied environment");
+    Check(Distance(mixed->ambient, {1.0f, 0.002f, 2.0f}) == 0 &&
+        Distance(mixed->hemi->tint, descriptor.hemi_color_unmodded) == 0 && mixed->hemi->scale == 1.5f,
+        "ambient and CoP hemi come from the same blend");
+    Check(snapshot.timeOfDay == 43200 && std::string_view(snapshot.weatherName.data()) == "test_weather",
+        "weather diagnostics use the same owner sample");
+    Check(!snapshot.Resolve({32, 7, 2, 51}) && !snapshot.Resolve({31, 8, 2, 51}) &&
+        !snapshot.Resolve({31, 7, 3, 51}) && !snapshot.Resolve({31, 7, 2, 52}), "stale environment identity");
+
+    descriptor.sky_color = {};
+    descriptor.sun_color = {};
+    descriptor.sun_dir = {};
+    owner.clock.weatherDirectionOverride = false;
+    owner.clock.saveGeneration = 6;
+    owner.wetness_factor = 0;
+    owner.weather = "new weather";
+    PhaseClock phase;
+    const Vec3 fixed{0, -1, 0};
+    const auto solar = CaptureState(phase.Capture(identity.session, mixed->clock, 1.0), mixed->clock,
+        mixed->hourlySun, mixed->sun, &fixed);
+    Check(mixed->clock.saveGeneration == 5 && solar.weatherDirectionOverride && solar.directionValid &&
+        Distance(solar.effectiveDirection, {0.6f, -0.8f, 0}) < 1e-7 &&
+        Distance(solar.color, {0.25f, 0.75f, 1.5f}) == 0, "copied WFX ray, color and original clock");
+    Check(Distance(mixed->sky, {0.125f, 0.25f, 0.5f}) == 0 && mixed->deviceSeconds == 8.0f &&
+        mixed->windDirection == 1.0f && mixed->windVelocity == 600.0f && mixed->rainDensity == 0.5f &&
+        mixed->wetness == 0.25f && std::string_view(snapshot.weatherName.data()) == "test_weather",
+        "owned water and weather fields survive changes in the owner");
+
+    owner.USED_COP_WEATHER = false;
+    owner.sun_hp[12] = {30, -40};
+    const auto next = gameenv12::Capture(&owner, identity, 9.0f, true, 2.0f, false, readHemi);
+    const auto* fallback = next.Resolve(identity);
+    Check(fallback && fallback->hemi && Distance(fallback->hemi->tint, descriptor.sky_color) == 0 &&
+        fallback->hourlySun[12].x == 30 && fallback->hourlySun[12].y == -40, "hourly keys and legacy sky tint");
+
+    descriptor.ambient.x = std::numeric_limits<float>::quiet_NaN();
+    const auto invalid = gameenv12::Capture(&owner, identity, 9.0f, true, 2.0f, false, readHemi);
+    const auto* invalidMixed = invalid.Resolve(identity);
+    Check(invalidMixed && !invalidMixed->lightingReady && hemiReads == 2,
+        "invalid ambient stops lighting while leaving water inputs available");
+    owner.CurrentEnv = nullptr;
+    const auto missing = gameenv12::Capture(&owner, identity, 9.0f, true, 2.0f, true, readHemi);
+    const auto unavailable = gameenv12::Capture(static_cast<const Environment*>(nullptr), identity, 9.0f,
+        true, 2.0f, true, readHemi);
+    Check(!missing.Resolve(identity) && !unavailable.Resolve(identity) && hemiReads == 2 &&
+        std::string_view(missing.weatherName.data()) == "new_weather" && unavailable.timeOfDay == -1.0f,
+        "absent mixer or environment does not fabricate inputs");
+    std::puts("PASS shared environment values, weather ownership, frame identity, and missing or invalid inputs");
+}
+
 void CheckSharedDirection()
 {
     using namespace DirectX;
@@ -256,10 +342,17 @@ void CheckSharedDirection()
 }
 }
 
-int main()
+int main(int argc, char** argv)
 {
     try
     {
+        if (argc == 2 && std::string_view(argv[1]) == "--environment-input")
+        {
+            CheckEnvironmentInput();
+            CheckSharedDirection();
+            return 0;
+        }
+        CheckEnvironmentInput();
         Check(ParseRate("engine.exe").value == 1 && ParseRate("engine.exe -SolarRate 1.0").value == 1 &&
             ParseRate("engine.exe -SolarRate 0.50").value == 0.5 && ParseRate("engine.exe \"-SolarRate\" \"0.25\"").value == 0.25 &&
             !ParseRate("engine.exe -OtherSolarRate 0.25").invalid && ParseRate("engine.exe -SolarRate nan").invalid &&

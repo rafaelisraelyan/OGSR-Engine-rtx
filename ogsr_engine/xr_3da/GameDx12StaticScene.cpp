@@ -3,6 +3,7 @@
 #include "GameDx12ColorGeometry.h"
 #include "GameDx12DeferredPass.h"
 #include "GameDx12ObjectGeometry.h"
+#include "GameDx12ObjectLighting.h"
 #include "GameDx12SceneGeometryView.h"
 #include "GameDx12ClusteredLighting.h"
 #include "GameDx12ShadowRecording.h"
@@ -5115,21 +5116,11 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                                        float skyHemi = 0.0f, const float* hemiCube = nullptr,
                                        uint32_t hemiValidity = 0, bool skinned = false)
     {
-        const bool hasHemiCube = !twoSided && hemiValidity != 0 && hemiCube != nullptr;
-        const uint32_t drawConstants[8] = {
-            offset,
-            std::bit_cast<uint32_t>(hasHemiCube ? hemiCube[0] : 0.0f),
-            std::bit_cast<uint32_t>(hasHemiCube ? hemiCube[1] : 0.0f),
-            std::bit_cast<uint32_t>(hasHemiCube ? hemiCube[2] : 0.0f),
-            std::bit_cast<uint32_t>(hasHemiCube ? hemiCube[3] : 0.0f),
-            std::bit_cast<uint32_t>(hasHemiCube ? hemiCube[4] : 0.0f),
-            std::bit_cast<uint32_t>(hasHemiCube ? hemiCube[5] : 0.0f),
-            hasHemiCube ? hemiValidity : 0u
-        };
-        list->SetGraphicsRoot32BitConstants(3, static_cast<UINT>(std::size(drawConstants)), drawConstants, 0);
+        const auto objectLighting = gamelight12::PackObjectLighting(offset, twoSided, skyHemi, hemiCube, hemiValidity);
+        list->SetGraphicsRoot32BitConstants(3, static_cast<UINT>(objectLighting.drawConstants.size()), objectLighting.drawConstants.data(), 0);
         const uint32_t hemiMode = (twoSided
             ? (kVertexHemi | kDetailMaterial)
-            : (hasHemiCube || skyHemi > 0.0f ? kObjectSkyHemi : 0u)) |
+            : (objectLighting.usesObjectHemi ? kObjectSkyHemi : 0u)) |
             (skinned ? kSkinnedMaterial : 0u) | (m_solarProbePipeline && !twoSided ? kSolarProbeObjectMaterial : 0u);
         bindMaterial(mesh.descriptor, id, surface, mesh.wallmarkClamp, mesh.transparency, false,
             twoSided, hemiMode);
@@ -5137,7 +5128,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             surface == SurfaceMode::Translucent && mesh.transparency == gameaux12::TransparentMaterial::Water;
         const uint32_t geometry[] = {twoSided ? 1u : 0u,
             std::bit_cast<uint32_t>(IsOverlay(surface) ? kWallmarkClipShift : 0.0f),
-            waves ? 1u : 0u, std::bit_cast<uint32_t>(skyHemi)};
+            waves ? 1u : 0u, objectLighting.scalarBits};
         list->SetGraphicsRoot32BitConstants(5, static_cast<UINT>(std::size(geometry)), geometry, 0);
         worldIdentity = false;
         list->IASetVertexBuffers(0, 1, &mesh.vb);
