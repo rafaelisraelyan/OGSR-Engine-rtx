@@ -29,6 +29,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -2802,6 +2803,96 @@ static void RunPresentLifecycle(HWND window, IDXGIFactory4& factory, const Frame
     std::puts("PASS: abandoned recording, cancel/retry, resize, minimize/restore, actual DXGI Present and shutdown");
 }
 
+static void RunWaterSections(HWND window, IDXGIFactory4& factory, const Frame::Owner& owner)
+{
+    Check(_putenv_s("OGSR_DX12_GAME_WATER", "1") == 0, "enable native water resources");
+    constexpr float colors[][4] = {{1.f, 0.f, 0.f, 1.f}, {0.f, 1.f, 0.f, 1.f}};
+    constexpr uint32_t expected[] = {0xff0000ffu, 0xff00ff00u};
+    ShowWindow(window, SW_SHOWNOACTIVATE);
+
+    for (const char* mode : {"single", "multi"})
+    {
+        Check(_putenv_s("OGSR_DX12_GAME_COMMAND_LISTS", mode) == 0, "select native list mode");
+        Check(SetWindowPos(window, nullptr, 0, 0, 48, 48, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) != 0,
+            "set initial water fixture size");
+        Frame frame;
+        Require(frame.Initialize(window, factory, owner), "water sections init");
+        const auto beginColor = [&](uint32_t width, uint32_t height)
+        {
+            Frame::Recording recording;
+            Check(frame.Begin(window, owner, recording) == S_OK, "begin water fixture frame");
+            Check(recording.width == width && recording.height == height && recording.opaqueColor,
+                "water targets exist at expected viewport");
+            Check(recording.UsesShadowLists() == (std::strcmp(mode, "multi") == 0), "requested list mode");
+            if (recording.UsesShadowLists())
+            {
+                auto* initial = recording.list;
+                ID3D12GraphicsCommandList* shadow = nullptr;
+                Require(recording.OpenShadowList(0, shadow), "open water fixture shadow list");
+                Require(recording.CloseShadowList(0), "close water fixture shadow list");
+                Require(recording.BeginColorList(), "handoff to water fixture color list");
+                Check(recording.list && recording.list != initial && recording.list != shadow,
+                    "water fixture records on the active color list");
+            }
+            return recording;
+        };
+        auto abandoned = beginColor(48, 48);
+        abandoned.BeginWater();
+        Check(frame.Cancel() == S_OK && frame.Present(owner, 0) == E_FAIL && frame.PresentCount() == 0,
+            "cancel open water section without submission");
+
+        const auto recordAndSubmit = [&](uint32_t width, uint32_t height)
+        {
+            const auto recording = beginColor(width, height);
+            const auto source = recording.opaqueColor->GetDesc();
+            Check(source.Width == width && source.Height == height, "opaque copy resized with the viewport");
+            std::array<Readback, 2> copies{Readback(owner.device, source, 1), Readback(owner.device, source, 1)};
+            auto& list = *recording.list;
+            constexpr auto shaderRead = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            constexpr auto copySource = D3D12_RESOURCE_STATE_COPY_SOURCE;
+            for (size_t section = 0; section < copies.size(); ++section)
+            {
+                list.ClearRenderTargetView(recording.rtv, colors[section], 0, nullptr);
+                recording.BeginWater();
+                // Только readback теста. Следующий проход снова получает SRV.
+                Transition(list, *recording.opaqueColor, shaderRead, copySource);
+                copies[section].Copy(list, *recording.opaqueColor, 0);
+                Transition(list, *recording.opaqueColor, copySource, shaderRead);
+                recording.EndWater();
+                list.ClearDepthStencilView(recording.dsv, D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr);
+            }
+            HRESULT hr = E_FAIL;
+            std::exception_ptr presentError;
+            try { hr = frame.Present(owner, 0); }
+            catch (...) { presentError = std::current_exception(); }
+            // Present может вернуть ошибку после Execute. Держим обе копии до fence.
+            const auto completed = frame.Drain(owner);
+            if (FAILED(completed))
+                for (auto& copy : copies)
+                    copy.buffer.Detach(); // Завершение не подтверждено, хранить до выхода.
+            if (presentError)
+                std::rethrow_exception(presentError);
+            Require(completed, "complete native water readbacks");
+            Check(hr == S_OK || hr == DXGI_STATUS_OCCLUDED, "present water fixture frame");
+            return copies;
+        };
+        auto first = recordAndSubmit(48, 48);
+        Check(SetWindowPos(window, nullptr, 0, 0, 64, 40, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) != 0,
+            "resize after water fixture submission");
+        auto resized = recordAndSubmit(64, 40);
+        for (size_t section = 0; section < first.size(); ++section)
+        {
+            const auto before = first[section].Pixel(0, 24, 24);
+            const auto after = resized[section].Pixel(0, 32, 20);
+            std::printf("water sections mode=%s section=%zu initial=%08x resized=%08x expected=%08x\n",
+                mode, section + 1, before, after, expected[section]);
+            Check(before == expected[section] && after == expected[section], "native water opaque copy readback");
+        }
+        frame.Release();
+    }
+    std::puts("PASS: both native water sections copied distinct colors, including cancel/retry, resize and color-list handoff");
+}
+
 void RunSolarPlane(HWND window, IDXGIFactory2& factory, const Frame::Owner& owner, bool r5, bool clampMutation)
 {
     constexpr UINT size = 2048;
@@ -3077,6 +3168,7 @@ int main(int argc, char** argv)
         const bool pointOnly = argc > 1 && std::strcmp(argv[1], "--point-face-continuous") == 0;
         const bool detailsOnly = argc > 1 && std::strcmp(argv[1], "--detail-casters") == 0;
         const bool presentLifecycle = argc > 1 && std::strcmp(argv[1], "--present-lifecycle") == 0;
+        const bool waterSections = argc > 1 && std::strcmp(argv[1], "--water-sections") == 0;
         continuousOnly = argc > 1 && std::strncmp(argv[1], "--continuous", 12) == 0;
         if (continuousOnly && std::strlen(argv[1]) == 14 && argv[1][12] == '-' &&
             argv[1][13] >= '1' && argv[1][13] <= '3')
@@ -3097,6 +3189,8 @@ int main(int argc, char** argv)
             RunSolarPlane(window, *factory.Get(), owner, solarR5, solarMutation);
         else if (presentLifecycle)
             RunPresentLifecycle(window, *factory.Get(), owner);
+        else if (waterSections)
+            RunWaterSections(window, *factory.Get(), owner);
         else if (animatedCacheOnly)
         {
             forcedRadius = 2;
@@ -3278,6 +3372,7 @@ int main(int argc, char** argv)
         Check(problems == 0, "D3D12 warning/error/corruption");
         std::printf("D3D12 expected clear-value warnings=%u\n", expectedClearWarnings);
         std::puts(solar ? "PASS: D3D12 Debug Layer + GBV, solar plane diagnostic" :
+            waterSections ? "PASS: D3D12 Debug Layer + GBV, native water sections" :
             detailsOnly ? "PASS: WARP Debug Layer + GBV, detail caster preparation" :
             pointOnly ? "PASS: WARP Debug Layer + GBV, point edge/corner and spot cone" :
             continuousOnly ? "PASS: WARP Debug Layer + GBV, one specialized radius" :

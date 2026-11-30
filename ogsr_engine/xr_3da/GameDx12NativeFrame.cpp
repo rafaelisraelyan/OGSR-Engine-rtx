@@ -5,6 +5,8 @@
 
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 
+#include "GameDx12PassGraph.h"
+
 #include <algorithm>
 #include <cstdlib>
 #include <chrono>
@@ -27,6 +29,27 @@ constexpr uint32_t frameTimingQueries = 7;
 constexpr uint32_t shadowPhaseCount = static_cast<uint32_t>(GameDx12NativeFrame12::ShadowPhase::Count);
 constexpr uint32_t shadowPhaseQueries = 2 * shadowPhaseCount;
 constexpr uint32_t maxShadowTimingViews = UINT32_MAX / (2 + shadowPhaseQueries);
+
+// Каждая секция воды копирует текущий цвет в текстуру слота с одним подресурсом.
+// Завершение плана возвращает текстуру в состояние, с которого начнётся следующая секция.
+constexpr auto opaqueColorState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+constexpr uint32_t opaqueColorResource = 0;
+constexpr uint32_t copyOpaqueColor = 0;
+constexpr uint32_t sampleOpaqueColor = 1;
+constexpr auto opaqueColorPlan = []
+{
+    using namespace gamegraph12;
+    const std::array resources{Resource{1, opaqueColorState, opaqueColorState, false}};
+    const std::array copy{Access{opaqueColorResource, 0, 1, D3D12_RESOURCE_STATE_COPY_DEST, Mode::Write}};
+    const std::array sample{Access{opaqueColorResource, 0, 1, opaqueColorState, Mode::Read}};
+    const std::array copyDependency{copyOpaqueColor};
+    const std::array passes{Pass{copy, {}}, Pass{sample, copyDependency}};
+    return Compile<1, 2, 1, 2>(resources, passes);
+}();
+static_assert(opaqueColorPlan.error == gamegraph12::Error::None && opaqueColorPlan.transitionCount == 2 &&
+    opaqueColorPlan.order == std::array{copyOpaqueColor, sampleOpaqueColor} &&
+    opaqueColorPlan.transitions[0].pass == copyOpaqueColor &&
+    opaqueColorPlan.transitions[1].pass == sampleOpaqueColor);
 
 // ABI с StoreSolarProbe в пиксельном шейдере сцены.
 struct SolarProbeData
@@ -60,6 +83,13 @@ D3D12_RESOURCE_BARRIER ColorBarrier(ID3D12Resource* resource,
     barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     barrier.Transition = {resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
                           before, after};
+    return barrier;
+}
+
+D3D12_RESOURCE_BARRIER OpaqueColorBarrier(ID3D12Resource* resource, const gamegraph12::Transition& transition) noexcept
+{
+    auto barrier = ColorBarrier(resource, transition.before, transition.after);
+    barrier.Transition.Subresource = transition.subresource;
     return barrier;
 }
 }
@@ -252,7 +282,7 @@ HRESULT GameDx12NativeFrame12::CreateTargets(ID3D12Device& device,
         {
             const HRESULT copyHr = device.CreateCommittedResource(
                 &heap, D3D12_HEAP_FLAG_NONE, &colorCopy,
-                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr,
+                opaqueColorState, nullptr,
                 IID_PPV_ARGS(slot.opaqueColor.GetAddressOf()));
             if (FAILED(copyHr))
                 Msg("ph_dx12_f43e: water scene copy unavailable hr=0x%08X", static_cast<unsigned>(copyHr));
@@ -944,13 +974,13 @@ void GameDx12NativeFrame12::Recording::BeginWater() const noexcept
     list->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
     const D3D12_RESOURCE_BARRIER toCopy[] = {
         ColorBarrier(color, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE),
-        ColorBarrier(opaqueColor, shaderRead, D3D12_RESOURCE_STATE_COPY_DEST)
+        OpaqueColorBarrier(opaqueColor, opaqueColorPlan.transitions[0])
     };
     list->ResourceBarrier(2, toCopy);
     list->CopyResource(opaqueColor, color);
     const D3D12_RESOURCE_BARRIER toWater[] = {
         ColorBarrier(color, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
-        ColorBarrier(opaqueColor, D3D12_RESOURCE_STATE_COPY_DEST, shaderRead),
+        OpaqueColorBarrier(opaqueColor, opaqueColorPlan.transitions[1]),
         ColorBarrier(depth, D3D12_RESOURCE_STATE_DEPTH_WRITE,
                      D3D12_RESOURCE_STATE_DEPTH_READ | shaderRead)
     };
