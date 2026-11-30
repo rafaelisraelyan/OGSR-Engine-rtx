@@ -9,8 +9,49 @@
 #elif defined(OGSR_OBJECT_GEOMETRY_MODULE)
 #include "GameDx12ObjectGeometry.h"
 #endif
+#ifdef OGSR_STATIC_SHADOW_GATE
+#include <atomic>
+
+namespace
+{
+std::atomic<uint32_t> maskReductions;
+std::atomic<uint32_t> foldedMasks;
+constexpr unsigned kShadowMxcsrBits = 0xe040u;
+
+class ScopedShadowMxcsr
+{
+public:
+    explicit ScopedShadowMxcsr(unsigned control) : m_original(_mm_getcsr())
+    {
+        _mm_setcsr((m_original & ~kShadowMxcsrBits) | control);
+    }
+
+    ~ScopedShadowMxcsr() { _mm_setcsr(m_original); }
+
+private:
+    unsigned m_original;
+};
+}
+
+namespace game_shadow12
+{
+uint32_t ObserveShadowPlaneMask(const ShadowCullPlane* planes, const float lo[3], const float hi[3],
+    uint32_t mask, bool verified)
+{
+    const auto result = ReduceShadowPlaneMask(planes, lo, hi, mask, verified);
+    maskReductions.fetch_add(1, std::memory_order_relaxed);
+    if (result == 0)
+        foldedMasks.fetch_add(1, std::memory_order_relaxed);
+    return result;
+}
+}
+#define ReduceShadowPlaneMask ObserveShadowPlaneMask
+#endif
 #ifdef OGSR_DYNAMIC_SHADOW_VIEW_MODULE
 #include "GameDx12ShadowViewPreparation.h"
+#endif
+#ifdef OGSR_STATIC_SHADOW_GATE
+#undef ReduceShadowPlaneMask
 #endif
 #include "gr/jobs/JobGroup.h"
 #include "gr/jobs/JobSystem.h"
@@ -143,6 +184,10 @@ struct GameDx12StaticScene12
     bool preparedViewReady = false;
     const char* preparationMode = nullptr;
     std::string preparationFailure;
+#ifdef OGSR_STATIC_SHADOW_GATE
+    unsigned shadowMxcsr = 0;
+    std::string workerFailure;
+#endif
 
     uint64_t LevelSession() const { return 11; }
     uint64_t LevelEpoch() const { return 22; }
@@ -203,8 +248,14 @@ struct GameDx12StaticScene12
         preparationFailure.clear();
         const auto cullStart = Clock::now();
         const bool cull = true;
+#ifdef OGSR_STATIC_SHADOW_GATE
+        const FrustumPlane inside{0, 0, 0, 1};
+        const FrustumPlane planes[6] = {{1, 0, 0, 0}, inside, inside, inside, inside, inside};
+        const FrustumPlane negative[6] = {{-1, 0, 0, 0}, inside, inside, inside, inside, inside};
+#else
         const FrustumPlane planes[6] = {{1, 0, 0, 0}};
         const FrustumPlane negative[6] = {{-1, 0, 0, 0}};
+#endif
         struct Pass
         {
             struct { uint32_t projection; } view;
@@ -222,7 +273,30 @@ struct GameDx12StaticScene12
             uint64_t grPrepJobs = 0, grPrepCompleted = 0;
         } stats{seed};
         std::string reason;
+#ifdef OGSR_STATIC_SHADOW_GATE
+        workerFailure.clear();
+        const ScopedShadowMxcsr ownerMxcsr(shadowMxcsr);
+        const auto runFixtureRanges = [&](uint32_t count, uint32_t grain, const gr::jobs::RangeCallback& callback,
+            GameDx12GRRangeStats12& rangeStats, std::string& workerReason)
+        {
+            const bool complete = GameDx12GR_RunRanges(count, grain, [&](uint32_t begin, uint32_t end, uint32_t worker)
+            {
+                const ScopedShadowMxcsr workerMxcsr(shadowMxcsr);
+                Check((_mm_getcsr() & kShadowMxcsrBits) == shadowMxcsr, "static fixture worker MXCSR");
+                callback(begin, end, worker);
+            }, rangeStats, workerReason);
+            if (!complete)
+                workerFailure = workerReason;
+            return complete;
+        };
+#define GameDx12GR_RunRanges runFixtureRanges
+#define ReduceShadowPlaneMask ObserveShadowPlaneMask
+#endif
 #include "packet-preparation.inc"
+#ifdef OGSR_STATIC_SHADOW_GATE
+#undef ReduceShadowPlaneMask
+#undef GameDx12GR_RunRanges
+#endif
         preparationMode = stats.grMode;
         if (shadowOnly && !usePrepared)
             return true;
@@ -549,6 +623,124 @@ void CheckDynamicShadows(const char* mode)
     }
 }
 #endif
+
+#ifdef OGSR_STATIC_SHADOW_GATE
+using ShadowNode = GameDx12StaticScene12::ShadowCasterNode;
+using ShadowTree = GameDx12StaticScene12::ShadowCasterTree;
+using StaticPackets = std::array<std::vector<uint32_t>, 2>;
+
+ShadowNode MakeShadowNode(float minimum, float maximum, uint32_t first, uint32_t count,
+    uint32_t left = 0, uint32_t right = 0)
+{
+    ShadowNode node;
+    node.minimum[0] = minimum;
+    node.maximum[0] = maximum;
+    node.first = first;
+    node.count = count;
+    node.left = left;
+    node.right = right;
+    return node;
+}
+
+void CheckStaticPackets(const GameDx12StaticScene12& scene)
+{
+    const StaticPackets positive{{{4, 3, 2}, {2, 4}}};
+    const StaticPackets negative{{{0, 2, 5}, {1, 2}}};
+    const StaticPackets empty{};
+    const auto& views = scene.m_preparedFrame.shadows;
+    Check(views.size() == 10, "static fixture projection range");
+    for (size_t projection = 0; projection < views.size(); ++projection)
+    {
+        const auto& expected = projection == 0 ? positive : (projection >= 8 ? negative : empty);
+        Check(views[projection].statics == expected, "static shadow projection membership, layout or DFS order");
+        for (size_t layout = 0; layout < expected.size(); ++layout)
+            for (const auto draw : views[projection].statics[layout])
+                std::printf("static packet %zu %zu %u\n", projection, layout, draw);
+    }
+}
+
+ShadowTree MakeDeepShadowTree(uint32_t depth)
+{
+    ShadowTree tree;
+    tree.draws = {0};
+    for (uint32_t node = 0; node < depth; ++node)
+        tree.nodes.push_back(MakeShadowNode(1, 1, 0, 0, depth + 1, node + 1));
+    tree.nodes.push_back(MakeShadowNode(1, 1, 0, 1));
+    tree.nodes.push_back(MakeShadowNode(1, 1, 0, 1));
+    return tree;
+}
+
+void CheckStaticShadows(const char* mode)
+{
+    GameDx12StaticScene12 scene;
+    scene.m_draws = {{{-2, 0, 0}}, {{-1, 0, 0}}, {{0, 0, 0}}, {{1, 0, 0}}, {{2, 0, 0}}, {{-3, 0, 0}}};
+    scene.m_shadowCasters[0] = {{4, 3, 0, 2, 5},
+        {MakeShadowNode(-3, 2, 0, 0, 1, 2), MakeShadowNode(1, 2, 0, 2),
+            MakeShadowNode(-3, 0, 0, 0, 3, 4), MakeShadowNode(-2, 0, 2, 2),
+            MakeShadowNode(-3, -3, 4, 1)}, false};
+    scene.m_shadowCasters[1] = {{1, 2, 4}, {MakeShadowNode(-1, 2, 0, 3)}, false};
+    const auto frame = MakeFrame(scene);
+    struct MaskCase { bool verified, seed; unsigned mxcsr; };
+    const std::array cases{
+        MaskCase{true, true, 0}, MaskCase{false, true, 0}, MaskCase{true, false, 0},
+        MaskCase{true, true, 0x8000}, MaskCase{true, true, 0x0040}, MaskCase{true, true, 0x2000}};
+    for (const auto& test : cases)
+    {
+        for (auto& tree : scene.m_shadowCasters)
+            tree.boundsVerified = test.verified;
+        scene.shadowMxcsr = test.mxcsr;
+        maskReductions = 0;
+        foldedMasks = 0;
+        Check(scene.Run(frame, test.seed, mode, true) && scene.preparedViewReady, "static preparation did not reach consumer");
+        const bool allowMask = test.verified && test.seed && test.mxcsr == 0;
+        Check(allowMask ? maskReductions > foldedMasks && foldedMasks > 0 : maskReductions == 0,
+            "static mask did not preserve verified bounds, folded/residual cases or executing-thread MXCSR");
+        std::printf("static mask %u %u %04x %u\n", static_cast<unsigned>(test.verified),
+            static_cast<unsigned>(test.seed), test.mxcsr, static_cast<unsigned>(allowMask));
+        CheckStaticPackets(scene);
+    }
+
+    scene.shadowMxcsr = 0;
+    scene.m_draws = {{{1, 0, 0}}};
+    scene.m_shadowCasters = {};
+    const auto faultFrame = MakeFrame(scene);
+    scene.m_shadowCasters[0] = MakeDeepShadowTree(32);
+    Check(scene.Run(faultFrame, true, mode, true) && scene.preparedViewReady, "depth 32 rejected");
+    Check(scene.m_preparedFrame.shadows[0].statics[0] == std::vector<uint32_t>(33, 0),
+        "depth 32 leaf and DFS prefixes");
+    std::puts("static depth 32 accepted");
+
+    if (std::strcmp(mode, "verify") != 0)
+        return;
+    const auto checkRejection = [&](const char* name, const char* reason, size_t prefix)
+    {
+        Check(!scene.Run(faultFrame, true, mode, true) && !scene.preparedViewReady &&
+            scene.preparationFailure == "GR native verify failed; no partial frame submitted" &&
+            scene.workerFailure == reason, "Verify did not preserve the static failure reason and abort");
+        Check(scene.m_preparedFrame.shadows[0].statics[0] == std::vector<uint32_t>(prefix, 0),
+            "fault fixture did not prepare the expected private prefix before aborting");
+        std::printf("static rejected %s: %s, prefix %zu unpublished\n", name, reason, prefix);
+    };
+
+    auto& tree = scene.m_shadowCasters[0];
+    const ShadowTree twoLeaves{{0, 0},
+        {MakeShadowNode(1, 1, 0, 0, 1, 2), MakeShadowNode(1, 1, 0, 1), MakeShadowNode(1, 1, 1, 1)}, true};
+    tree = twoLeaves;
+    tree.nodes[0].right = 99;
+    checkRejection("child", "invalid shadow BVH child", 1);
+    tree = twoLeaves;
+    tree.nodes[2].first = UINT32_MAX;
+    checkRejection("leaf-first", "invalid shadow BVH leaf", 1);
+    tree = twoLeaves;
+    tree.nodes[2].count = UINT32_MAX;
+    checkRejection("leaf-count", "invalid shadow BVH leaf", 1);
+    tree = twoLeaves;
+    tree.draws[1] = UINT32_MAX;
+    checkRejection("handle", "invalid static shadow handle", 1);
+    tree = MakeDeepShadowTree(33);
+    checkRejection("depth-33", "invalid shadow BVH child", 32);
+}
+#endif
 }
 
 int main(int argc, char** argv)
@@ -557,7 +749,11 @@ int main(int argc, char** argv)
     {
         Check(argc == 2 && _putenv_s("OGSR_DX12_GAME_GR", argv[1]) == 0 &&
             _putenv_s("OGSR_DX12_GAME_GR_GRAIN", "32") == 0, "configure fixture GR");
-#ifdef OGSR_DYNAMIC_SHADOW_GATE
+#if defined(OGSR_STATIC_SHADOW_GATE)
+        CheckStaticShadows(argv[1]);
+        g_j2aJobs.Shutdown();
+        std::puts("PASS native static shadow view parity");
+#elif defined(OGSR_DYNAMIC_SHADOW_GATE)
         CheckDynamicShadows(argv[1]);
         g_j2aJobs.Shutdown();
         std::puts("PASS native dynamic shadow view parity");

@@ -4795,42 +4795,8 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                         ZoneValue(projection);
                         const auto* frustum = pass.planes;
                         auto& view = prepared.shadows[projection];
-                        for (uint32_t layout = 0; layout < snapshot.casters.size(); ++layout)
-                        {
-                            const auto& tree = snapshot.casters[layout];
-                            if (tree.nodes.empty())
-                                continue;
-                            auto& indices = view.statics[layout];
-                            const auto visit = [&](const auto& self, uint32_t index, uint32_t depth, uint32_t mask) -> void
-                            {
-                                if (index >= tree.nodes.size() || depth > 32)
-                                    throw std::runtime_error("invalid shadow BVH child");
-                                const auto& node = tree.nodes[index];
-                                if (!BoxInside(frustum, node.minimum, node.maximum))
-                                    return;
-                                if (maskAllowed && tree.boundsVerified && mask)
-                                    mask = game_shadow12::ReduceShadowPlaneMask(frustum, node.minimum, node.maximum, mask, true);
-                                if (node.count == 0)
-                                {
-                                    self(self, node.left, depth + 1, mask);
-                                    self(self, node.right, depth + 1, mask);
-                                    return;
-                                }
-                                if (node.first > tree.draws.size() || node.count > tree.draws.size() - node.first)
-                                    throw std::runtime_error("invalid shadow BVH leaf");
-                                for (uint32_t offset = 0; offset < node.count; ++offset)
-                                {
-                                    const uint32_t drawIndex = tree.draws[node.first + offset];
-                                    if (drawIndex >= snapshot.draws.size())
-                                        throw std::runtime_error("invalid static shadow handle");
-                                    const auto& draw = snapshot.draws[drawIndex];
-                                    // При пересечении хотя бы одной плоскости остаётся исходный float-тест.
-                                    if (!mask || SphereInside(frustum, draw.center, draw.radius))
-                                        indices.push_back(drawIndex);
-                                }
-                            };
-                            visit(visit, 0, 0, 0x3f);
-                        }
+                        game_shadow12::PrepareStaticShadowView(frustum, snapshot.casters, snapshot.draws,
+                            maskAllowed, BoxInside, view.statics);
                         game_shadow12::PrepareDynamicShadowView(pass.dynamic, frustum, snapshot.objects, objectGeometry,
                             shadowObjectSeeds, maxSources, view.objects);
                     }

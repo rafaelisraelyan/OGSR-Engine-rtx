@@ -3,22 +3,26 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [Parameter(Mandatory)][string]$JobLibrary,
     [string]$IntermediateSource,
-    [ValidateSet('ObjectPackets', 'DynamicShadowView')][string]$Gate = 'ObjectPackets'
+    [ValidateSet('ObjectPackets', 'DynamicShadowView', 'StaticShadowView')][string]$Gate = 'ObjectPackets'
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $dynamicGate = $Gate -eq 'DynamicShadowView'
-$baseline = if ($dynamicGate) { 'b756848dd3b6e3961751d7729f05ad9a65e11efc' } else { 'a1a229dddaa78817fbdce5765cebbfd8b07bb062' }
-if (!$dynamicGate -and !$IntermediateSource) { throw 'ObjectPackets требует -IntermediateSource для ARCH-1c.' }
-if ($dynamicGate -and $IntermediateSource) { throw 'DynamicShadowView сравнивает ARCH-4c с Git baseline ARCH-4b.' }
+$staticGate = $Gate -eq 'StaticShadowView'
+$shadowGate = $dynamicGate -or $staticGate
+$arch4b = 'b756848dd3b6e3961751d7729f05ad9a65e11efc'
+$arch4c = '0c9583983e4602d4f6828bf1b37926a36a44cb0a'
+$baseline = if ($staticGate) { $arch4c } elseif ($dynamicGate) { $arch4b } else { 'a1a229dddaa78817fbdce5765cebbfd8b07bb062' }
+if (!$shadowGate -and !$IntermediateSource) { throw 'ObjectPackets требует -IntermediateSource для ARCH-1c.' }
+if ($shadowGate -and $IntermediateSource) { throw "$Gate использует фиксированный Git baseline без -IntermediateSource." }
 $git = (Get-Command git -CommandType Application | Select-Object -First 1).Source
 $engine = Join-Path $root 'ogsr_engine/xr_3da'
 $lf = [string][char]10
 
-function Get-BlobId([string]$Name) {
-    $id = & $git -C $root rev-parse --verify --end-of-options "${baseline}:ogsr_engine/xr_3da/$Name"
+function Get-BlobId([string]$Name, [string]$Snapshot = $baseline) {
+    $id = & $git -C $root rev-parse --verify --end-of-options "${Snapshot}:ogsr_engine/xr_3da/$Name"
     if ($LASTEXITCODE -ne 0 -or $id -cnotmatch '^[0-9a-f]{40}$') { throw "Не найден baseline blob для $Name." }
     $id
 }
@@ -29,8 +33,8 @@ function Get-Sha256([byte[]]$Bytes) {
     finally { $algorithm.Dispose() }
 }
 
-function Read-Blob([string]$Name) {
-    $id = Get-BlobId $Name
+function Read-Blob([string]$Name, [string]$Snapshot = $baseline) {
+    $id = Get-BlobId $Name $Snapshot
     $info = [Diagnostics.ProcessStartInfo]::new($git)
     $info.WorkingDirectory = $root
     $info.Arguments = "cat-file blob $id"
@@ -47,6 +51,7 @@ function Read-Blob([string]$Name) {
             Blob = $id
             Sha256 = Get-Sha256 $content
             Text = [Text.Encoding]::UTF8.GetString($content).Replace("`r`n", "`n")
+            Bytes = $content
         }
     } finally {
         $bytes.Dispose()
@@ -118,10 +123,10 @@ $candidatePacketsPath = Join-Path $engine 'GameDx12ObjectDrawPackets.h'
 $candidateViewPath = Join-Path $engine 'GameDx12ShadowViewPreparation.h'
 $helperPaths = @($candidateGeometryPath, $candidatePacketsPath)
 $inputPaths = @($scenePath, $typesPath) + $helperPaths
-if ($dynamicGate) {
+if ($staticGate) {
     $inputPaths += $candidateViewPath
     $helperPaths += $candidateViewPath
-} else {
+} elseif (!$shadowGate) {
     $intermediatePath = (Resolve-Path -LiteralPath $IntermediateSource).Path
     $inputPaths += $intermediatePath
 }
@@ -137,31 +142,50 @@ foreach ($path in $helperPaths) {
 }
 $candidateScene = $workingSources[$scenePath]
 $candidateTypes = $workingSources[$typesPath]
-if ($dynamicGate) {
+if ($shadowGate) {
+    if ($dynamicGate) {
+        $candidateScene = Read-Blob 'GameDx12StaticScene.cpp' $arch4c
+        $candidateTypes = Read-Blob 'GameDx12StaticScene.h' $arch4c
+    }
     foreach ($path in $typesPath, $candidateGeometryPath, $candidatePacketsPath) {
         if ($workingSources[$path].Blob -cne (Get-BlobId (Split-Path -Leaf $path))) {
-            throw "ARCH-4c изменил общий вход baseline: $path."
+            throw "$Gate обнаружил изменение общей зависимости baseline: $path."
         }
     }
     $verifyStart = '            if (grMode == renderprep12::Mode::Verify)'
     $verifyEnd = '                stats.grMode = "static-verify";'
-    $legacyStart = '        if (part != ShadowDrawPart::Static && dynamic && validExtras && pipelines.aux)'
+    $legacyStart = '        if (part != ShadowDrawPart::Dynamic)'
     $legacyEnd = '        if (projection < sunDetails.size()'
-    foreach ($markers in @(@($verifyStart, $verifyEnd), @($legacyStart, $legacyEnd))) {
+    $legacyStaticStart = '    const auto visitLegacyCasters = '
+    $legacyStaticEnd = '    auto& prepared = m_preparedFrame;'
+    foreach ($markers in @(@($verifyStart, $verifyEnd), @($legacyStart, $legacyEnd),
+                          @($legacyStaticStart, $legacyStaticEnd))) {
         $reference = Extract $baseScene.Text $markers[0] $markers[1]
         if ((Extract $candidateScene.Text $markers[0] $markers[1]) -cne $reference) {
-            throw "ARCH-4c изменил независимый путь: $($markers[0])."
+            throw "$Gate изменил независимый путь: $($markers[0])."
         }
         "SOURCE independent $($markers[0].Trim()) $(Get-Sha256 ([Text.Encoding]::UTF8.GetBytes($reference)))"
     }
-    $shadowDefines = @('/DOGSR_OBJECT_PACKET_MODULE', '/DOGSR_DYNAMIC_SHADOW_GATE')
-    $variants = [ordered]@{
-        baseline = @{Define=$shadowDefines; Scene=$baseScene; Types=$baseTypes;
-            Includes=@($candidateGeometryPath, $candidatePacketsPath)}
-        candidate = @{Define=($shadowDefines + '/DOGSR_DYNAMIC_SHADOW_VIEW_MODULE'); Scene=$candidateScene;
-            Types=$candidateTypes; Includes=$helperPaths}
+    $viewDefines = @('/DOGSR_OBJECT_PACKET_MODULE', '/DOGSR_DYNAMIC_SHADOW_VIEW_MODULE')
+    $archiveView = Read-Blob 'GameDx12ShadowViewPreparation.h' $arch4c
+    if ($staticGate) {
+        $defines = $viewDefines + '/DOGSR_STATIC_SHADOW_GATE'
+        $variants = [ordered]@{
+            baseline = @{Define=$defines; Scene=$baseScene; Types=$baseTypes;
+                Includes=@($candidateGeometryPath, $candidatePacketsPath); ArchivedView=$archiveView}
+            candidate = @{Define=$defines; Scene=$candidateScene; Types=$candidateTypes; Includes=$helperPaths}
+        }
+        $passMarker = 'PASS native static shadow view parity'
+    } else {
+        $defines = @('/DOGSR_OBJECT_PACKET_MODULE', '/DOGSR_DYNAMIC_SHADOW_GATE')
+        $variants = [ordered]@{
+            baseline = @{Define=$defines; Scene=$baseScene; Types=$baseTypes;
+                Includes=@($candidateGeometryPath, $candidatePacketsPath)}
+            candidate = @{Define=($viewDefines + '/DOGSR_DYNAMIC_SHADOW_GATE'); Scene=$candidateScene;
+                Types=$candidateTypes; Includes=$helperPaths; ArchivedView=$archiveView}
+        }
+        $passMarker = 'PASS native dynamic shadow view parity'
     }
-    $passMarker = 'PASS native dynamic shadow view parity'
 } else {
     $variants = [ordered]@{
         baseline = @{Define=$null; Scene=$baseScene; Types=$baseTypes; Includes=@()}
@@ -224,7 +248,8 @@ function Confirm-ProcessBudget([string]$Stage, [long]$ForecastBytes) {
     }
 }
 
-$expected = $null
+$expected = @{}
+$expectedPositive = $null
 foreach ($variant in $variants.GetEnumerator()) {
     $directory = New-Item -ItemType Directory -Path (Join-Path $out.FullName $variant.Key)
     $scene = $variant.Value.Scene
@@ -232,6 +257,14 @@ foreach ($variant in $variants.GetEnumerator()) {
     "SOURCE $($variant.Key) GameDx12StaticScene.cpp $($scene.Blob) $($scene.Sha256)"
     "SOURCE $($variant.Key) GameDx12StaticScene.h $($types.Blob) $($types.Sha256)"
     $generated = [ordered]@{}
+    if ($variant.Value.ArchivedView) {
+        $name = 'GameDx12ShadowViewPreparation.h'
+        $archive = $variant.Value.ArchivedView
+        $path = Join-Path $directory.FullName $name
+        [IO.File]::WriteAllBytes($path, $archive.Bytes)
+        $generated[$path] = $archive.Sha256
+        "SOURCE $($variant.Key) $name $($archive.Blob) $($archive.Sha256)"
+    }
     $snippets = Extract-Variant $scene.Text $types.Text
     foreach ($item in $snippets.GetEnumerator()) {
         $path = Join-Path $directory.FullName $item.Key
@@ -244,8 +277,8 @@ foreach ($variant in $variants.GetEnumerator()) {
         "SNIPPET $($variant.Key) $($item.Key) $($generated[$path])"
     }
     $flags = @('/nologo','/EHsc','/std:c++20','/utf-8','/MT','/O2','/DNOMINMAX',
-        '/DOGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE', "/I$engine", "/I$math", "/I$gr/include", "/I$dx", "/I$($directory.FullName)")
-    if ($dynamicGate) { $flags += '/fp:fast' }
+        '/DOGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE', "/I$($directory.FullName)", "/I$engine", "/I$math", "/I$gr/include", "/I$dx")
+    if ($shadowGate) { $flags += '/fp:fast' }
     if ($variant.Value.Define) { $flags += $variant.Value.Define }
     Confirm-ProcessBudget "$($variant.Key)/cl" 8MB
     Push-Location -LiteralPath $directory.FullName
@@ -263,7 +296,7 @@ foreach ($variant in $variants.GetEnumerator()) {
                 throw "MSVC не подтвердил физический include $physical."
             }
         }
-        foreach ($path in $helperPaths) {
+        foreach ($path in (@($candidateGeometryPath, $candidatePacketsPath, $candidateViewPath) | Where-Object { Test-Path -LiteralPath $_ })) {
             if ($path -notin $variant.Value.Includes -and
                 $includeTrace.Contains((Resolve-Path -LiteralPath $path).Path, [StringComparison]::OrdinalIgnoreCase)) {
                 throw "Вариант $($variant.Key) использует посторонний resolver/packet header: $path."
@@ -284,8 +317,14 @@ foreach ($variant in $variants.GetEnumerator()) {
                 throw "Прогон $($variant.Key)/$mode завершился с кодом $exitCode."
             }
             $packets = $lines -join "`n"
-            if ($null -eq $expected) { $expected = $packets }
-            if ($packets -cne $expected) { throw "Изменился порядок или состав пакетов $($variant.Key)/$mode." }
+            $key = if ($staticGate) { $mode } else { 'any' }
+            if (!$expected.ContainsKey($key)) { $expected[$key] = $packets }
+            if ($packets -cne $expected[$key]) { throw "Изменился порядок или состав пакетов $($variant.Key)/$mode." }
+            if ($staticGate) {
+                $positive = ($lines | Where-Object { !$_.StartsWith('static rejected ', [StringComparison]::Ordinal) }) -join "`n"
+                if ($null -eq $expectedPositive) { $expectedPositive = $positive }
+                if ($positive -cne $expectedPositive) { throw "Изменились принятые пакеты $($variant.Key)/$mode." }
+            }
             "PASS $($variant.Key)/$mode"
         }
     } finally { Pop-Location }
