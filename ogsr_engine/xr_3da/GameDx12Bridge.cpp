@@ -5,6 +5,8 @@
 #include "GameDx12BridgeQuarantine.h"
 #include "GameDx12LevelGeometry.h"
 #include "GameDx12NativeFrame.h"
+#include "GameDx12SolarProbeControl.h"
+#include "GameDx12SolarState.h"
 #include "GameDx12FourVisual.h"
 #include "GameDx12OffscreenPass.h"
 #include "GameDx12J2ABatch.h"
@@ -244,6 +246,16 @@ struct BridgeStateData
         std::string reason;
         bool captureOk = false;
     } pendingNative;
+    gamesolar12::PhaseClock solarClock;
+    struct
+    {
+        gamesolar12::ProbeControl capture;
+        std::chrono::steady_clock::time_point start{};
+        gamelight12::Vec3 direction{};
+        uint64_t fixedSession = 0;
+        const char* waitReason = nullptr;
+        bool announced = false;
+    } solarControl;
     uint64_t prePolicyStorageDenied = 0;
     uint64_t prePolicyRetrievalHidden = 0;
     uint32_t width = 0;
@@ -310,6 +322,30 @@ bool RuntimeRequested()
         }
     }
     return state.runtimeRequested;
+}
+
+void ReportSolarWait(BridgeStateData& state, const char* reason)
+{
+    auto& solar = state.solarControl;
+    using gamesolar12::ProbePhase;
+    if (solar.capture.phase != ProbePhase::Queued && solar.capture.phase != ProbePhase::Capturing)
+        return;
+    if (solar.waitReason && std::strcmp(solar.waitReason, reason) == 0)
+        return;
+    solar.waitReason = reason;
+    Msg("ph_dx12_solar_control: status=waiting reason=%s remaining=%u", reason, solar.capture.remaining);
+}
+
+void InterruptSolarProbe(BridgeStateData& state, const char* reason, bool discardQueued = false)
+{
+    auto& solar = state.solarControl;
+    const uint32_t remaining = solar.capture.remaining;
+    if (solar.capture.Interrupt(discardQueued))
+    {
+        solar.waitReason = nullptr;
+        solar.fixedSession = 0;
+        Msg("ph_dx12_solar_control: status=interrupted reason=%s remaining=%u", reason, remaining);
+    }
 }
 
 bool MatrixBitsRequested()
@@ -2118,9 +2154,15 @@ void CaptureLocalLights(BridgeStateData& state, const DirectX::XMFLOAT4X4& viewP
         snapshot.localShadowCandidateCount += light.castsShadow ? 1u : 0u;
 }
 
+const gamesolar12::RateOption& SolarRate()
+{
+    static const auto rate = gamesolar12::ParseRate(Core.Params);
+    return rate;
+}
+
 gamelight12::FrameSnapshot CaptureLighting(BridgeStateData& state,
                                            const DirectX::XMFLOAT4X4& viewProjection,
-                                           const float position[3])
+                                            const float position[3], gamesolar12::FrameState& solarState)
 {
     gamelight12::FrameSnapshot snapshot{};
     snapshot.levelSession = state.levelSession;
@@ -2134,7 +2176,8 @@ gamelight12::FrameSnapshot CaptureLighting(BridgeStateData& state,
         return snapshot;
     }
 
-    const CEnvDescriptorMixer* env = g_pGamePersistent->Environment().CurrentEnv;
+    const auto& environment = g_pGamePersistent->Environment();
+    const CEnvDescriptorMixer* env = environment.CurrentEnv;
     if (!env || !FiniteVector(env->ambient) || !std::isfinite(ps_r2_sun_lumscale_amb))
     {
         CaptureLocalLights(state, viewProjection, position, snapshot);
@@ -2158,7 +2201,7 @@ gamelight12::FrameSnapshot CaptureLighting(BridgeStateData& state,
     static const bool hemi = LightingFlag("OGSR_DX12_GAME_HEMI");
     if (hemi && std::isfinite(ps_r2_sun_lumscale_hemi))
     {
-        const bool cop = g_pGamePersistent->Environment().USED_COP_WEATHER;
+        const bool cop = environment.USED_COP_WEATHER;
         const float scale = 2.0f * (std::max)(0.0f, ps_r2_sun_lumscale_hemi);
         const auto tint = [scale](float value)
         {
@@ -2178,18 +2221,41 @@ gamelight12::FrameSnapshot CaptureLighting(BridgeStateData& state,
     static const bool sun = LightingFlag("OGSR_DX12_GAME_SUN");
     static const bool local = LightingFlag("OGSR_DX12_GAME_LOCAL_LIGHTS");
     static const bool shadows = LightingFlag("OGSR_DX12_GAME_SHADOWS");
+    const auto& clock = environment.GetRenderSunClock();
+    const auto phase = state.solarClock.Capture(state.levelSession, clock, SolarRate().value);
+    const auto& control = state.solarControl;
+    const auto* fixed = control.fixedSession != 0 && control.fixedSession == state.levelSession ? &control.direction : nullptr;
     const auto& direction = env->sun_dir;
     const auto& color = env->sun_color;
+    solarState = gamesolar12::CaptureState(phase, clock, environment.sun_hp,
+        {{direction.x, direction.y, direction.z}, {color.x, color.y, color.z}}, fixed);
+    const auto& sunColor = solarState.color;
     snapshot.enabled = true;
-    snapshot.sunEnabled = sun && ps_r2_ls_flags.test(R2FLAG_SUN) && direction.y < 0.0f &&
-        gamelight12::NormalizeDirection(direction.x, direction.y, direction.z, snapshot.sunDirection) &&
-        gamelight12::DecodeLightColor(color.x * ps_r2_sun_lumscale, color.y * ps_r2_sun_lumscale,
-                                      color.z * ps_r2_sun_lumscale, snapshot.sunColor) &&
+    snapshot.sunDirection = solarState.effectiveDirection;
+    snapshot.sunEnabled = sun && ps_r2_ls_flags.test(R2FLAG_SUN) && solarState.directionValid &&
+        gamelight12::DecodeLightColor(sunColor.x * ps_r2_sun_lumscale, sunColor.y * ps_r2_sun_lumscale,
+                                      sunColor.z * ps_r2_sun_lumscale, snapshot.sunColor) &&
         (std::max)({snapshot.sunColor.x, snapshot.sunColor.y, snapshot.sunColor.z}) > 0.0f;
     snapshot.localEnabled = local && !ps_r2_ls_flags_ext.test(R2FLAGEXT_DISABLE_LIGHT);
     snapshot.shadowsEnabled = shadows && snapshot.sunEnabled;
     CaptureLocalLights(state, viewProjection, position, snapshot);
     return snapshot;
+}
+
+void LogSolarState(uint64_t frame, uint64_t session, const gamesolar12::FrameState& solar)
+{
+    const auto& rate = SolarRate();
+    const auto& live = solar.liveDirection;
+    const auto& effective = solar.effectiveDirection;
+    Msg("ph_dx12_solar_state: frame=%llu session=%llu mode=%s source_s=%.3f effective_s=%.6f "
+        "rate=%.2f requested_rate=%.2f invalid_rate=%d reset=%s live=(%.9g,%.9g,%.9g) "
+        "effective=(%.9g,%.9g,%.9g) azimuth_deg=%.6f effective_altitude_deg=%.6f geometric_altitude_deg=%.6f "
+        "geometry_valid=%d direction_valid=%d weather_direction_override=%d",
+        static_cast<unsigned long long>(frame), static_cast<unsigned long long>(session), gamesolar12::ModeName(solar.mode),
+        solar.phase.sourceSeconds, solar.phase.effectiveSeconds, solar.phase.rate, rate.value, rate.invalid,
+        solar.phase.reset ? solar.phase.reset : "none", live.x, live.y, live.z, effective.x, effective.y, effective.z,
+        gamesolar12::Azimuth(effective), gamesolar12::Altitude(effective), solar.geometricAltitude,
+        solar.geometryValid, solar.directionValid, solar.weatherDirectionOverride);
 }
 
 // Diagnostic F4.4-A1 only. Do not advance simulation or submit GPU work.
@@ -2416,7 +2482,10 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
         return false;
     state.pendingNative = {};
     if (state.nativeFailed || (state.staticSceneRequested && !state.staticSceneBound))
+    {
+        ReportSolarWait(state, state.nativeFailed ? "native_scene_failed" : "static_scene_unbound");
         return false;
+    }
     const GameDx12NativeFrame12::Owner owner{
         *state.device.Get(), *state.queue.Get(), *state.fence.Get(),
         state.fenceEvent, state.fenceValue};
@@ -2434,6 +2503,7 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
     pending.begin = FrameClock::now();
     if (pending.beginHr == S_FALSE)
     {
+        ReportSolarWait(state, "viewport_unavailable");
         ogsr_telemetry::NativeFrameSample skipped;
         skipped.active = true;
         skipped.session = state.levelSession;
@@ -2479,16 +2549,62 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
                 state.device.Get(), state.queue.Get(), state.fence.Get(), state.fenceEvent,
                 state.allocator.Get(), state.list.Get(), &state.fenceValue};
             const auto captureStart = state.native.Measuring() ? FrameClock::now() : FrameClock::time_point{};
-            pending.lighting = CaptureLighting(state, pending.viewProjection, pending.position);
+            gamesolar12::FrameState solarState;
+            pending.lighting = CaptureLighting(state, pending.viewProjection, pending.position, solarState);
             if (state.native.Measuring())
                 pending.lightCaptureMs = elapsed(captureStart, FrameClock::now());
+            const auto& solar = GameDx12NativeFrame12::SolarProbeOptions();
+            auto& control = state.solarControl;
+            const bool validSun = pending.gameplayEligible && pending.lighting.sunEnabled;
+            const bool waitForSolarDirection = solar.fixed && solarState.weatherDirectionOverride;
+            if (solar.fixed && !solar.frames && control.fixedSession != pending.session && validSun && !waitForSolarDirection)
+            {
+                control.fixedSession = pending.session;
+                control.direction = pending.lighting.sunDirection;
+                Msg("ph_dx12_solar_control: status=fixed_only frame=%llu",
+                    static_cast<unsigned long long>(pending.lighting.frame));
+            }
             if (!pending.flyCamera)
                 CaptureNativeParticleDiagnostics(state.levelSession, state.captureEpoch);
             pending.water = CaptureWater();
             pending.captureOk = state.gameVisuals.Prepare(*g_pGameLevel, pending.position, state.staticScene, upload, pending.reason);
             if (pending.captureOk)
+            {
                 pending.sun = state.staticScene.CaptureSunFrame(pending.recording, pending.viewProjection,
                     pending.position, pending.lighting, state.gameVisuals.ShadowDetailSource());
+                const char* waitReason = menu ? "main_menu" : paused ? "paused" :
+                    pending.flyCamera ? "fly_camera" : !pending.gameplayEligible ? "gameplay_ineligible" :
+                    Console && Console->bVisible ? "console_open" : waitForSolarDirection ? "weather_direction_override" :
+                    !pending.lighting.sunEnabled ? "sun_disabled" :
+                    !pending.sun.plan.count ? "no_sun_plan" : nullptr;
+                if (waitReason)
+                    ReportSolarWait(state, waitReason);
+                if (control.capture.Start(waitReason, solar.frames))
+                {
+                    control.start = FrameClock::now();
+                    control.waitReason = nullptr;
+                    if (solar.fixed)
+                    {
+                        control.fixedSession = pending.session;
+                        control.direction = pending.lighting.sunDirection;
+                    }
+                    const auto& direction = pending.lighting.sunDirection;
+                    Msg("ph_dx12_solar_control: status=armed frame=%llu mode=%s budget=%u direction=(%.9g,%.9g,%.9g)",
+                        static_cast<unsigned long long>(pending.lighting.frame), solar.fixed ? "fixed" : "moving",
+                        control.capture.remaining, direction.x, direction.y, direction.z);
+                }
+                if (!waitReason && control.capture.phase == gamesolar12::ProbePhase::Capturing)
+                {
+                    pending.sun.solarProbe = true;
+                    pending.sun.fixedDirection = solar.fixed;
+                    pending.sun.liveDirection = solarState.liveDirection;
+                    pending.sun.solarMillis = elapsed(control.start, FrameClock::now());
+                }
+            }
+            else
+                ReportSolarWait(state, "scene_prepare_failed");
+            if (solarState.phase.reset || pending.sun.solarProbe)
+                LogSolarState(pending.lighting.frame, pending.session, solarState);
             if (state.native.Measuring())
             {
                 pending.prepareMs = elapsed(pending.begin, FrameClock::now());
@@ -2518,6 +2634,7 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
         {
             pending.captureOk = false;
             pending.reason = "exception preparing the scene frame";
+            ReportSolarWait(state, "scene_prepare_exception");
         }
     }
     else if (SUCCEEDED(pending.beginHr) && !state.staticSceneRequested && state.m23Bound && state.m23.IsLoaded() &&
@@ -2669,6 +2786,22 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
     const bool diagnostic = hr == S_OK && pending.m23Valid && draws != 0;
     if (gameplay)
         ++state.nativeScenePresents;
+    if (pending.sun.solarProbe)
+    {
+        auto& solar = state.solarControl;
+        if (gameplay)
+            solar.waitReason = nullptr;
+        else
+            ReportSolarWait(state, "present_not_accepted");
+        if (solar.capture.Sample(gameplay))
+        {
+            solar.fixedSession = 0;
+            Msg("ph_dx12_solar_control: status=completed mode=%s presents=%u frame=%llu present=%llu",
+                pending.sun.fixedDirection ? "fixed" : "moving",
+                GameDx12NativeFrame12::SolarProbeOptions().frames,
+                static_cast<unsigned long long>(pending.gameFrame), static_cast<unsigned long long>(count));
+        }
+    }
     if (diagnostic)
         ++state.nativeDiagnosticPresents;
 
@@ -2726,6 +2859,7 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
     if (FAILED(hr))
     {
         state.nativeFailed = true;
+        InterruptSolarProbe(state, "native_frame_failed", true);
         Msg("ph_dx12_native: frame blocked hr=0x%08X reason='%s'; restart to select R4",
             static_cast<unsigned>(hr), reason.c_str());
         if (state.native.CompletionUnknown() || state.staticScene.GpuCompletionUnknown())
@@ -4074,6 +4208,8 @@ void GameDx12Bridge_OnLevelTeardown()
     BridgeStateData& state = State();
     if (!state.levelActive)
         return;
+    InterruptSolarProbe(state, "level_teardown");
+    state.solarControl.fixedSession = 0;
     if (state.nativeRequested && !DrainNative(state, "native_level_teardown"))
         return;
     state.levelActive = false;
@@ -4117,15 +4253,37 @@ static void GameDx12Bridge_RunLegacyOrCapture(bool splitNative, bool& nativePrep
     if (!EnsureOwnerThread("frame"))
         return;
     BridgeStateData& state = State();
+    auto& solar = state.solarControl;
+    if (state.nativeRequested && !solar.announced)
+    {
+        solar.announced = true;
+        const auto& options = GameDx12NativeFrame12::SolarProbeOptions();
+        if (options.frames)
+            Msg("ph_dx12_solar_control: status=ready mode=%s budget=%u hotkey=ctrl_f10 console=dx12_solar_probe",
+                options.fixed ? "fixed" : "moving", options.frames);
+    }
     if (state.state != BridgeState::Ready || !state.levelActive)
+    {
+        ReportSolarWait(state, !state.levelActive ? "level_not_active" : "native_not_ready");
         return;
+    }
     if (!Device.b_is_Ready || !Device.b_is_Active ||
         Device.dwPrecacheFrame != 0 || !g_loading_events.empty())
+    {
+        ReportSolarWait(state, !Device.b_is_Ready ? "device_not_ready" :
+            !Device.b_is_Active ? "window_inactive" : "level_loading");
         return;
+    }
     if (!g_pGameLevel || !g_pGameLevel->bReady)
+    {
+        ReportSolarWait(state, "level_not_ready");
         return;
+    }
     if (Device.dwWidth == 0 || Device.dwHeight == 0)
+    {
+        ReportSolarWait(state, "viewport_unavailable");
         return;
+    }
     if (state.nativeRequested && !state.nativeGameplayStarted)
     {
         state.nativeGameplayStarted = true;
@@ -4534,6 +4692,52 @@ static void GameDx12Bridge_RunLegacyOrCapture(bool splitNative, bool& nativePrep
     }
 }
 
+bool GameDx12Bridge_RequestSolarProbe(bool hotkey)
+{
+    const char* source = hotkey ? "hotkey" : "console";
+    const auto reject = [source](const char* reason)
+    {
+        Msg("ph_dx12_solar_control: status=rejected source=%s reason=%s", source, reason);
+    };
+    if (!GameDx12Bridge_NativeRequested(Core.Params))
+    {
+        if (!hotkey)
+            reject("native_dx12_required");
+        return false;
+    }
+    const auto& options = GameDx12NativeFrame12::SolarProbeOptions();
+    if (!options.frames)
+    {
+        if (!hotkey)
+            reject("probe_disabled");
+        return false;
+    }
+    if (!EnsureOwnerThread("solar_probe_request"))
+    {
+        reject("wrong_thread");
+        return false;
+    }
+    auto& state = State();
+    if (state.nativeFailed || state.state == BridgeState::Disabled ||
+        state.state == BridgeState::ShuttingDown || state.state == BridgeState::Shutdown)
+    {
+        reject("native_unavailable");
+        return false;
+    }
+    auto& solar = state.solarControl;
+    if (!solar.capture.Request())
+    {
+        using gamesolar12::ProbePhase;
+        reject(solar.capture.phase == ProbePhase::Queued ? "already_queued" :
+            solar.capture.phase == ProbePhase::Capturing ? "already_capturing" : "already_completed");
+        return false;
+    }
+    solar.waitReason = nullptr;
+    Msg("ph_dx12_solar_control: status=queued source=%s mode=%s budget=%u frame=%u",
+        source, options.fixed ? "fixed" : "moving", options.frames, Device.dwFrame);
+    return true;
+}
+
 bool GameDx12Bridge_BeginFrameCapture()
 {
     bool nativePrepared = false;
@@ -4758,6 +4962,7 @@ void GameDx12Bridge_OnDeviceReset(uint32_t width, uint32_t height)
     BridgeStateData& state = State();
     if (state.state != BridgeState::Ready)
         return;
+    InterruptSolarProbe(state, "device_reset");
     if (state.nativeRequested && !DrainNative(state, "native_reset"))
         return;
     state.width = width;
@@ -4809,6 +5014,7 @@ void GameDx12Bridge_Shutdown()
     if (state.state == BridgeState::ShuttingDown ||
         state.state == BridgeState::Shutdown)
         return;
+    InterruptSolarProbe(state, "shutdown", true);
     if (state.state == BridgeState::Uninitialized)
     {
         state.state = BridgeState::Shutdown;

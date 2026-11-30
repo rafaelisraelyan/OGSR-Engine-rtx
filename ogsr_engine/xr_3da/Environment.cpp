@@ -196,7 +196,11 @@ float CEnvironment::TimeWeight(float val, float min_t, float max_t)
     return weight;
 }
 
-void CEnvironment::ChangeGameTime(float game_time) { fGameTime = NormalizeTime(fGameTime + game_time); };
+void CEnvironment::ChangeGameTime(float game_time)
+{
+    fGameTime = NormalizeTime(fGameTime + game_time);
+    levelSunClock.levelClock = false;
+}
 
 void CEnvironment::SetGameTime(float game_time, float time_factor)
 {
@@ -205,6 +209,23 @@ void CEnvironment::SetGameTime(float game_time, float time_factor)
 
     fGameTime = game_time;
     fTimeFactor = time_factor;
+    levelSunClock.levelClock = false;
+}
+
+void CEnvironment::SetGameTimeFromLevel(u64 milliseconds, float time_factor)
+{
+    SetGameTime(float(milliseconds % envsun::DayMilliseconds) / 1000.f, time_factor);
+    levelSunClock.gameMilliseconds = milliseconds;
+    levelSunClock.deviceMilliseconds = Device.dwTimeGlobal;
+    levelSunClock.gameRate = time_factor;
+    levelSunClock.levelClock = true;
+}
+
+void CEnvironment::NotifySolarSaveLoad() noexcept
+{
+    levelSunClock.levelClock = false;
+    renderSunClock.levelClock = false;
+    renderSunClock.saveGeneration = ++levelSunClock.saveGeneration;
 }
 
 float CEnvironment::NormalizeTime(float tm)
@@ -477,6 +498,8 @@ void CEnvironment::lerp(float& current_weight)
     CurrentEnv->lerp(this, *Current[0], *Current[1], current_weight, EM, mpower);
 }
 
+extern bool editor_override_sun_position;
+
 void CEnvironment::OnFrame()
 {
     if (!g_pGameLevel)
@@ -504,6 +527,13 @@ void CEnvironment::OnFrame()
     else if (dyn_sun)
         calculate_dynamic_sun_dir();
 
+    // Время именно того погодного дескриптора, который читает рендерер.
+    renderSunClock = levelSunClock;
+    renderSunClock.seconds = fGameTime;
+    renderSunClock.mode = m_static_sun_movement
+        ? (editor_override_sun_position ? envsun::Mode::Editor : envsun::Mode::Hourly)
+        : (dyn_sun ? envsun::Mode::Dynamic : envsun::Mode::Descriptor);
+
     PerlinNoise1D->SetFrequency(wind_gust_factor * MAX_NOISE_FREQ);
     wind_strength_factor = clampr(PerlinNoise1D->GetContinious(Device.fTimeGlobal) + 0.5f, 0.f, 1.f);
 
@@ -511,21 +541,20 @@ void CEnvironment::OnFrame()
     eff_LensFlare->OnFrame(l_id);
 
     shared_str t_id = (current_weight < 0.5f) ? Current[0]->tb_id : Current[1]->tb_id;
-    eff_Thunderbolt->OnFrame(t_id, CurrentEnv->bolt_period, CurrentEnv->bolt_duration);
+    renderSunClock.weatherDirectionOverride = eff_Thunderbolt->OnFrame(t_id, CurrentEnv->bolt_period, CurrentEnv->bolt_duration);
 
     eff_Rain->OnFrame();
 
     m_pRender->OnFrame(*this);
 }
 
-extern bool editor_override_sun_position;
-
 void CEnvironment::calculate_config_sun_dir() const
 {
     if (editor_override_sun_position)
         return;
 
-    const float current_time = fGameTime / (DAY_LENGTH / 24);
+    // Округление миллисекунд в float может дать ровно 24:00.
+    const float current_time = static_cast<float>(envsun::WrapDay(fGameTime) / (DAY_LENGTH / 24));
     const int weather_time = iFloor(current_time);
     const float s_weight = current_time - weather_time;
 
@@ -561,11 +590,7 @@ void CEnvironment::calculate_dynamic_sun_dir() const
 
     g = deg2rad(g);
 
-    //	Declination
-    float D = 0.396372f - 22.91327f * _cos(g) + 4.02543f * _sin(g) - 0.387205f * _cos(2 * g) + 0.051967f * _sin(2 * g) - 0.154527f * _cos(3 * g) + 0.084798f * _sin(3 * g);
-
-    //	Now calculate the time correction for solar angle:
-    float TC = 0.004297f + 0.107029f * _cos(g) - 1.837877f * _sin(g) - 0.837378f * _cos(2 * g) - 2.340475f * _sin(2 * g);
+    const auto [D, TC] = envsun::LegacyOrbit(g);
 
     //	IN degrees
     float Longitude = -30.4f;

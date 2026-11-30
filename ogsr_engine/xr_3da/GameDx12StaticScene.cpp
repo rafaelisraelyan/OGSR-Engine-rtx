@@ -164,6 +164,15 @@ constexpr uint32_t kObjectSkyHemi = 8192u;
 constexpr uint32_t kDetailMaterial = 16384u;
 constexpr uint32_t kTreeMaterial = 32768u;
 constexpr uint32_t kSkinnedMaterial = 65536u;
+constexpr uint32_t kSolarProbeObjectMaterial = 131072u;
+
+void LogSolarMatrix(uint64_t frame, uint32_t slice, const char* kind, uint32_t id, std::span<const float, 16> m)
+{
+    Msg("ph_dx12_solar_matrix: frame=%llu slice=%u kind=%s id=%u "
+        "matrix=(%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g)",
+        static_cast<unsigned long long>(frame), slice, kind, id, m[0], m[1], m[2], m[3],
+        m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], m[12], m[13], m[14], m[15]);
+}
 constexpr float kSunShadowRadius = 48.0f;
 // Центр ближней области приёмников в 20 м перед камерой. Глубина сохраняет
 // запас для удалённых от камеры, но расположенных выше по свету caster'ов.
@@ -739,7 +748,7 @@ gamepso12::ShaderConfig SceneShaderConfig(bool pageTable)
 
 bool CompileShader(std::string_view source, const char* entryPoint,
                    const char* target, ID3D10Blob** outBlob,
-                   std::string& reason, bool pageTable = false)
+                   std::string& reason, bool pageTable = false, bool solarProbe = false)
 {
     ComPtr<ID3D10Blob> error;
     const auto config = SceneShaderConfig(pageTable);
@@ -748,6 +757,7 @@ bool CompileShader(std::string_view source, const char* entryPoint,
     const auto localRadius = std::to_string(config.localRadius);
     const D3D_SHADER_MACRO definitions[] = {{"LEGACY_DIAGNOSTIC_LIGHT_SCALE", maxLocalLights.c_str()},
         {"OGSR_DX12_CONTINUOUS_SUN", sunRadius.c_str()}, {"OGSR_DX12_CONTINUOUS_LOCAL", localRadius.c_str()},
+        {"OGSR_DX12_SOLAR_PROBE", solarProbe ? "1" : "0"},
         {pageTable ? "OGSR_DX12_SHADOW_PAGE_TABLE" : nullptr, pageTable ? "1" : nullptr}, {nullptr, nullptr}};
     std::string shader(kFrameShaderConstants);
     shader += source;
@@ -1780,7 +1790,42 @@ float3 TerrainAlbedo(float3 baseLinear, float2 uv, float3 world)
 }
 
 )"
-R"(float4 main(PSInput input, bool frontFace : SV_IsFrontFace) : SV_Target
+R"(
+#if OGSR_DX12_SOLAR_PROBE
+RasterizerOrderedByteAddressBuffer SolarProbe : register(u1);
+cbuffer SolarProbeCB : register(b8) { uint2 SolarProbePixel; }
+
+void StoreSolarSample(uint index, uint slice, float3 coords, float3 world, float cosine)
+{
+    if (slice >= 4)
+        return;
+    const uint2 texel = uint2(coords.xy * (float)SunShadowResolution);
+    const float stored = SunStoredDepth(int2(texel), slice);
+    const float bias = SunDepthBias[slice];
+    const float4 raw = mul(float4(world, 1.0f), SunShadowViewProjection[slice]);
+    const uint offset = 48 + index * 32;
+    SolarProbe.Store4(offset, asuint(float4(coords, stored)));
+    SolarProbe.Store4(offset + 16,
+        asuint(float4(raw.z / raw.w, SunNormalOffset(slice, cosine), bias, coords.z - bias - stored)));
+    SolarProbe.Store2(112 + index * 8, texel);
+}
+
+void StoreSolarProbe(PSInput input, float3 normal, float cosine)
+{
+    // Повторяем LESS для непрозрачного прохода после alpha test.
+    // ROV сохраняет порядок записи при равной глубине.
+    if (input.position.z >= asfloat(SolarProbe.Load(0)))
+        return;
+    const SunSelection selection = SelectSun(input.world, normal, cosine);
+    SolarProbe.Store4(0, uint4(asuint(input.position.z), DiagnosticLight.w, DiagnosticLight.z, MaterialId));
+    SolarProbe.Store4(16, uint4(asuint(input.world), TextureMode));
+    SolarProbe.Store4(32, uint4(selection.slice, selection.nextSlice, asuint(selection.blend), asuint(selection.fade)));
+    StoreSolarSample(0, selection.slice, selection.coords, input.world, cosine);
+    StoreSolarSample(1, selection.nextSlice, selection.nextCoords, input.world, cosine);
+}
+#endif
+
+float4 main(PSInput input, bool frontFace : SV_IsFrontFace) : SV_Target
 {
     // Считаем производные плоскости до clip и ветвления на режимы материалов.
     // Для skinned-персонажей (kSkinnedMaterial = 65536) гладкая деформируемая
@@ -1874,6 +1919,10 @@ R"(float4 main(PSInput input, bool frontFace : SV_IsFrontFace) : SV_Target
             LocalReceiverGradient(coords, correctedPlaneNormal, layer)), 0, 1);
     }
     const float sunCosine = LightingFlags.y != 0 ? saturate(dot(n, -SunDirection.xyz)) : 0.0f;
+#if OGSR_DX12_SOLAR_PROBE
+    [branch] if (all(uint2(input.position.xy) == SolarProbePixel))
+        StoreSolarProbe(input, n, sunCosine);
+#endif
     // Geometric receiver plane, computed before the light-dependent branch.
     const float3 planeNormal = SunFilter == 7 ? SafeDirection(cross(ddx(input.world), ddy(input.world))) :
         (SunFilter == 4 || sharedSunProbe || ViewMode == 24 || ViewMode == 30 ? correctedPlaneNormal : 0.0f);
@@ -2369,7 +2418,23 @@ uint32_t GameDx12StaticScene12::BuildShadowCasterNode(ShadowCasterTree& tree, ui
 bool GameDx12StaticScene12::CreatePipeline(ID3D12Device* device,
                                            std::string& reason)
 {
-    D3D12_ROOT_PARAMETER params[kClusterIndicesRoot + 1] = {};
+    static_assert(kSolarProbeBufferRoot == kClusterIndicesRoot + 1);
+    m_solarProbePipeline = GameDx12NativeFrame12::SolarProbeOptions().frames != 0;
+    D3D12_ROOT_PARAMETER params[kSolarProbePixelRoot + 1] = {};
+    if (m_solarProbePipeline)
+    {
+        D3D12_FEATURE_DATA_D3D12_OPTIONS options{};
+        if (FAILED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options))) ||
+            !options.ROVsSupported)
+            return Fail(reason, "solar receiver probe requires rasterizer-ordered UAVs");
+        params[kSolarProbeBufferRoot].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+        params[kSolarProbeBufferRoot].Descriptor.ShaderRegister = 1;
+        params[kSolarProbeBufferRoot].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+        params[kSolarProbePixelRoot].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        params[kSolarProbePixelRoot].Constants.ShaderRegister = 8;
+        params[kSolarProbePixelRoot].Constants.Num32BitValues = 2;
+        params[kSolarProbePixelRoot].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    }
     params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
     params[0].Descriptor.ShaderRegister = 0;
     params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
@@ -2504,7 +2569,7 @@ bool GameDx12StaticScene12::CreatePipeline(ID3D12Device* device,
     const D3D12_STATIC_SAMPLER_DESC samplers[] = {sampler, wallmarkSampler, shadowSampler, pointShadowSampler};
 
     D3D12_ROOT_SIGNATURE_DESC rootDesc = {};
-    rootDesc.NumParameters = static_cast<UINT>(std::size(params));
+    rootDesc.NumParameters = (m_solarProbePipeline ? kSolarProbePixelRoot : kClusterIndicesRoot) + 1;
     rootDesc.pParameters = params;
     rootDesc.NumStaticSamplers = static_cast<UINT>(std::size(samplers));
     rootDesc.pStaticSamplers = samplers;
@@ -2535,8 +2600,8 @@ bool GameDx12StaticScene12::CreatePipeline(ID3D12Device* device,
     ComPtr<ID3D10Blob> pixelShader;
     if (!CompileShader(kSceneVertexShader, "main", "vs_5_0",
                        vertexShader.GetAddressOf(), reason) ||
-        !CompileShader(kScenePixelShader, "main", m_shadowPageSampling ? "ps_5_1" : "ps_5_0",
-                       pixelShader.GetAddressOf(), reason, m_shadowPageSampling))
+        !CompileShader(kScenePixelShader, "main", m_shadowPageSampling || m_solarProbePipeline ? "ps_5_1" : "ps_5_0",
+                       pixelShader.GetAddressOf(), reason, m_shadowPageSampling, m_solarProbePipeline))
         return false;
 
     D3D12_RASTERIZER_DESC rasterizer = {};
@@ -4096,6 +4161,7 @@ GameDx12StaticScene12::SunFrame GameDx12StaticScene12::CaptureSunFrame(
     sun.slot = recording.slot;
     sun.width = recording.width;
     sun.height = recording.height;
+    sun.direction = lighting.sunDirection;
     sun.viewMode = SceneViewMode();
     const auto filter = SceneSunFilter();
     const auto& settings = SceneSunSettings();
@@ -4120,7 +4186,7 @@ GameDx12StaticScene12::SunFrame GameDx12StaticScene12::CaptureSunFrame(
 
     const bool fitRequested = settings.distance != 0 && m_sunShadowSlices == settings.count;
     sun.fitted = fitRequested && game_shadow12::MakeSunPlan(viewProjection, cameraPosition,
-        {lighting.sunDirection.x, lighting.sunDirection.y, lighting.sunDirection.z},
+        {sun.direction.x, sun.direction.y, sun.direction.z},
         m_sunShadowSlices, m_sunShadowResolution, static_cast<float>(settings.distance), sun.plan,
         filter >= game_shadow12::FirstContinuousSunMode);
     for (uint32_t i = 0; i < sun.plan.count; ++i)
@@ -4130,7 +4196,7 @@ GameDx12StaticScene12::SunFrame GameDx12StaticScene12::CaptureSunFrame(
         sun.plan = {};
         auto& fallback = sun.plan.cascades[0];
         fallback.viewProjection = SunShadowViewProjection(cameraPosition, viewProjection,
-            lighting.sunDirection, m_sunShadowResolution);
+            sun.direction, m_sunShadowResolution);
         fallback.depthSpan = 192.0f - 0.1f;
         fallback.radius = kSunShadowRadius;
         fallback.texelWorld = 2.0f * kSunShadowRadius / m_sunShadowResolution;
@@ -4187,6 +4253,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     if (frameSlot >= kFrameConstantsSlots)
         return Fail(reason, "static scene frame slot out of range");
     if (sun.session != LevelSession() || sun.epoch != LevelEpoch() || sun.generation != Generation() ||
+        sun.session != lighting.levelSession || sun.epoch != lighting.levelEpoch ||
         sun.frame != lighting.frame || sun.slot != frameSlot || sun.width != recording.width ||
         sun.height != recording.height)
         return Fail(reason, "stale static scene sun snapshot");
@@ -4209,6 +4276,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     }
     const auto& sunPlan = sun.plan;
     const auto& sunPlanes = sun.planes;
+    const auto& solarOptions = GameDx12NativeFrame12::SolarProbeOptions();
     LocalShadowViews localShadowViews;
     game_shadow12::ShadowAddressPlan adaptiveAddresses;
     game_shadow12::ShadowDescriptors::Binding adaptiveBinding;
@@ -4251,7 +4319,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         constants.ambient = {lighting.ambient.x, lighting.ambient.y, lighting.ambient.z, 0.0f};
         if (lighting.hemiEnabled)
             constants.hemiColor = {lighting.hemi.x, lighting.hemi.y, lighting.hemi.z, 1.0f};
-        constants.sunDirection = {lighting.sunDirection.x, lighting.sunDirection.y, lighting.sunDirection.z, 0.0f};
+        constants.sunDirection = {sun.direction.x, sun.direction.y, sun.direction.z, 0.0f};
         constants.sunColor = {lighting.sunColor.x, lighting.sunColor.y, lighting.sunColor.z,
             sun.receiverPlane ? 1.0f : 0.0f};
         if (sunPlan.count)
@@ -5176,7 +5244,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         const uint32_t hemiMode = (twoSided
             ? (kVertexHemi | kDetailMaterial)
             : (hasHemiCube || skyHemi > 0.0f ? kObjectSkyHemi : 0u)) |
-            (skinned ? kSkinnedMaterial : 0u);
+            (skinned ? kSkinnedMaterial : 0u) | (m_solarProbePipeline && !twoSided ? kSolarProbeObjectMaterial : 0u);
         bindMaterial(mesh.descriptor, id, surface, mesh.wallmarkClamp, mesh.transparency, false,
             twoSided, hemiMode);
         const bool waves = waterPass && gamewater12::WaterEnabled() &&
@@ -5314,6 +5382,13 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         uint32_t detailDraws = 0;
         uint64_t hash = 14695981039346656037ull;
     };
+    struct SolarCasters
+    {
+        const DrawSource12* visual = nullptr;
+        const gameaux12::ObjectDraw* object = nullptr;
+        uint32_t visualDraws = 0, objectDraws = 0, objectMesh = 0;
+    };
+    std::array<SolarCasters, game_shadow12::MaxSunCascades> solarCasters{};
     const bool sampleCsm = lighting.frame % 120 == 0;
     if (!adaptive)
     {
@@ -5335,13 +5410,17 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         ZoneValue(projection);
         if (!adaptive)
             recording.StampShadow(*shadowList, projection, false);
-        const auto& pipelines = game_shadow12::View{projection}.IsSun() ? SunShadowPipelines() : m_shadowPipelines;
+        const bool isSun = game_shadow12::View{projection}.IsSun();
+        const auto& pipelines = isSun ? SunShadowPipelines() : m_shadowPipelines;
+        // Один результат на солнечный projection ID, публикуется после join GR.
+        auto* solar = sun.solarProbe && isSun ? &solarCasters[projection] : nullptr;
+        const bool hashPackets = sampleCsm || solar;
         ShadowDraws draws;
         const auto mix = [&](uint32_t value)
         {
             draws.hash = (draws.hash ^ value) * 1099511628211ull;
         };
-        if (sampleCsm)
+        if (hashPackets)
             mix(projection);
         bindFrame(shadowList);
         uint32_t boundDescriptor = UINT32_MAX;
@@ -5362,12 +5441,19 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         };
         const auto submitStaticShadow = [&](const DrawSource12& draw)
         {
-            if (sampleCsm)
+            if (hashPackets)
             {
                 mix(static_cast<uint32_t>(&draw - snapshot.draws.data()));
                 mix(draw.visualId);
                 mix(draw.descriptor);
                 mix(draw.icount);
+            }
+            if (solar && (!solar->visual || solar->visual->visualId == draw.visualId) &&
+                (solarOptions.visual == UINT32_MAX || solarOptions.visual == draw.visualId))
+            {
+                if (!solar->visual)
+                    solar->visual = &draw;
+                ++solar->visualDraws;
             }
             if (draw.layout == 3 || !identityBound)
             {
@@ -5382,7 +5468,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         };
         const auto submitAuxShadow = [&](const AuxMesh& mesh, SurfaceMode surface, uint32_t first, uint32_t count)
         {
-            if (sampleCsm)
+            if (hashPackets)
             {
                 mix(static_cast<uint32_t>(&mesh - snapshot.meshes.data()));
                 mix(mesh.descriptor);
@@ -5394,6 +5480,27 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             shadowList->IASetVertexBuffers(0, 1, &mesh.vb);
             shadowList->IASetIndexBuffer(&mesh.ib);
             shadowList->DrawIndexedInstanced(mesh.indices, count, 0, 0, 0);
+        };
+        const auto submitObjectShadow = [&](const AuxMesh& mesh, const gameaux12::ObjectDraw& object)
+        {
+            if (solar)
+            {
+                mix(object.id);
+                mix(object.visual);
+                mix(static_cast<uint32_t>(object.generation));
+                if ((!solar->object || solar->object->id == object.id) &&
+                    (solarOptions.object == UINT32_MAX || solarOptions.object == object.id))
+                {
+                    if (!solar->object)
+                    {
+                        solar->object = &object;
+                        solar->objectMesh = static_cast<uint32_t>(&mesh - snapshot.meshes.data());
+                    }
+                    ++solar->objectDraws;
+                }
+            }
+            submitAuxShadow(mesh, mesh.surface, object.poseOffset, 1);
+            ++(object.skinned ? draws.skinned : draws.rigid);
         };
         if (!adaptive)
         {
@@ -5441,8 +5548,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 {
                     const auto& object = snapshot.objects[packet.objectIndex];
                     const auto& mesh = snapshot.meshes[packet.meshIndex];
-                    submitAuxShadow(mesh, mesh.surface, object.poseOffset, 1);
-                    ++(object.skinned ? draws.skinned : draws.rigid);
+                    submitObjectShadow(mesh, object);
                 }
             }
             else
@@ -5456,8 +5562,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                         const auto* mesh = objectMesh(handle, object);
                         if (!mesh || !CastsSunShadow(mesh->surface))
                             continue;
-                        submitAuxShadow(*mesh, mesh->surface, object.poseOffset, 1);
-                        ++(object.skinned ? draws.skinned : draws.rigid);
+                        submitObjectShadow(*mesh, object);
                     }
                 }
             }
@@ -5920,6 +6025,72 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     }
     recording.StampSceneStart();
     bindColorFrame(list);
+    const uint32_t solarPixel[] = {
+        solarOptions.x == UINT32_MAX ? recording.width / 2 : solarOptions.x,
+        solarOptions.y == UINT32_MAX ? recording.height / 2 : solarOptions.y
+    };
+    const uint32_t disabledSolarPixel[] = {UINT32_MAX, UINT32_MAX};
+    if (m_solarProbePipeline)
+    {
+        D3D12_GPU_VIRTUAL_ADDRESS probeAddress = 0;
+        if (FAILED(recording.BeginSolarProbe(sun.solarProbe, probeAddress)))
+            return Fail(reason, "native solar probe buffer preparation failed");
+        list->SetGraphicsRootUnorderedAccessView(kSolarProbeBufferRoot, probeAddress);
+        list->SetGraphicsRoot32BitConstants(kSolarProbePixelRoot, 2,
+            sun.solarProbe ? solarPixel : disabledSolarPixel, 0);
+    }
+    if (sun.solarProbe)
+    {
+        const auto frame = static_cast<unsigned long long>(sun.frame);
+        const auto& direction = sun.direction;
+        const auto& live = sun.liveDirection;
+        Msg("ph_dx12_solar_plan: frame=%llu session=%llu epoch=%llu generation=%llu slot=%u elapsed_ms=%.3f "
+            "fixed=%d direction=(%.9g,%.9g,%.9g) live=(%.9g,%.9g,%.9g) camera=(%.9g,%.9g,%.9g) "
+            "pixel=(%u,%u) viewport=(%u,%u) width_texels=%u filter=%u bias_mask=%u "
+            "cascades=%u recorded_mask=%u fitted=%d aux_snapshot_valid=%d",
+            frame, static_cast<unsigned long long>(sun.session), static_cast<unsigned long long>(sun.epoch),
+            static_cast<unsigned long long>(sun.generation), frameSlot, sun.solarMillis, sun.fixedDirection,
+            direction.x, direction.y, direction.z, live.x, live.y, live.z,
+            cameraPosition[0], cameraPosition[1], cameraPosition[2], solarPixel[0], solarPixel[1],
+            recording.width, recording.height, m_sunShadowResolution, sun.filter, SceneSunSettings().biasMask,
+            sunPlan.count, recordedSunMask, sun.fitted, validExtras);
+        LogSolarMatrix(sun.frame, UINT32_MAX, "camera", 0, std::bit_cast<std::array<float, 16>>(logicalViewProjection));
+        for (uint32_t slice = 0; slice < sunPlan.count; ++slice)
+        {
+            const auto& cascade = sunPlan.cascades[slice];
+            const auto& draws = sunDraws[slice];
+            const auto& casters = solarCasters[slice];
+            const auto* visual = casters.visual;
+            const auto* object = casters.object;
+            uint64_t poseHash = 14695981039346656037ull;
+            if (object)
+            {
+                const auto poses = std::span(extras.poses).subspan(object->poseOffset, object->boneCount);
+                for (const auto& pose : poses)
+                    for (const auto value : std::bit_cast<std::array<uint32_t, 16>>(pose))
+                        poseHash = (poseHash ^ value) * 1099511628211ull;
+            }
+            Msg("ph_dx12_solar_casters: frame=%llu slice=%u center=(%.9g,%.9g,%.9g) texel_m=%.9g "
+                "static=%u rigid=%u skinned=%u details=%u packet_hash=%016llx "
+                "visual_id=%u visual_draws=%u object_id=%u object_generation=%llu object_visual=%u "
+                "object_mesh=%u object_draws=%u bones=%u pose_hash=%016llx",
+                frame, slice, cascade.lightCenter.x, cascade.lightCenter.y, cascade.lightCenter.z,
+                cascade.texelWorld, draws.statics, draws.rigid - draws.detailDraws, draws.skinned, draws.detail,
+                static_cast<unsigned long long>(draws.hash), visual ? visual->visualId : UINT32_MAX, casters.visualDraws,
+                object ? object->id : UINT32_MAX, static_cast<unsigned long long>(object ? object->generation : 0),
+                object ? object->visual : UINT32_MAX, casters.objectMesh, casters.objectDraws,
+                object ? object->boneCount : 0, static_cast<unsigned long long>(object ? poseHash : 0));
+            LogSolarMatrix(sun.frame, slice, "cascade", 0, std::bit_cast<std::array<float, 16>>(cascade.viewProjection));
+            if (visual)
+                LogSolarMatrix(sun.frame, slice, "visual_world", visual->visualId, visual->layout == 3 ? visual->world : identity);
+            if (object)
+            {
+                LogSolarMatrix(sun.frame, slice, "object_world", object->id, std::bit_cast<std::array<float, 16>>(object->world));
+                LogSolarMatrix(sun.frame, slice, "caster_pose0", object->id,
+                    std::bit_cast<std::array<float, 16>>(extras.poses[object->poseOffset]));
+            }
+        }
+    }
     if (passCount != 0)
     {
         list->OMSetRenderTargets(1, &recording.rtv, FALSE, &recording.dsv);
@@ -6108,6 +6279,11 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     }
 
     recording.StampOpaqueEnd();
+    if (sun.solarProbe)
+    {
+        recording.EndSolarProbe({sun.session, sun.epoch, sun.generation, sun.frame});
+        list->SetGraphicsRoot32BitConstants(kSolarProbePixelRoot, 2, disabledSolarPixel, 0);
+    }
     // R1 сортирует накладки как раньше. В B4 вода (R4 priority 2) идёт
     // перед стеклом (priority 3), внутри группы порядок от дальних к ближним.
     const bool sortTransparency = gameaux12::TransparencyEnabled();

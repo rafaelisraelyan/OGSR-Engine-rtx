@@ -4,6 +4,9 @@
 
 #include "xr_input.h"
 #include "IInputReceiver.h"
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+#include "GameDx12Bridge.h"
+#endif
 
 CInput* pInput = nullptr;
 IInputReceiver dummyController;
@@ -152,9 +155,18 @@ void CInput::KeyUpdate()
     for (i = 0; i < dwElements; i++)
     {
         key = od[i].dwOfs;
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+        const bool wasDown = KBState[key] != 0;
+#endif
         KBState[key] = od[i].dwData & 0x80;
         if (KBState[key])
         {
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+            // Буфер foreground DirectInput сохраняет переходы между кадрами рендера.
+            if (!wasDown && KBState[DIK_F10] && (KBState[DIK_LCONTROL] || KBState[DIK_RCONTROL]) &&
+                (key == DIK_F10 || key == DIK_LCONTROL || key == DIK_RCONTROL))
+                GameDx12Bridge_RequestSolarProbe(true);
+#endif
             if (this->is_exclusive_mode && (key == DIK_LSHIFT || key == DIK_RSHIFT) && (this->iGetAsyncKeyState(DIK_LMENU) || this->iGetAsyncKeyState(DIK_RMENU)))
                 PostMessage(gGameWindow, WM_INPUTLANGCHANGEREQUEST, 2, 0); //Переключили язык. В эксклюзивном режиме это обязательно для правильной работы функции DikToChar
 

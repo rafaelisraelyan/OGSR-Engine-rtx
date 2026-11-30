@@ -19,6 +19,7 @@ class CLensFlareDescriptor;
 
 #include "../Include/xrRender/FactoryPtr.h"
 #include "../Include/xrRender/EnvironmentRender.h"
+#include "EnvironmentSunTrajectory.h"
 
 // t-defs
 class ENGINE_API CEnvModifier
@@ -348,10 +349,13 @@ public:
     void SetWeather(const shared_str& name, const bool forced = false);
     const shared_str& GetWeather() const { return CurrentWeatherName; }
     float GetRenderTimeOfDay() const noexcept { return fGameTime; }
+    const envsun::ClockSample& GetRenderSunClock() const noexcept { return renderSunClock; }
     const shared_str& GetPrevWeather() const { return PrevWeatherName; }
     void SetWeatherNext(const shared_str& name);
     void ChangeGameTime(float game_time);
     void SetGameTime(float game_time, float time_factor);
+    void SetGameTimeFromLevel(u64 milliseconds, float time_factor);
+    void NotifySolarSaveLoad() noexcept;
 
     u32 GetWeatherLastShift() const { return m_last_weather_shift; }
 
@@ -379,6 +383,9 @@ public:
     bool async_started{};
 
 private:
+    envsun::ClockSample levelSunClock;
+    envsun::ClockSample renderSunClock;
+
     CEnvDescriptor* create_descriptor(shared_str const& identifier, CInifile* config);
     CEnvDescriptor* create_descriptor_shoc(LPCSTR exec_tm, LPCSTR S);
 

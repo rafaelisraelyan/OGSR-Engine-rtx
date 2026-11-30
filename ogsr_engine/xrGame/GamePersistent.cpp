@@ -34,6 +34,7 @@
 #include "../xr_3da/DiscordRPC.hpp"
 #include "ingame_editors/embedded_editor_main.h"
 #include "../xr_3da/device.h"
+#include "../xr_3da/Environment.h"
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_CAMERA_CAPTURE
 #include "../xr_3da/GameCameraCaptureAdapter.h"
 #endif
@@ -710,6 +711,7 @@ void CGamePersistent::OnEvent(EVENT E, u64 P1, u64 P2)
         game_sv_Single* game = smart_cast<game_sv_Single*>(Level().Server->game);
         R_ASSERT(game);
         game->restart_simulator(saved_name);
+        Environment().NotifySolarSaveLoad();
         xr_free(saved_name);
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_CAMERA_CAPTURE
         B2CameraCapture_OnLevelTeardownComplete();

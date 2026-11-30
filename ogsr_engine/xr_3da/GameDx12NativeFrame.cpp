@@ -28,6 +28,25 @@ constexpr uint32_t shadowPhaseCount = static_cast<uint32_t>(GameDx12NativeFrame1
 constexpr uint32_t shadowPhaseQueries = 2 * shadowPhaseCount;
 constexpr uint32_t maxShadowTimingViews = UINT32_MAX / (2 + shadowPhaseQueries);
 
+// ABI с StoreSolarProbe в пиксельном шейдере сцены.
+struct SolarProbeData
+{
+    float screenDepth;
+    uint32_t frame, slot, material;
+    float world[3];
+    uint32_t textureMode;
+    uint32_t primary, secondary;
+    float blend, fade;
+    struct Sample
+    {
+        float u, v, receiver, stored;
+        float raw, normalOffset, bias, delta;
+    } samples[2];
+    uint32_t texels[2][2];
+};
+static_assert(sizeof(SolarProbeData) == 128 && offsetof(SolarProbeData, samples) == 48 &&
+    offsetof(SolarProbeData, texels) == 112);
+
 uint32_t ShadowPhaseQuery(uint32_t views, uint32_t index, uint32_t phase) noexcept
 {
     return 2 * views + shadowPhaseQueries * index + 2 * phase;
@@ -291,8 +310,11 @@ HRESULT GameDx12NativeFrame12::Drain(const Owner& owner) noexcept
     if (SUCCEEDED(complete))
     {
         m_submitted = false;
-        for (auto& slot : m_slots)
-            slot.fence = 0;
+        for (uint32_t index = 0; index < kFrameCount; ++index)
+        {
+            ReadSolarProbe(m_slots[index], index);
+            m_slots[index].fence = 0;
+        }
     }
     return complete;
 }
@@ -403,6 +425,8 @@ HRESULT GameDx12NativeFrame12::Begin(HWND window, const Owner& owner, Recording&
         return hr;
     const double slotFenceWaitMs = m_measureFrame ?
         std::chrono::duration<double, std::milli>(Clock::now() - waitStart).count() : 0.0;
+    ReadSolarProbe(slot, m_slot);
+    m_solarProbeRecorded = false;
     if (slot.timingQueries && slot.timingPresent)
     {
         const SIZE_T bytes = (frameTimingQueries + 2 * slot.timingViews.size() +
@@ -780,6 +804,126 @@ void GameDx12NativeFrame12::Recording::StampSceneStart() const noexcept
     {
         frame->m_timingScene = true;
         list->EndQuery(frame->m_slots[slot].timingQueries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2);
+    }
+}
+
+HRESULT GameDx12NativeFrame12::Recording::BeginSolarProbe(bool capture, D3D12_GPU_VIRTUAL_ADDRESS& address) const noexcept
+{
+    if (!frame || !frame->m_recording || slot != frame->m_slot || list != frame->m_activeList)
+        return E_UNEXPECTED;
+    auto& storage = frame->m_slots[slot];
+    if (!storage.solarGpu)
+    {
+        const auto create = [&](D3D12_HEAP_TYPE type, D3D12_RESOURCE_FLAGS flags,
+                                D3D12_RESOURCE_STATES state, ID3D12Resource** result)
+        {
+            D3D12_HEAP_PROPERTIES heap{};
+            heap.Type = type;
+            heap.CreationNodeMask = heap.VisibleNodeMask = 1;
+            D3D12_RESOURCE_DESC desc{};
+            desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            desc.Width = sizeof(SolarProbeData);
+            desc.Height = 1;
+            desc.DepthOrArraySize = 1;
+            desc.MipLevels = 1;
+            desc.SampleDesc.Count = 1;
+            desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+            desc.Flags = flags;
+            return device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state,
+                nullptr, IID_PPV_ARGS(result));
+        };
+        Ptr<ID3D12Resource> gpu, clear, readback;
+        HRESULT hr = create(D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+            D3D12_RESOURCE_STATE_COMMON, gpu.GetAddressOf());
+        if (SUCCEEDED(hr))
+            hr = create(D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE,
+                D3D12_RESOURCE_STATE_GENERIC_READ, clear.GetAddressOf());
+        if (SUCCEEDED(hr))
+            hr = create(D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE,
+                D3D12_RESOURCE_STATE_COPY_DEST, readback.GetAddressOf());
+        if (FAILED(hr))
+            return hr;
+
+        void* mapped = nullptr;
+        const D3D12_RANGE noRead{0, 0};
+        hr = clear->Map(0, &noRead, &mapped);
+        if (FAILED(hr))
+            return hr;
+        SolarProbeData empty{};
+        empty.screenDepth = 1.0f;
+        std::memcpy(mapped, &empty, sizeof(empty));
+        clear->Unmap(0, nullptr);
+        storage.solarClear = std::move(clear);
+        storage.solarReadback = std::move(readback);
+        storage.solarGpu = std::move(gpu);
+    }
+    address = storage.solarGpu->GetGPUVirtualAddress();
+    if (capture)
+    {
+        auto* gpu = storage.solarGpu.Get();
+        // Буфер возвращается в COMMON между ExecuteCommandLists, копирование повышает его до COPY_DEST.
+        list->CopyBufferRegion(gpu, 0, storage.solarClear.Get(), 0, sizeof(SolarProbeData));
+        const auto write = ColorBarrier(gpu, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        list->ResourceBarrier(1, &write);
+    }
+    return S_OK;
+}
+
+void GameDx12NativeFrame12::Recording::EndSolarProbe(const SolarProbeFrame& identity) const noexcept
+{
+    auto& storage = frame->m_slots[slot];
+    auto* gpu = storage.solarGpu.Get();
+    const auto copy = ColorBarrier(gpu, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    list->ResourceBarrier(1, &copy);
+    list->CopyBufferRegion(storage.solarReadback.Get(), 0, gpu, 0, sizeof(SolarProbeData));
+    const auto write = ColorBarrier(gpu, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    list->ResourceBarrier(1, &write);
+    storage.solarIdentity = identity;
+    frame->m_solarProbeRecorded = true;
+}
+
+void GameDx12NativeFrame12::ReadSolarProbe(Slot& slot, uint32_t index) noexcept
+{
+    const auto present = std::exchange(slot.solarPresent, 0);
+    if (!present)
+        return;
+    SolarProbeData data{};
+    void* mapped = nullptr;
+    const D3D12_RANGE range{0, sizeof(data)};
+    const auto hr = slot.solarReadback->Map(0, &range, &mapped);
+    if (SUCCEEDED(hr))
+    {
+        std::memcpy(&data, mapped, sizeof(data));
+        const D3D12_RANGE noWrite{0, 0};
+        slot.solarReadback->Unmap(0, &noWrite);
+    }
+    const auto& key = slot.solarIdentity;
+    const auto frame = static_cast<unsigned long long>(key.frame);
+    const bool hit = SUCCEEDED(hr) && data.screenDepth < 1.0f;
+    const bool consistent = hit && data.frame == static_cast<uint32_t>(key.frame) && data.slot == index;
+    const char* status = FAILED(hr) ? "map_error" : !hit ? "no_opaque_receiver" : !consistent ? "frame_slot_mismatch" : "ok";
+    const char* kind = (data.textureMode & 16384u) ? "detail" : (data.textureMode & 131072u) ? "object" : "visual";
+    Msg("ph_dx12_solar_receiver: frame=%llu session=%llu epoch=%llu generation=%llu slot=%u "
+        "present=%llu fence=%llu status=%s gpu_frame=%u gpu_slot=%u receiver_kind=%s receiver_id=%u texture_mode=%u "
+        "world=(%.9g,%.9g,%.9g) screen_depth=%.9g primary=%u secondary=%u blend=%.9g fade=%.9g",
+        frame, static_cast<unsigned long long>(key.session), static_cast<unsigned long long>(key.epoch),
+        static_cast<unsigned long long>(key.generation), index, static_cast<unsigned long long>(present),
+        static_cast<unsigned long long>(slot.fence), status, data.frame, data.slot, kind, data.material, data.textureMode,
+        data.world[0], data.world[1], data.world[2], data.screenDepth, data.primary, data.secondary, data.blend, data.fade);
+    if (!consistent)
+        return;
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        const uint32_t cascade = i == 0 ? data.primary : data.secondary;
+        if (cascade >= game_shadow12::MaxSunCascades)
+            continue;
+        const auto& sample = data.samples[i];
+        Msg("ph_dx12_solar_sample: frame=%llu present=%llu role=%s slice=%u uv=(%.9g,%.9g) texel=(%u,%u) "
+            "receiver_raw=%.9g receiver=%.9g stored_d32=%.9g normal_offset_m=%.9g bias_constant=%.9g "
+            "bias_effective=%.9g delta=%.9g",
+            frame, static_cast<unsigned long long>(present), i == 0 ? "primary" : "secondary", cascade,
+            sample.u, sample.v, data.texels[i][0], data.texels[i][1], sample.raw, sample.receiver,
+            sample.stored, sample.normalOffset, sample.bias, sample.raw - (sample.receiver - sample.bias), sample.delta);
     }
 }
 
@@ -1206,6 +1350,8 @@ HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame)
     if (hr == S_OK)
     {
         ++m_presentCount;
+        if (m_solarProbeRecorded && sceneDrawn)
+            slot.solarPresent = m_presentCount;
         if (slot.timingQueries && sceneDrawn)
         {
             slot.timingPresent = m_presentCount;
@@ -1275,6 +1421,9 @@ void GameDx12NativeFrame12::Quarantine() noexcept
         slot.timingQueries.Detach();
         slot.shadowQueries.Detach();
         slot.timingReadback.Detach();
+        slot.solarGpu.Detach();
+        slot.solarClear.Detach();
+        slot.solarReadback.Detach();
     }
     m_depth.Detach();
     m_dsv.Detach();

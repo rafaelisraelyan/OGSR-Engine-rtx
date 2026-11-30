@@ -268,7 +268,7 @@ void CEffect_Thunderbolt::Bolt(shared_str id, float period, float lt)
     current_direction.invert(); // for env-sun
 }
 
-void CEffect_Thunderbolt::OnFrame(shared_str id, float period, float duration)
+bool CEffect_Thunderbolt::OnFrame(shared_str id, float period, float duration)
 {
     ZoneScoped;
 
@@ -308,9 +308,11 @@ void CEffect_Thunderbolt::OnFrame(shared_str id, float period, float duration)
         environment.CurrentEnv->fog_color.mad(fClr, environment.p_fog_color);
 
         R_ASSERT(_valid(current_direction));
-        g_pGamePersistent->Environment().CurrentEnv->sun_dir = current_direction;
-        VERIFY(g_pGamePersistent->Environment().CurrentEnv->sun_dir.y < 0, "Invalid sun direction settings while CEffect_Thunderbolt");
+        environment.CurrentEnv->sun_dir = current_direction;
+        VERIFY(environment.CurrentEnv->sun_dir.y < 0, "Invalid sun direction settings while CEffect_Thunderbolt");
+        return true; // Включая последний кадр, когда state уже сменился на stIdle.
     }
+    return false;
 }
 
 void CEffect_Thunderbolt::Render(CBackend& cmd_list)

@@ -122,7 +122,7 @@ public:
     CEffect_Thunderbolt();
     ~CEffect_Thunderbolt();
 
-    void OnFrame(shared_str id, float period, float duration);
+    bool OnFrame(shared_str id, float period, float duration);
     void Render(CBackend& cmd_list);
 
     shared_str AppendDef(CEnvironment& environment, CInifile* pIni, CInifile* thunderbolts, LPCSTR sect);

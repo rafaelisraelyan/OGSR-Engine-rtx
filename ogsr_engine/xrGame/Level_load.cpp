@@ -137,7 +137,7 @@ BOOL CLevel::Load_GameSpecific_After()
         FS.r_close(F);
     }
 
-    g_pGamePersistent->Environment().SetGameTime(GetEnvironmentGameDayTimeSec(), game->GetEnvironmentGameTimeFactor());
+    g_pGamePersistent->Environment().SetGameTimeFromLevel(GetEnvironmentGameTime(), game->GetEnvironmentGameTimeFactor());
 
     g_pGamePersistent->Environment().Invalidate();
 

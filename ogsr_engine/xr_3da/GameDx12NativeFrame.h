@@ -7,8 +7,11 @@
 #include "GameDx12ShadowViews.h"
 
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <vector>
 #include <d3d12.h>
 #include <dxgi1_6.h>
@@ -24,6 +27,45 @@ public:
     static constexpr uint32_t kShadowListCount = game_shadow12::MaxViews;
 
     enum class ShadowPhase : uint32_t { Static, Copy, Dynamic, Count };
+
+    struct SolarProbeSettings
+    {
+        uint32_t frames = 0;
+        uint32_t x = UINT32_MAX, y = UINT32_MAX;
+        uint32_t visual = UINT32_MAX, object = UINT32_MAX;
+        bool fixed = false;
+    };
+
+    struct SolarProbeFrame
+    {
+        uint64_t session = 0, epoch = 0, generation = 0, frame = 0;
+    };
+
+    static const SolarProbeSettings& SolarProbeOptions() noexcept
+    {
+        static const auto settings = []
+        {
+            const auto read = [](const char* name, uint32_t fallback, uint32_t maximum = UINT32_MAX)
+            {
+                const char* value = std::getenv(name);
+                if (!value)
+                    return fallback;
+                const char* end = value + std::strlen(value);
+                uint32_t parsed = 0;
+                const auto result = std::from_chars(value, end, parsed);
+                return result.ec == std::errc{} && result.ptr == end && parsed <= maximum ? parsed : fallback;
+            };
+            return SolarProbeSettings{
+                read("OGSR_DX12_GAME_SOLAR_PROBE_FRAMES", 0, 1200),
+                read("OGSR_DX12_GAME_SOLAR_PROBE_X", UINT32_MAX),
+                read("OGSR_DX12_GAME_SOLAR_PROBE_Y", UINT32_MAX),
+                read("OGSR_DX12_GAME_SOLAR_CASTER_VISUAL", UINT32_MAX),
+                read("OGSR_DX12_GAME_SOLAR_CASTER_OBJECT", UINT32_MAX, UINT16_MAX),
+                read("OGSR_DX12_GAME_SOLAR_FIXED", 0, 1) == 1
+            };
+        }();
+        return settings;
+    }
 
     struct Recording
     {
@@ -57,6 +99,8 @@ public:
             ShadowPhase phase, bool end) const noexcept;
         void StampSceneStart() const noexcept;
         void StampOpaqueEnd() const noexcept;
+        HRESULT BeginSolarProbe(bool capture, D3D12_GPU_VIRTUAL_ADDRESS& address) const noexcept;
+        void EndSolarProbe(const SolarProbeFrame& identity) const noexcept;
 
         void BeginWater() const noexcept;
         void EndWater() const noexcept;
@@ -171,6 +215,9 @@ private:
         std::vector<AuxiliaryList> shadows;
         Ptr<ID3D12QueryHeap> timingQueries, shadowQueries;
         Ptr<ID3D12Resource> timingReadback;
+        Ptr<ID3D12Resource> solarGpu, solarClear, solarReadback;
+        SolarProbeFrame solarIdentity;
+        uint64_t solarPresent = 0;
         std::vector<uint32_t> timingViews;
         std::vector<uint8_t> shadowPhaseMask;
         uint32_t timingCapacity = 0;
@@ -189,6 +236,7 @@ private:
     static HRESULT CloseList(AuxiliaryList& pair) noexcept;
     bool RecordCapture(ID3D12Device& device, Slot& slot, ID3D12GraphicsCommandList& list);
     HRESULT FinishCapture(const Owner& owner, uint64_t fence);
+    static void ReadSolarProbe(Slot& slot, uint32_t index) noexcept;
 
     std::array<Slot, kFrameCount> m_slots;
     Ptr<IDXGISwapChain3> m_swapchain;
@@ -217,6 +265,7 @@ private:
     bool m_separateShadowLists = false;
     bool m_parallelShadowLists = false;
     bool m_recording = false;
+    bool m_solarProbeRecorded = false;
     bool m_submitted = false;
     bool m_unknown = false;
     bool m_measureFrame = false;

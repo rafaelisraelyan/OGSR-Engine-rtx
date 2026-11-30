@@ -453,7 +453,7 @@ void CLevel::OnFrame()
 
     if (!editor_override_time)
     {
-        g_pGamePersistent->Environment().SetGameTime(GetEnvironmentGameDayTimeSec(), game->GetEnvironmentGameTimeFactor());
+        g_pGamePersistent->Environment().SetGameTimeFromLevel(GetEnvironmentGameTime(), game->GetEnvironmentGameTimeFactor());
     }
 
     m_ph_commander->update();

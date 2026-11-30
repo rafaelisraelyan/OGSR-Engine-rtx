@@ -84,7 +84,13 @@ param(
         'SunShadowUV','SunReceiverDepth','SunStoredDepth','SunBias','SunSlope','SunPCFWeights','SunShadowTexelGrid',
         'CascadeIndex','CascadeCoverage','CascadeBlend','CascadeTexelSize','CascadeDepth','ShadowCasterCount','SunShadowVisibility',
         'BakedHemi','PhysicalShadowAddress','ActualShadowResolution','MaterialClass','SunDiffuse','PrimaryFaceVisibility')]
-    [string]$View = 'Default'
+    [string]$View = 'Default',
+    [ValidateSet('1.0','0.5','0.25')][string]$SolarRate = '1.0',
+    [switch]$FixedSunDirection,
+    [ValidateRange(0,1200)][uint32]$SolarProbeFrames,
+    [ValidatePattern('^\d{1,5},\d{1,5}$')][string]$SolarProbePixel,
+    [Nullable[uint32]]$SolarCasterVisual,
+    [Nullable[uint16]]$SolarCasterObject
 )
 
 $ErrorActionPreference = 'Stop'
@@ -125,6 +131,9 @@ if ($DetailShadowValidation) {
     if ($R4 -or $NoShadows -or $NoSunShadows) { throw 'DetailShadowValidation требует native DX12 и солнечные тени.' }
     $DetailSunShadows = $true
     $Metrics = $true
+}
+if ($R4 -and ($FixedSunDirection -or $SolarProbeFrames -or $SolarRate -ne '1.0')) {
+    throw 'Solar Probe и замедление SolarRate поддерживаются в native DX12.'
 }
 if ($NoShadowCache) { $ShadowCache = $false; $StaticShadowCache = $false }
 if ($NoClusteredLighting) { $ClusteredLighting = $false }
@@ -203,7 +212,7 @@ if (!$Preflight -and (Get-Process -Name xrEngine -ErrorAction SilentlyContinue))
 
 $arguments = @('-fsltx', 'fsgame.ltx', '-nogameintro', '-log')
 if (-not $R4) {
-    $arguments += '-dx12_native_game'
+    $arguments += @('-dx12_native_game', '-SolarRate', $SolarRate)
     if ($SceneLog) { $arguments += '-SceneLog' }
     if ($LightId -ne 0) {
         $arguments += @('-LightId', $LightId.ToString([Globalization.CultureInfo]::InvariantCulture))
@@ -257,6 +266,12 @@ $features = @{
     SUN_RESOLUTION = $SunShadowResolution
     SUN_DISTANCE = $SunShadowDistance
     SUN_FILTER = $SunShadowFilter.ToLowerInvariant()
+    SOLAR_FIXED = [int]$FixedSunDirection.IsPresent
+    SOLAR_PROBE_FRAMES = $SolarProbeFrames
+    SOLAR_PROBE_X = if ($SolarProbePixel) { $SolarProbePixel.Split(',')[0] } else { [uint32]::MaxValue }
+    SOLAR_PROBE_Y = if ($SolarProbePixel) { $SolarProbePixel.Split(',')[1] } else { [uint32]::MaxValue }
+    SOLAR_CASTER_VISUAL = if ($null -ne $SolarCasterVisual) { $SolarCasterVisual } else { [uint32]::MaxValue }
+    SOLAR_CASTER_OBJECT = if ($null -ne $SolarCasterObject) { $SolarCasterObject } else { [uint32]::MaxValue }
     LOCAL_FILTER = $LocalShadowFilter.ToLowerInvariant()
     SHADOW_PHASE_TIMING = [int]$ShadowPhaseTiming.IsPresent
     SUN_BIAS_MASK = 15 - [int]$NoSunNormalBias.IsPresent - 2 * [int]$NoSunConstantBias.IsPresent - 4 * [int]$NoSunRasterBias.IsPresent - 8 * [int]$NoSunSlopeBias.IsPresent
@@ -376,6 +391,8 @@ if ($Preflight) {
         BudgetBytes = $features.ADAPTIVE_SHADOW_BUDGET_BYTES
         ReserveBytes = $features.ADAPTIVE_SHADOW_RESERVE_BYTES
         Validation = $Validation.IsPresent
+        SolarRate = $SolarRate
+        Args = $start.Arguments
         PerformanceMode = $PerformanceMode
         Cache = $ShadowCache.IsPresent
         StaticCache = $StaticShadowCache.IsPresent
@@ -426,6 +443,7 @@ try {
             SaveSHA256 = (Get-FileHash -LiteralPath $save).Hash
             ProfileSHA256 = (Get-FileHash -LiteralPath (Join-Path $appData 'user_ogsr.ltx')).Hash
             Args = $start.Arguments
+            SolarRate = $SolarRate
             Requested = $features
             FrameEnvironment = Get-FrameEnvironment
             Archives = $verifiedArchives
@@ -439,6 +457,16 @@ try {
     if ($isolatedAppData) {
         $engine.ExitCode | Set-Content -LiteralPath (Join-Path $run.FullName 'engine.exit')
         $logs = @(Get-ChildItem -LiteralPath (Join-Path $isolatedAppData 'logs') -Filter '*.log' -File -ErrorAction SilentlyContinue)
+        if ($SolarProbeFrames) {
+            $solarRows = if ($logs.Count) {
+                Select-String -LiteralPath $logs.FullName -SimpleMatch 'ph_dx12_solar_' | ForEach-Object Line
+            }
+            if (!$solarRows) {
+                $reason = if ($logs.Count) { 'missing_engine_markers' } else { 'no_engine_log' }
+                $solarRows = "ph_dx12_solar_launcher: status=unavailable reason=$reason"
+            }
+            $solarRows | Set-Content -LiteralPath (Join-Path $run.FullName 'solar.log') -Encoding UTF8
+        }
         if (!$R4) {
             $missingActualMode = !(Test-NativeActualMode -Logs $logs.FullName -Mode $PerformanceMode)
             $verdict = if ($missingActualMode -or $engine.ExitCode -ne 0) { 'FAIL' } else { 'PASS' }

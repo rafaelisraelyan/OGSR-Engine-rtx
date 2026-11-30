@@ -221,12 +221,16 @@ public:
     struct SunFrame
     {
         game_shadow12::SunPlan plan{};
+        gamelight12::Vec3 direction{};
+        gamelight12::Vec3 liveDirection{};
+        double solarMillis = 0.0;
         std::array<std::array<game_shadow12::ShadowCullPlane, 6>, game_shadow12::MaxSunCascades> planes{};
         std::optional<gameaux12::DetailShadowSnapshot> details;
         uint64_t session = 0, epoch = 0, generation = 0, frame = 0;
         uint32_t slot = 0, width = 0, height = 0;
         uint32_t viewMode = 0, filter = 0, biasMask = 0;
         bool fitted = false, detailRequested = false, receiverPlane = false;
+        bool solarProbe = false, fixedDirection = false;
         const char* profile = "";
         const char* detailReason = "disabled";
     };
@@ -280,6 +284,8 @@ public:
 
 private:
     friend struct GameDx12ProductionPsoProbe;
+    static constexpr uint32_t kSolarProbeBufferRoot = 18;
+    static constexpr uint32_t kSolarProbePixelRoot = 19;
     struct DrawSource12
     {
         uint32_t visualId = 0;
@@ -490,6 +496,7 @@ private:
     std::unique_ptr<game_shadow12::AdaptiveShadowRuntime> m_adaptiveShadows;
     std::unique_ptr<game_shadow12::ShadowDescriptors> m_shadowDescriptors;
     bool m_shadowPageSampling = false;
+    bool m_solarProbePipeline = false;
     ComPtr<ID3D12Resource> m_frameConstants;
     std::array<game_shadow12::FrameStructuredUpload, GameDx12NativeFrame12::kFrameCount> m_localLightUploads;
     std::array<game_shadow12::FrameStructuredUpload, GameDx12NativeFrame12::kFrameCount> m_localProjectionUploads;

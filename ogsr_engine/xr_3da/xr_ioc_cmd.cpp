@@ -11,6 +11,22 @@
 #include "IGame_Persistent.h"
 #include "LightAnimLibrary.h"
 #include "IInputReceiver.h"
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+#include "GameDx12Bridge.h"
+
+class CCC_Dx12SolarProbe final : public IConsole_Command
+{
+public:
+    explicit CCC_Dx12SolarProbe(LPCSTR name) : IConsole_Command(name) { bEmptyArgsHandled = TRUE; }
+    void Execute(LPCSTR args) override
+    {
+        if (*args)
+            InvalidSyntax();
+        else if (GameDx12Bridge_RequestSolarProbe(false))
+            Console->Hide();
+    }
+};
+#endif
 
 int psLUA_GCSTEP{128}; // 10;
 int psLUA_GCTIMEOUT{2000}, psLUA_GCTIMEOUT_MIN{2000}; // in micro seconds
@@ -488,6 +504,9 @@ void CCC_Register()
 {
     // General
     CMD1(CCC_Help, "help");
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+    CMD1(CCC_Dx12SolarProbe, "dx12_solar_probe");
+#endif
     CMD1(CCC_Quit, "quit");
     CMD1(CCC_Start, "start");
     CMD1(CCC_Disconnect, "disconnect");

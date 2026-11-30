@@ -28,6 +28,7 @@ void GameDx12Bridge_OnLevelReady(const char* levelName);
 void GameDx12Bridge_OnLevelTeardown();
 void GameDx12Bridge_OnFrame();
 bool GameDx12Bridge_BeginFrameCapture();
+bool GameDx12Bridge_RequestSolarProbe(bool hotkey);
 void GameDx12Bridge_RenderPreparedFrame();
 void GameDx12Bridge_OnDeviceReset(uint32_t width, uint32_t height);
 void GameDx12Bridge_Shutdown();
