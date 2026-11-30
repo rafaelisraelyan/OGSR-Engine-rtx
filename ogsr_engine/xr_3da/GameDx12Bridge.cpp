@@ -2160,7 +2160,15 @@ const gamesolar12::RateOption& SolarRate()
     return rate;
 }
 
+// Заимствованные входы только для синхронного захвата на потоке владельца.
+struct EnvironmentCaptureView
+{
+    const CEnvironment* environment;
+    const CEnvDescriptorMixer* descriptor;
+};
+
 gamelight12::FrameSnapshot CaptureLighting(BridgeStateData& state,
+                                            const EnvironmentCaptureView& source,
                                            const DirectX::XMFLOAT4X4& viewProjection,
                                             const float position[3], gamesolar12::FrameState& solarState)
 {
@@ -2170,14 +2178,14 @@ gamelight12::FrameSnapshot CaptureLighting(BridgeStateData& state,
     snapshot.frame = Device.dwFrame;
 
     static const bool lighting = LightingFlag("OGSR_DX12_GAME_LIGHTING");
-    if (!lighting || !g_pGamePersistent)
+    if (!lighting || !source.environment)
     {
         CaptureLocalLights(state, viewProjection, position, snapshot);
         return snapshot;
     }
 
-    const auto& environment = g_pGamePersistent->Environment();
-    const CEnvDescriptorMixer* env = environment.CurrentEnv;
+    const auto& environment = *source.environment;
+    const auto* env = source.descriptor;
     if (!env || !FiniteVector(env->ambient) || !std::isfinite(ps_r2_sun_lumscale_amb))
     {
         CaptureLocalLights(state, viewProjection, position, snapshot);
@@ -2424,13 +2432,13 @@ void CaptureNativeParticleDiagnostics(uint64_t session, uint64_t epoch)
     }
 }
 
-gamewater12::Frame CaptureWater()
+gamewater12::Frame CaptureWater(const EnvironmentCaptureView& source)
 {
     gamewater12::Frame snapshot{};
-    if ((!gamewater12::WaterEnabled() && !gamewater12::PuddlesEnabled()) || !g_pGamePersistent)
+    if ((!gamewater12::WaterEnabled() && !gamewater12::PuddlesEnabled()) || !source.environment)
         return snapshot;
-    const auto& environment = g_pGamePersistent->Environment();
-    const auto* env = environment.CurrentEnv;
+    const auto& environment = *source.environment;
+    const auto* env = source.descriptor;
     if (!env || !std::isfinite(Device.fTimeGlobal) || !std::isfinite(env->wind_direction) ||
         !std::isfinite(env->wind_velocity) || !std::isfinite(env->rain_density) ||
         !std::isfinite(environment.wetness_factor))
@@ -2550,7 +2558,9 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
                 state.allocator.Get(), state.list.Get(), &state.fenceValue};
             const auto captureStart = state.native.Measuring() ? FrameClock::now() : FrameClock::time_point{};
             gamesolar12::FrameState solarState;
-            pending.lighting = CaptureLighting(state, pending.viewProjection, pending.position, solarState);
+            const CEnvironment* environmentOwner = g_pGamePersistent ? &g_pGamePersistent->Environment() : nullptr;
+            const EnvironmentCaptureView environmentSource{environmentOwner, environmentOwner ? environmentOwner->CurrentEnv : nullptr};
+            pending.lighting = CaptureLighting(state, environmentSource, pending.viewProjection, pending.position, solarState);
             if (state.native.Measuring())
                 pending.lightCaptureMs = elapsed(captureStart, FrameClock::now());
             const auto& solar = GameDx12NativeFrame12::SolarProbeOptions();
@@ -2566,7 +2576,7 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
             }
             if (!pending.flyCamera)
                 CaptureNativeParticleDiagnostics(state.levelSession, state.captureEpoch);
-            pending.water = CaptureWater();
+            pending.water = CaptureWater(environmentSource);
             pending.captureOk = state.gameVisuals.Prepare(*g_pGameLevel, pending.position, state.staticScene, upload, pending.reason);
             if (pending.captureOk)
             {
