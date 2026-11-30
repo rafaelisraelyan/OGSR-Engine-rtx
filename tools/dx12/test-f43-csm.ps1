@@ -5,14 +5,85 @@ param(
     [switch]$DescriptorTestsOnly,
     [switch]$CsmWarpOnly,
     [ValidateSet('banked-parity','scalable','adaptive-runtime','shadow-cache','clustered-lighting','page-table','continuous-1','continuous-2','continuous-3','continuous-banked-1','legacy-diagnostic','adaptive-runtime-continuous','shadow-cache-continuous','clustered-lighting-continuous','point-face-continuous','detail-casters','animated-adaptive-cache','present-lifecycle','water-sections','solar-plane','solar-plane-r5','solar-plane-mutation')][string]$WarpCase,
-    [string]$JobLibrary
+    [string]$JobLibrary,
+    [ValidateNotNullOrEmpty()][string]$WaterSourceRef
 )
 
 $ErrorActionPreference = 'Stop'
 if ($DescriptorTestsOnly -and $CsmWarpOnly) { throw 'Выберите один режим тестирования.' }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
-$output = New-Item -ItemType Directory -Path $OutputDirectory
 $engine = Join-Path $root 'ogsr_engine/xr_3da'
+$nativeFile = 'GameDx12NativeFrame.cpp'
+$sceneFile = 'GameDx12StaticScene.cpp'
+if ($PSBoundParameters.ContainsKey('WaterSourceRef')) {
+    if ($WarpCase -ne 'water-sections' -or $DescriptorTestsOnly) {
+        throw 'WaterSourceRef доступен только для -WarpCase water-sections.'
+    }
+    $gitExe = (Get-Command git -CommandType Application | Select-Object -First 1).Source
+    $sourceCommit = & $gitExe -C $root rev-parse --verify --end-of-options "${WaterSourceRef}^{commit}"
+    if ($LASTEXITCODE -ne 0 -or $sourceCommit -cnotmatch '^[0-9a-f]{40}$') {
+        throw "Не удалось определить коммит WaterSourceRef: $WaterSourceRef"
+    }
+    function Get-WaterBlobId([string]$Name) {
+        $id = & $gitExe -C $root rev-parse --verify --end-of-options "${sourceCommit}:ogsr_engine/xr_3da/$Name"
+        if ($LASTEXITCODE -ne 0 -or $id -cnotmatch '^[0-9a-f]{40}$') {
+            throw "В коммите $sourceCommit отсутствует файл ogsr_engine/xr_3da/$Name."
+        }
+        $id
+    }
+    function Read-WaterBlob([string]$Id) {
+        $start = [Diagnostics.ProcessStartInfo]::new()
+        $start.FileName = $gitExe
+        $start.Arguments = "cat-file blob $Id"
+        $start.WorkingDirectory = $root
+        $start.UseShellExecute = $false
+        $start.RedirectStandardOutput = $true
+        $start.StandardOutputEncoding = [Text.Encoding]::UTF8
+        $process = [Diagnostics.Process]::Start($start)
+        try {
+            $source = $process.StandardOutput.ReadToEnd()
+            $process.WaitForExit()
+            if ($process.ExitCode -ne 0) { throw "Не удалось прочитать Git blob $Id." }
+            $source
+        } finally {
+            $process.Dispose()
+        }
+    }
+    $nativeBlob = Get-WaterBlobId $nativeFile
+    $sceneBlob = Get-WaterBlobId $sceneFile
+    $native = Read-WaterBlob $nativeBlob
+    $scene = Read-WaterBlob $sceneBlob
+
+    # NativeFrame компилируется с общими заголовками fixture. Сверяем точные
+    # байты заголовков shader/ABI и локальные транзитивные include NativeFrame.
+    $includePattern = '(?m)^[ \t]*#[ \t]*include[ \t]*"(GameDx12\w+\.h)"'
+    $headers = [Collections.Generic.Queue[string]]::new()
+    foreach ($name in 'GameDx12NativeFrame.h', 'GameDx12WaterHlsl.h', 'GameDx12ShadowFilterHlsl.h') {
+        $headers.Enqueue($name)
+    }
+    foreach ($match in [regex]::Matches($native, $includePattern)) { $headers.Enqueue($match.Groups[1].Value) }
+    $checked = [Collections.Generic.List[string]]::new()
+    while ($headers.Count) {
+        $name = $headers.Dequeue()
+        if ($checked.Contains($name)) { continue }
+        $headerPath = Join-Path $engine $name
+        $pinnedId = Get-WaterBlobId $name
+        $workingId = & $gitExe -C $root hash-object --no-filters -- $headerPath
+        if ($LASTEXITCODE -ne 0 -or $workingId -cne $pinnedId) {
+            throw "Заголовок ogsr_engine/xr_3da/$name отличается от версии в коммите $sourceCommit."
+        }
+        $checked.Add($name)
+        foreach ($match in [regex]::Matches((Get-Content -LiteralPath $headerPath -Raw), $includePattern)) {
+            $headers.Enqueue($match.Groups[1].Value)
+        }
+    }
+    Write-Host "WaterSourceRef ${sourceCommit}: $nativeFile=$nativeBlob $sceneFile=$sceneBlob"
+    Write-Host "WaterSourceRef headers: $($checked -join ', ')"
+} else {
+    $native = Get-Content -LiteralPath (Join-Path $engine $nativeFile) -Raw
+    $scene = Get-Content -LiteralPath (Join-Path $engine $sceneFile) -Raw
+}
+$output = New-Item -ItemType Directory -Path $OutputDirectory
 $math = Join-Path $root '3rd_party/Src/DirectXMath/DirectXMath/Inc'
 $gr = Join-Path $root 'ogsr_engine/Layers/JobSystem'
 $vc = 'C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/VC/Tools/MSVC/14.44.35207'
@@ -23,11 +94,10 @@ $env:LIB = "$vc/lib/x64;$kit/Lib/$sdk/ucrt/x64;$kit/Lib/$sdk/um/x64"
 $cl = "$vc/bin/HostX64/x64/cl.exe"
 $common = '/nologo','/EHsc','/std:c++20','/utf-8','/MT','/O2','/DNOMINMAX',"/I$engine","/I$math"
 $fixtureIncludes = "#include <windows.h>" + [Environment]::NewLine + "void Msg(const char* format, ...);"
-$native = (Get-Content -LiteralPath "$engine/GameDx12NativeFrame.cpp" -Raw).Replace('#include "stdafx.h"', $fixtureIncludes)
+$native = $native.Replace('#include "stdafx.h"', $fixtureIncludes)
 $nativePath = Join-Path $output.FullName 'GameDx12NativeFrame.cpp'
 $native | Set-Content -LiteralPath $nativePath -Encoding utf8
 # Компилируем те же объявления C++ и HLSL, которые использует игровой проход.
-$scene = Get-Content -LiteralPath "$engine/GameDx12StaticScene.cpp" -Raw
 $patterns = @(
     '(?s)constexpr uint32_t kLocalShadowLayers = .*?static_assert\(kFrameConstantsSize == \d+\);',
     '(?s)constexpr const char\* kFrameShaderConstants = R"\(.*?\)";',

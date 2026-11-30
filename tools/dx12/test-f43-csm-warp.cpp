@@ -13,6 +13,8 @@
 #include "GameDx12ShadowAddress.h"
 #include "GameDx12ShadowFilter.h"
 #include "GameDx12DetailShadowDraws.h"
+#include "GameDx12Water.h"
+#include "GameDx12WaterHlsl.h"
 #include "gr/jobs/JobGroup.h"
 #include "gr/jobs/JobSystem.h"
 
@@ -2803,11 +2805,32 @@ static void RunPresentLifecycle(HWND window, IDXGIFactory4& factory, const Frame
     std::puts("PASS: abandoned recording, cancel/retry, resize, minimize/restore, actual DXGI Present and shutdown");
 }
 
+#include "test-f43-water-consumer.h"
+
+static bool WaterPixelMatches(uint32_t pixel, uint32_t expected) noexcept
+{
+    if ((pixel >> 24) != (expected >> 24))
+        return false;
+    for (uint32_t shift : {0u, 8u, 16u})
+    {
+        const auto actual = static_cast<int>((pixel >> shift) & 255u);
+        const auto reference = static_cast<int>((expected >> shift) & 255u);
+        if (std::abs(actual - reference) > 1)
+            return false;
+    }
+    return true;
+}
+
 static void RunWaterSections(HWND window, IDXGIFactory4& factory, const Frame::Owner& owner)
 {
     Check(_putenv_s("OGSR_DX12_GAME_WATER", "1") == 0, "enable native water resources");
-    constexpr float colors[][4] = {{1.f, 0.f, 0.f, 1.f}, {0.f, 1.f, 0.f, 1.f}};
-    constexpr uint32_t expected[] = {0xff0000ffu, 0xff00ff00u};
+    // Mode 46 преобразует линейный результат сэмплирования обратно в sRGB.
+    constexpr float colors[][4] = {{64.f / 255.f, 128.f / 255.f, 192.f / 255.f, 1.f},
+        {160.f / 255.f, 80.f / 255.f, 48.f / 255.f, 1.f}};
+    constexpr float sentinel[4] = {1.f, 0.f, 1.f, 1.f};
+    constexpr uint32_t expected[] = {0xffc08040u, 0xff3050a0u, 0xff7898d0u};
+    constexpr const char* cases[] = {"section-1", "section-2", "wrong-unorm"};
+    WaterConsumer consumer(owner.device);
     ShowWindow(window, SW_SHOWNOACTIVATE);
 
     for (const char* mode : {"single", "multi"})
@@ -2844,20 +2867,33 @@ static void RunWaterSections(HWND window, IDXGIFactory4& factory, const Frame::O
         const auto recordAndSubmit = [&](uint32_t width, uint32_t height)
         {
             const auto recording = beginColor(width, height);
-            const auto source = recording.opaqueColor->GetDesc();
-            Check(source.Width == width && source.Height == height, "opaque copy resized with the viewport");
-            std::array<Readback, 2> copies{Readback(owner.device, source, 1), Readback(owner.device, source, 1)};
+            const auto opaque = recording.opaqueColor->GetDesc();
+            Check(opaque.Width == width && opaque.Height == height, "opaque copy resized with the viewport");
+            const auto source = recording.color->GetDesc();
+            std::array copies{Readback(owner.device, source, 1), Readback(owner.device, source, 1),
+                Readback(owner.device, source, 1)};
+            auto bindings = consumer.Bind(recording);
             auto& list = *recording.list;
-            constexpr auto shaderRead = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            constexpr auto targetState = D3D12_RESOURCE_STATE_RENDER_TARGET;
             constexpr auto copySource = D3D12_RESOURCE_STATE_COPY_SOURCE;
-            for (size_t section = 0; section < copies.size(); ++section)
+            const auto drawAndRead = [&](Readback& image, bool wrongFormat)
+            {
+                // Заливка после BeginWater убирает из RTV исходный цвет. Его может вернуть только draw.
+                list.ClearRenderTargetView(recording.rtv, sentinel, 0, nullptr);
+                consumer.Draw(recording, *bindings.Get(), wrongFormat);
+                list.OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+                Transition(list, *recording.color, targetState, copySource);
+                image.Copy(list, *recording.color, 0);
+                Transition(list, *recording.color, copySource, targetState);
+                list.OMSetRenderTargets(1, &recording.rtv, FALSE, &recording.readOnlyDsv);
+            };
+            for (size_t section = 0; section < std::size(colors); ++section)
             {
                 list.ClearRenderTargetView(recording.rtv, colors[section], 0, nullptr);
                 recording.BeginWater();
-                // Только readback теста. Следующий проход снова получает SRV.
-                Transition(list, *recording.opaqueColor, shaderRead, copySource);
-                copies[section].Copy(list, *recording.opaqueColor, 0);
-                Transition(list, *recording.opaqueColor, copySource, shaderRead);
+                drawAndRead(copies[section], false);
+                if (section == 1)
+                    drawAndRead(copies[2], true);
                 recording.EndWater();
                 list.ClearDepthStencilView(recording.dsv, D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr);
             }
@@ -2865,11 +2901,15 @@ static void RunWaterSections(HWND window, IDXGIFactory4& factory, const Frame::O
             std::exception_ptr presentError;
             try { hr = frame.Present(owner, 0); }
             catch (...) { presentError = std::current_exception(); }
-            // Present может вернуть ошибку после Execute. Держим обе копии до fence.
+            // Present может вернуть ошибку после Execute. Ресурсы теста живут до fence.
             const auto completed = frame.Drain(owner);
             if (FAILED(completed))
+            {
                 for (auto& copy : copies)
                     copy.buffer.Detach(); // Завершение не подтверждено, хранить до выхода.
+                bindings.Detach();
+                consumer.Detach();
+            }
             if (presentError)
                 std::rethrow_exception(presentError);
             Require(completed, "complete native water readbacks");
@@ -2880,17 +2920,21 @@ static void RunWaterSections(HWND window, IDXGIFactory4& factory, const Frame::O
         Check(SetWindowPos(window, nullptr, 0, 0, 64, 40, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) != 0,
             "resize after water fixture submission");
         auto resized = recordAndSubmit(64, 40);
-        for (size_t section = 0; section < first.size(); ++section)
+        for (size_t sample = 0; sample < first.size(); ++sample)
         {
-            const auto before = first[section].Pixel(0, 24, 24);
-            const auto after = resized[section].Pixel(0, 32, 20);
-            std::printf("water sections mode=%s section=%zu initial=%08x resized=%08x expected=%08x\n",
-                mode, section + 1, before, after, expected[section]);
-            Check(before == expected[section] && after == expected[section], "native water opaque copy readback");
+            const auto before = first[sample].Pixel(0, 24, 24);
+            const auto after = resized[sample].Pixel(0, 32, 20);
+            std::printf("waterMain mode=%s case=%s initial=%08x resized=%08x expected=%08x\n",
+                mode, cases[sample], before, after, expected[sample]);
+            Check(WaterPixelMatches(before, expected[sample]) && WaterPixelMatches(after, expected[sample]),
+                "production waterMain ViewMode 46 readback");
+            if (sample == 2)
+                Check(!WaterPixelMatches(before, expected[1]) && !WaterPixelMatches(after, expected[1]),
+                    "water readback oracle must reject the wrong UNORM view");
         }
         frame.Release();
     }
-    std::puts("PASS: both native water sections copied distinct colors, including cancel/retry, resize and color-list handoff");
+    std::puts("PASS: production waterMain sampled both native sections and detected the wrong t4 format");
 }
 
 void RunSolarPlane(HWND window, IDXGIFactory2& factory, const Frame::Owner& owner, bool r5, bool clampMutation)
