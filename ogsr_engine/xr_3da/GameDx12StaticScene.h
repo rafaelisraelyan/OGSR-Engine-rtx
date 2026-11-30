@@ -239,15 +239,23 @@ public:
                             const DirectX::XMFLOAT4X4& viewProjection, const float cameraPosition[3],
                             const gamelight12::FrameSnapshot& lighting, gameaux12::LevelDetails* details);
 
+    struct SceneFrameView;
     bool RecordNativeFrame(GameDx12NativeFrame12::Recording recording,
                            const GameDx12NativeFrame12::Owner& owner, IDXGIAdapter3* adapter,
-                           const DirectX::XMFLOAT4X4& logicalViewProjection,
-                           const float cameraPosition[3], const gameaux12::Frame& extras,
-                           const SunFrame& sun,
-                           const gamelight12::FrameSnapshot& lighting,
-                           const gamewater12::Frame& water,
+                           const SceneFrameView& scene,
                            FrameStats12& stats, AuxStats& auxStats,
                            std::string& reason);
+
+    // Снимки заимствуются только на время синхронной записи и её GR join.
+    struct SceneFrameView
+    {
+        const DirectX::XMFLOAT4X4& viewProjection;
+        const float* cameraPosition;
+        const gameaux12::Frame& extras;
+        const SunFrame& sun;
+        const gamelight12::FrameSnapshot& lighting;
+        const gamewater12::Frame& water;
+    };
 
     game_shadow12::ShadowDescriptors* ShadowPageDescriptors() const noexcept
     {

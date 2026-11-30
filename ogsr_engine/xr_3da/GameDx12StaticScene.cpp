@@ -4235,13 +4235,10 @@ GameDx12StaticScene12::SunFrame GameDx12StaticScene12::CaptureSunFrame(
 bool GameDx12StaticScene12::RecordNativeFrame(
     GameDx12NativeFrame12::Recording recording,
     const GameDx12NativeFrame12::Owner& owner, IDXGIAdapter3* adapter,
-    const DirectX::XMFLOAT4X4& logicalViewProjection,
-    const float cameraPosition[3], const gameaux12::Frame& extras,
-    const SunFrame& sun,
-    const gamelight12::FrameSnapshot& lighting,
-    const gamewater12::Frame& water,
+    const SceneFrameView& scene,
     FrameStats12& stats, AuxStats& auxStats, std::string& reason)
 {
+    const auto& [logicalViewProjection, cameraPosition, extras, sun, lighting, water] = scene;
     auto* list = recording.list;
     const uint32_t frameSlot = recording.slot;
     stats = FrameStats12{};

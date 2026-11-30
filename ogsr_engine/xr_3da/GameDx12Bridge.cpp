@@ -2718,9 +2718,9 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
         {
             if (!pending.captureOk ||
                 !state.staticScene.RecordNativeFrame(
-                    recording, owner, state.nativeMemoryAdapter.Get(), pending.viewProjection, pending.position,
-                    state.gameVisuals.Snapshot(), pending.sun,
-                    lighting, pending.water, sceneStats, auxDraws, reason))
+                    recording, owner, state.nativeMemoryAdapter.Get(),
+                    {pending.viewProjection, pending.position, state.gameVisuals.Snapshot(), pending.sun,
+                        lighting, pending.water}, sceneStats, auxDraws, reason))
                 hr = E_FAIL;
             else
             {
