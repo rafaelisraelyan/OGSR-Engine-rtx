@@ -4,8 +4,110 @@
 #include "GameDx12ShadowSchedule.h"
 #include "GameDx12ShadowBatchPlan.h"
 
+#include <array>
+#include <chrono>
+
 namespace game_shadow12
 {
+enum class FixedShadowStage { None, Open, Dispatch, Close, Color };
+
+template <class Draws>
+struct FixedShadowResult
+{
+    Draws draws;
+    HRESULT closed = E_PENDING;
+    DWORD thread = 0;
+    std::chrono::steady_clock::time_point start{};
+    std::chrono::steady_clock::time_point end{};
+};
+
+// Для фиксированных карт входные переходы записываются в основной список,
+// а обратные — в цветной. Dispatch ждёт все принятые задачи и при ошибке.
+// Отменой кадра после возврата владеет вызывающий код.
+template <class Pass, class Draw, class Accumulate, class Report, class Dispatch>
+FixedShadowStage RecordFixedShadowPasses(GameDx12NativeFrame12::Recording& recording,
+    std::span<const Pass> passes, bool prepared, bool sample, Draw&& draw, Accumulate&& accumulate,
+    Report&& report, Dispatch&& dispatch)
+{
+    if (passes.empty())
+        return FixedShadowStage::None;
+    constexpr size_t maxViews = GameDx12NativeFrame12::kShadowListCount;
+    if (passes.size() > maxViews)
+        return FixedShadowStage::Open;
+    const auto count = static_cast<uint32_t>(passes.size());
+    const auto transition = [&](std::span<const Pass> batch, D3D12_RESOURCE_STATES before,
+                                D3D12_RESOURCE_STATES after)
+    {
+        std::array<D3D12_RESOURCE_BARRIER, maxViews> barriers{};
+        for (size_t index = 0; index < batch.size(); ++index)
+        {
+            const auto& pass = batch[index];
+            barriers[index].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            barriers[index].Transition = {pass.resource, pass.slice, before, after};
+        }
+        recording.list->ResourceBarrier(static_cast<UINT>(batch.size()), barriers.data());
+    };
+    constexpr auto sampled = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    constexpr auto writable = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+
+    if (!recording.UsesShadowLists())
+    {
+        for (uint32_t index = 0; index < count; ++index)
+        {
+            const auto batch = passes.subspan(index, 1);
+            transition(batch, sampled, writable);
+            accumulate(index, draw(*recording.list, index));
+            recording.list->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+            transition(batch, writable, sampled);
+        }
+        return FixedShadowStage::None;
+    }
+
+    transition(passes, sampled, writable);
+    using Draws = decltype(draw(*recording.list, 0u));
+    std::array<ID3D12GraphicsCommandList*, maxViews> lists{};
+    std::array<FixedShadowResult<Draws>, maxViews> results{};
+    for (uint32_t index = 0; index < count; ++index)
+        if (FAILED(recording.OpenShadowList(index, lists[index])))
+            return FixedShadowStage::Open;
+
+    const bool parallel = recording.UsesParallelShadowLists() && count > 1 && prepared;
+    const auto work = [&](uint32_t first, uint32_t last, uint32_t)
+    {
+        for (uint32_t index = first; index < last; ++index)
+        {
+            auto& result = results[index];
+            if (sample)
+            {
+                result.thread = GetCurrentThreadId();
+                result.start = std::chrono::steady_clock::now();
+            }
+            result.draws = draw(*lists[index], index);
+            result.closed = recording.CloseShadowList(index);
+            if (sample)
+                result.end = std::chrono::steady_clock::now();
+        }
+    };
+    if (parallel)
+    {
+        if (!dispatch(count, work))
+            return FixedShadowStage::Dispatch;
+    }
+    else
+        work(0, count, 0);
+    for (uint32_t index = 0; index < count; ++index)
+    {
+        if (FAILED(results[index].closed))
+            return FixedShadowStage::Close;
+        accumulate(index, results[index].draws);
+    }
+    report(parallel, std::span<const FixedShadowResult<Draws>>(results.data(), count));
+    if (FAILED(recording.BeginColorList()))
+        return FixedShadowStage::Color;
+    transition(passes, writable, sampled);
+    return FixedShadowStage::None;
+}
+
 struct ShadowRecordingPass
 {
     uint32_t projection = 0;

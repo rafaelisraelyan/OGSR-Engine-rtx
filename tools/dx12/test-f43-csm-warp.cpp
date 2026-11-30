@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <string>
 #include <DirectXMath.h>
 #include "GameDx12Lighting.h"
@@ -659,12 +660,81 @@ struct Readback
 
 using Frame = GameDx12NativeFrame12;
 
+enum class FixedProbe { None, Baseline, Candidate, Fallback };
+
+#ifdef OGSR_TEST_FIXED_SHADOW_RECORDING
+struct FixedProbePass
+{
+    game_shadow12::View view;
+    ID3D12Resource* resource;
+    uint32_t slice;
+    D3D12_CPU_DESCRIPTOR_HANDLE dsv;
+    uint32_t size;
+    const void* planes = nullptr;
+    bool dynamic = false;
+};
+
+template<class Draw, class Accumulate, class Dispatch>
+bool RecordFixedBaseline(Frame::Recording& recording, std::span<const FixedProbePass> passes,
+    const ComPtr<ID3D12Resource>& m_sunShadow, const ComPtr<ID3D12Resource>& m_localShadow,
+    bool usePrepared, const Draw& draw, const Accumulate& accumulate, const Dispatch& dispatch)
+{
+    // Адаптер входов стенда к неизменённому телу исходной записи из Git.
+    using ShadowPass = FixedProbePass;
+    using ShadowDraws = uint32_t;
+    using Clock = std::chrono::steady_clock;
+    struct GameDx12GRRangeStats12
+    {
+        uint32_t backgroundWorkers = 0;
+        uint64_t submitted = 0, completed = 0;
+        double submitMs = 0, waitMs = 0;
+    };
+    struct { uint64_t frame = 0; } lighting;
+    struct
+    {
+        uint64_t grRecordJobs = 0, grRecordCompleted = 0;
+        double grRecordWaitMs = 0;
+        uint32_t commandLists = 0;
+    } stats;
+    std::string reason;
+    const auto Fail = [](std::string&, const std::string&) { return false; };
+    const auto GameDx12GR_RunRanges = [&](uint32_t count, uint32_t, const auto& work,
+        GameDx12GRRangeStats12&, std::string&)
+    {
+        return dispatch(count, work);
+    };
+    const auto recordShadowMap = [&](ID3D12GraphicsCommandList* list, D3D12_CPU_DESCRIPTOR_HANDLE,
+        uint32_t, uint32_t projection, const void*, bool)
+    {
+        const auto pass = std::find_if(passes.begin(), passes.end(), [projection](const auto& candidate)
+        {
+            return candidate.view.projection == projection;
+        });
+        Check(pass != passes.end(), "original fixed shadow projection");
+        return draw(*list, static_cast<uint32_t>(pass - passes.begin()));
+    };
+    const auto accumulateShadows = [&](const ShadowPass& pass, const ShadowDraws& draws)
+    {
+        accumulate(static_cast<uint32_t>(&pass - passes.data()), draws);
+    };
+    const auto passCount = static_cast<uint32_t>(passes.size());
+    const auto activePasses = passes;
+    auto* list = recording.list;
+    constexpr bool sampleCsm = false;
+    constexpr auto depthState = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+    constexpr auto sampleState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+#include "fixed-shadow-baseline.inc"
+    return true;
+}
+#endif
+
 std::vector<uint32_t> Run(HWND window, IDXGIFactory2& factory, const Frame::Owner& owner,
     const char* mode, uint32_t sunCount, uint32_t localCount, uint32_t workers = 0,
-    Mutation mutation = Mutation::None, bool banked51 = false)
+    Mutation mutation = Mutation::None, bool banked51 = false, FixedProbe fixedProbe = FixedProbe::None)
 {
     const bool multi = std::strcmp(mode, "legacy") != 0;
     const bool parallel = std::strcmp(mode, "parallel") == 0;
+    const bool fixed = fixedProbe != FixedProbe::None;
     Check(_putenv_s("OGSR_DX12_GAME_METRICS", banked51 ? "1" : "0") == 0, "banked timestamp mode");
     Check(_putenv_s("OGSR_DX12_GAME_COMMAND_LISTS", mode) == 0, "set command list mode");
     gr::jobs::JobSystem jobs;
@@ -739,7 +809,125 @@ std::vector<uint32_t> Run(HWND window, IDXGIFactory2& factory, const Frame::Owne
         device.CreateDepthStencilView(mapsFor(view).resource.Get(), &desc, {handle.ptr + stride * index});
     }
 
-    if (multi)
+    const auto drawDepth = [&](ID3D12GraphicsCommandList& target, uint32_t pass)
+    {
+        const auto view = passView(pass);
+        const D3D12_CPU_DESCRIPTOR_HANDLE sliceDsv{handle.ptr + stride * pass};
+        target.ClearDepthStencilView(sliceDsv, D3D12_CLEAR_FLAG_DEPTH,
+            mapsFor(view).clear + mapsFor(view).step * static_cast<float>(view.Slice()), 0, 0, nullptr);
+        if (view.IsSun() && view.Slice() == 0)
+            for (int y = 0; y < 3; ++y)
+                for (int x = 0; x < ref::Size; ++x)
+                {
+                    const D3D12_RECT texel{x,y,x+1,y+1};
+                    target.ClearDepthStencilView(sliceDsv, D3D12_CLEAR_FLAG_DEPTH, ref::Texel(0,x,y), 0, 1, &texel);
+                }
+    };
+
+#ifdef OGSR_TEST_FIXED_SHADOW_RECORDING
+    std::vector<FixedProbePass> fixedPasses;
+    if (fixed)
+        for (uint32_t index = 0; index < passCount; ++index)
+        {
+            const auto view = passView(index);
+            fixedPasses.push_back({view, mapsFor(view).resource.Get(), view.Slice(),
+                {handle.ptr + stride * index}, ref::Size});
+        }
+    const auto recordFixed = [&](Frame::Recording& recording, bool failDispatch = false)
+    {
+        const bool prepared = fixedProbe != FixedProbe::Fallback;
+        auto* const initialList = recording.list;
+        uint32_t dispatches = 0, reports = 0;
+        std::vector<uint32_t> order;
+        std::array<ID3D12GraphicsCommandList*, game_shadow12::MaxViews> shadowLists{};
+        const auto draw = [&](ID3D12GraphicsCommandList& target, uint32_t index)
+        {
+            const auto& pass = fixedPasses[index];
+            shadowLists[index] = &target;
+            recording.StampShadow(target, pass.view.projection, false);
+            target.OMSetRenderTargets(0, nullptr, FALSE, &pass.dsv);
+            drawDepth(target, index);
+            recording.StampShadow(target, pass.view.projection, true);
+            return index + 1;
+        };
+        const auto accumulate = [&](uint32_t index, const uint32_t& result)
+        {
+            Check(result == index + 1, "fixed shadow per-view result");
+            order.push_back(index);
+        };
+        const auto report = [&](bool recordedParallel, const auto& results)
+        {
+            ++reports;
+            Check(recordedParallel == (parallel && prepared) && results.size() == passCount,
+                "fixed shadow report mode and view count");
+        };
+        const auto dispatch = [&](uint32_t count, const auto& work)
+        {
+            ++dispatches;
+            auto group = jobs.CreateGroup();
+            try
+            {
+                group.ParallelFor(count, 1, [&](uint32_t first, uint32_t last, uint32_t worker)
+                {
+                    work(first, last, worker);
+                    if (failDispatch && first == 0)
+                        throw std::runtime_error("fixed shadow GR callback failure");
+                });
+                group.Wait();
+                return true;
+            }
+            catch (...)
+            {
+                group.DrainNoThrow();
+                return false;
+            }
+        };
+
+        if (fixedProbe == FixedProbe::Baseline)
+        {
+            Check(RecordFixedBaseline(recording, fixedPasses, sun.resource, local.resource, prepared,
+                draw, accumulate, dispatch), "original fixed shadow recording");
+        }
+        else
+        {
+            const auto stage = game_shadow12::RecordFixedShadowPasses(recording,
+                std::span<const FixedProbePass>(fixedPasses), prepared, true, draw, accumulate, report, dispatch);
+            if (failDispatch)
+            {
+                Check(stage == game_shadow12::FixedShadowStage::Dispatch && dispatches == 1 &&
+                    order.empty() && reports == 0 && recording.list == initialList,
+                    "fixed shadow failure stops before color and result publication");
+                return;
+            }
+            Check(stage == game_shadow12::FixedShadowStage::None && reports == (multi ? 1u : 0u),
+                "production fixed shadow recording");
+        }
+
+        Check(dispatches == (parallel && prepared ? 1u : 0u) && order.size() == passCount &&
+            (recording.list != initialList) == multi, "fixed shadow dispatch and color list");
+        for (uint32_t index = 0; index < passCount; ++index)
+        {
+            Check(order[index] == index && shadowLists[index] != nullptr &&
+                (shadowLists[index] != initialList) == multi, "fixed shadow ordered result and target list");
+            if (multi)
+                for (uint32_t prior = 0; prior < index; ++prior)
+                    Check(shadowLists[index] != shadowLists[prior], "fixed shadow lists stay exclusive");
+        }
+    };
+    if (parallel && fixedProbe == FixedProbe::Candidate)
+    {
+        Frame::Recording abandoned;
+        Require(frame.Begin(window, owner, abandoned), "begin fixed shadow fault frame");
+        const auto before = owner.fenceValue;
+        recordFixed(abandoned, true);
+        Require(frame.Cancel(), "cancel fixed shadow recording failure after GR join");
+        Check(frame.Present(owner, 0) == E_FAIL && owner.fenceValue == before,
+            "failed fixed shadow recording cannot submit or signal");
+        std::puts("fixed shadow GR fault: dispatch failed, color not started, no submission or fence advance");
+    }
+#endif
+
+    if (multi && !fixed)
     {
         Frame::Recording incomplete;
         Require(frame.Begin(window, owner, incomplete), "begin incomplete frame");
@@ -763,8 +951,11 @@ std::vector<uint32_t> Run(HWND window, IDXGIFactory2& factory, const Frame::Owne
     std::vector<uint32_t> result;
     uint32_t mismatches = 0;
     bool observedTiming = false;
-    const uint32_t frameCount = forcedRadius ? 8u + forcedRadius + (continuousBanked ? 2u : 0u) : mutation == Mutation::None && !legacyDiagnostic ? 8u : 1u;
-    for (uint32_t index = forcedRadius && mutation == Mutation::None ? 7u + forcedRadius : continuousOnly && mutation == Mutation::None ? 8u : 0u; index < frameCount; ++index)
+    const uint32_t frameCount = fixed ? 4u : forcedRadius ? 8u + forcedRadius + (continuousBanked ? 2u : 0u) :
+        mutation == Mutation::None && !legacyDiagnostic ? 8u : 1u;
+    const uint32_t firstFrame = fixed ? 0u : forcedRadius && mutation == Mutation::None ? 7u + forcedRadius :
+        continuousOnly && mutation == Mutation::None ? 8u : 0u;
+    for (uint32_t index = firstFrame; index < frameCount; ++index)
     {
         const int windowSize = index < 3 ? 48 : 64;
         Check(SetWindowPos(window, nullptr, 0, 0, windowSize, windowSize,
@@ -791,48 +982,46 @@ std::vector<uint32_t> Run(HWND window, IDXGIFactory2& factory, const Frame::Owne
             Check(recording.SetShadowTimingViews(std::span(ids.data(), passCount)) == S_OK,
                 "enable banked CSM/local timestamps");
         }
-        std::array<ID3D12GraphicsCommandList*, game_shadow12::MaxViews> shadowLists{};
-        for (uint32_t pass = 0; pass < passCount; ++pass)
+        const auto recordDirect = [&]
         {
-            const auto view = passView(pass);
-            Transition(*recording.list, *mapsFor(view).resource.Get(), sampleState, depthState, view.Slice());
-            shadowLists[pass] = recording.list;
-            if (multi)
-                Require(recording.OpenShadowList(pass, shadowLists[pass]), "open exclusive shadow list");
-        }
-        const auto record = [&](uint32_t first, uint32_t last, uint32_t)
-        {
-            for (uint32_t pass = first; pass < last; ++pass)
+            std::array<ID3D12GraphicsCommandList*, game_shadow12::MaxViews> shadowLists{};
+            for (uint32_t pass = 0; pass < passCount; ++pass)
             {
                 const auto view = passView(pass);
-                recording.StampShadow(*shadowLists[pass], view.projection, false);
-                shadowLists[pass]->ClearDepthStencilView({handle.ptr + stride * pass}, D3D12_CLEAR_FLAG_DEPTH,
-                    mapsFor(view).clear + mapsFor(view).step * static_cast<float>(view.Slice()), 0, 0, nullptr);
-                if (view.IsSun() && view.Slice() == 0)
-                {
-                    for (int y = 0; y < 3; ++y)
-                        for (int x = 0; x < ref::Size; ++x)
-                        {
-                            const D3D12_RECT texel{x,y,x+1,y+1};
-                            shadowLists[pass]->ClearDepthStencilView({handle.ptr + stride * pass},
-                                D3D12_CLEAR_FLAG_DEPTH, ref::Texel(0,x,y), 0, 1, &texel);
-                        }
-                }
-                recording.StampShadow(*shadowLists[pass], view.projection, true);
+                Transition(*recording.list, *mapsFor(view).resource.Get(), sampleState, depthState, view.Slice());
+                shadowLists[pass] = recording.list;
                 if (multi)
-                    Require(recording.CloseShadowList(pass), "close exclusive shadow list");
+                    Require(recording.OpenShadowList(pass, shadowLists[pass]), "open exclusive shadow list");
             }
+            const auto record = [&](uint32_t first, uint32_t last, uint32_t)
+            {
+                for (uint32_t pass = first; pass < last; ++pass)
+                {
+                    const auto view = passView(pass);
+                    recording.StampShadow(*shadowLists[pass], view.projection, false);
+                    drawDepth(*shadowLists[pass], pass);
+                    recording.StampShadow(*shadowLists[pass], view.projection, true);
+                    if (multi)
+                        Require(recording.CloseShadowList(pass), "close exclusive shadow list");
+                }
+            };
+            if (parallel)
+            {
+                auto group = jobs.CreateGroup();
+                group.ParallelFor(passCount, 1, record);
+                group.Wait();
+            }
+            else
+                record(0, passCount, 0);
+            if (multi)
+                Require(recording.BeginColorList(), "begin color list");
         };
-        if (parallel)
-        {
-            auto group = jobs.CreateGroup();
-            group.ParallelFor(passCount, 1, record);
-            group.Wait();
-        }
+#ifdef OGSR_TEST_FIXED_SHADOW_RECORDING
+        if (fixed)
+            recordFixed(recording);
         else
-            record(0, passCount, 0);
-        if (multi)
-            Require(recording.BeginColorList(), "begin color list");
+#endif
+            recordDirect();
         Readback sunDepth(device, sun.desc, sunCount);
         Readback localDepth(device, local.desc, (std::max)(localCount, 1u));
         for (uint32_t pass = 0; pass < passCount; ++pass)
@@ -840,7 +1029,7 @@ std::vector<uint32_t> Run(HWND window, IDXGIFactory2& factory, const Frame::Owne
             const auto view = passView(pass);
             auto& resource = *mapsFor(view).resource.Get();
             const auto slice = view.Slice();
-            Transition(*recording.list, resource, depthState, copyState, slice);
+            Transition(*recording.list, resource, fixed ? sampleState : depthState, copyState, slice);
             (view.IsSun() ? sunDepth : localDepth).Copy(*recording.list, resource, slice);
             Transition(*recording.list, resource, copyState, sampleState, slice);
         }
@@ -945,7 +1134,9 @@ std::vector<uint32_t> Run(HWND window, IDXGIFactory2& factory, const Frame::Owne
     if (parallel)
     {
         const auto stats = jobs.GetStats();
-        Check(stats.tasksSubmitted == frameCount + 1 && stats.tasksCompleted == frameCount + 1 && stats.jobFailures == 1 &&
+        const uint32_t expectedFaults = !fixed || fixedProbe == FixedProbe::Candidate ? 1u : 0u;
+        const uint32_t expectedTasks = fixedProbe == FixedProbe::Fallback ? 0u : frameCount + expectedFaults;
+        Check(stats.tasksSubmitted == expectedTasks && stats.tasksCompleted == expectedTasks && stats.jobFailures == expectedFaults &&
             stats.unobservedFailures == 0, "GR close/drain counters");
         std::printf("GR workers=%u submit=%llu complete=%llu observed_faults=%llu\n", workers,
             static_cast<unsigned long long>(stats.tasksSubmitted), static_cast<unsigned long long>(stats.tasksCompleted),
@@ -3204,6 +3395,10 @@ int main(int argc, char** argv)
         const bool sequentialOnly = argc > 1 && std::strcmp(argv[1], "--sequential") == 0;
         const bool pageTableOnly = argc > 1 && std::strcmp(argv[1], "--page-table") == 0;
         const bool bankedOnly = argc > 1 && std::strcmp(argv[1], "--banked-parity") == 0;
+        const bool fixedOnly = argc > 1 && std::strcmp(argv[1], "--fixed-recording") == 0;
+#ifndef OGSR_TEST_FIXED_SHADOW_RECORDING
+        Check(!fixedOnly, "fixed recording fixture requires -WarpCase fixed-recording");
+#endif
         const bool scalableOnly = argc > 1 && std::strcmp(argv[1], "--scalable") == 0;
         const bool mixedOnly = argc > 1 && (std::strcmp(argv[1], "--adaptive-runtime") == 0 ||
             std::strcmp(argv[1], "--adaptive-runtime-continuous") == 0);
@@ -3349,6 +3544,32 @@ int main(int argc, char** argv)
             Run(window, *factory.Get(), owner, "legacy", 2, 8, 0, Mutation::None, continuousBanked);
             std::puts("PASS: continuous CSM and local numerical readback");
         }
+#ifdef OGSR_TEST_FIXED_SHADOW_RECORDING
+        else if (fixedOnly)
+        {
+            // Численный эталон banked использует профиль continuous-banked-1.
+            forcedRadius = 1;
+            continuousOnly = continuousBanked = true;
+            for (const char* mode : {"legacy", "multi", "parallel"})
+            {
+                std::printf("fixed shadow checking mode=%s\n", mode);
+                std::fflush(stdout);
+                const auto baseline = Run(window, *factory.Get(), owner, mode, 2, 8, 2,
+                    Mutation::None, true, FixedProbe::Baseline);
+                const auto candidate = Run(window, *factory.Get(), owner, mode, 2, 8, 2,
+                    Mutation::None, true, FixedProbe::Candidate);
+                Check(!baseline.empty() && baseline == candidate, "fixed shadow exact D32 and color parity");
+                if (std::strcmp(mode, "parallel") == 0)
+                    Check(baseline == Run(window, *factory.Get(), owner, mode, 2, 8, 2,
+                        Mutation::None, true, FixedProbe::Fallback), "fixed shadow unprepared fallback parity");
+                uint64_t digest = 14695981039346656037ull;
+                for (const uint32_t word : candidate)
+                    digest = (digest ^ word) * 1099511628211ull;
+                std::printf("fixed shadow mode=%s records=%zu digest=%016llx\n", mode, candidate.size(),
+                    static_cast<unsigned long long>(digest));
+            }
+        }
+#endif
         else if (bankedOnly)
         {
             for (const uint32_t local : {0u, 8u})
@@ -3417,6 +3638,7 @@ int main(int argc, char** argv)
         std::printf("D3D12 expected clear-value warnings=%u\n", expectedClearWarnings);
         std::puts(solar ? "PASS: D3D12 Debug Layer + GBV, solar plane diagnostic" :
             waterSections ? "PASS: D3D12 Debug Layer + GBV, native water sections" :
+            fixedOnly ? "PASS: D3D12 Debug Layer + GBV, fixed shadow recording and cancellation parity" :
             detailsOnly ? "PASS: WARP Debug Layer + GBV, detail caster preparation" :
             pointOnly ? "PASS: WARP Debug Layer + GBV, point edge/corner and spot cone" :
             continuousOnly ? "PASS: WARP Debug Layer + GBV, one specialized radius" :

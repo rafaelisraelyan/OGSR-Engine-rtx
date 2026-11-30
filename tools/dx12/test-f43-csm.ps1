@@ -4,12 +4,14 @@ param(
     [switch]$Sequential,
     [switch]$DescriptorTestsOnly,
     [switch]$CsmWarpOnly,
-    [ValidateSet('banked-parity','scalable','adaptive-runtime','shadow-cache','clustered-lighting','page-table','continuous-1','continuous-2','continuous-3','continuous-banked-1','legacy-diagnostic','adaptive-runtime-continuous','shadow-cache-continuous','clustered-lighting-continuous','point-face-continuous','detail-casters','animated-adaptive-cache','present-lifecycle','water-sections','solar-plane','solar-plane-r5','solar-plane-mutation')][string]$WarpCase,
+    [switch]$BuildOnly,
+    [ValidateSet('banked-parity','fixed-recording','scalable','adaptive-runtime','shadow-cache','clustered-lighting','page-table','continuous-1','continuous-2','continuous-3','continuous-banked-1','legacy-diagnostic','adaptive-runtime-continuous','shadow-cache-continuous','clustered-lighting-continuous','point-face-continuous','detail-casters','animated-adaptive-cache','present-lifecycle','water-sections','solar-plane','solar-plane-r5','solar-plane-mutation')][string]$WarpCase,
     [string]$JobLibrary,
     [ValidateNotNullOrEmpty()][string]$WaterSourceRef
 )
 
 $ErrorActionPreference = 'Stop'
+if ($BuildOnly) { $CsmWarpOnly = $true }
 if ($DescriptorTestsOnly -and $CsmWarpOnly) { throw 'Выберите один режим тестирования.' }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $engine = Join-Path $root 'ogsr_engine/xr_3da'
@@ -112,6 +114,41 @@ $declarations = foreach ($pattern in $patterns) {
 ("#include `"GameDx12ShadowFilterHlsl.h`"" + [Environment]::NewLine + ($declarations -join [Environment]::NewLine)) | Set-Content -LiteralPath "$($output.FullName)/production-shadow.inc" -Encoding utf8
 if (!$JobLibrary) { $JobLibrary = "$gr/x64/ReleaseDX12/gr_job_system.lib" }
 $common += "/I$($output.FullName)"
+if ($WarpCase -eq 'fixed-recording') {
+    $baseline = '0c9583983e4602d4f6828bf1b37926a36a44cb0a'
+    $scenePath = "${baseline}:ogsr_engine/xr_3da/$sceneFile"
+    $baselineBlob = & git -C $root rev-parse --verify --end-of-options $scenePath
+    if ($LASTEXITCODE -ne 0 -or $baselineBlob -cnotmatch '^[0-9a-f]{40}$') {
+        throw "Не найден production baseline fixed shadow recording: $scenePath"
+    }
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = (Get-Command git -CommandType Application | Select-Object -First 1).Source
+    $start.Arguments = "cat-file blob $baselineBlob"
+    $start.WorkingDirectory = $root
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $baselineScene = $process.StandardOutput.ReadToEnd()
+        $process.WaitForExit()
+        if ($process.ExitCode -ne 0) { throw "Не прочитан baseline fixed shadow recording: $baselineBlob" }
+    } finally {
+        $process.Dispose()
+    }
+    $transitionPattern = '(?ms)^    const auto transitionShadows = .*?^    };\n'
+    $recordPattern = '(?ms)^    else if \(passCount != 0 && recording\.UsesShadowLists\(\)\)\n.*?(?=^    std::memcpy\(frameDestination \+ offsetof\(SceneFrameConstants, sunCasterCounts\),)'
+    $transitions = [regex]::Matches($baselineScene, $transitionPattern)
+    $recording = [regex]::Matches($baselineScene, $recordPattern)
+    if ($transitions.Count -ne 1 -or $recording.Count -ne 1) {
+        throw 'Границы исходной записи fixed shadows отсутствуют или неоднозначны.'
+    }
+    $baselinePath = Join-Path $output.FullName 'fixed-shadow-baseline.inc'
+    [IO.File]::WriteAllText($baselinePath, ($transitions[0].Value + "    if (false) {}`n" + $recording[0].Value))
+    $baselineHash = (Get-FileHash -LiteralPath $baselinePath -Algorithm SHA256).Hash
+    Write-Host "Fixed shadow baseline commit=$baseline blob=$baselineBlob generated_sha256=$baselineHash"
+    $common += '/DOGSR_TEST_FIXED_SHADOW_RECORDING'
+}
 $warpArgs = @()
 if ($Sequential) { $warpArgs = @('--sequential') }
 if ($WarpCase) { $warpArgs = @("--$WarpCase") }
@@ -179,14 +216,14 @@ try {
         & ./shadow-address.exe 2>&1 | Tee-Object -FilePath shadow-address.log
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
     }
-    if ($WarpCase -eq 'scalable') {
+    if (!$BuildOnly -and $WarpCase -eq 'scalable') {
         & $cl @common "$PSScriptRoot/test-f43-shadow-schedule.cpp" /Fe:shadow-schedule.exe 2>&1 |
             Tee-Object -FilePath shadow-schedule-build.log
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         & ./shadow-schedule.exe 2>&1 | Tee-Object -FilePath shadow-schedule.log
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
     }
-    if ($WarpCase -eq 'adaptive-runtime') {
+    if (!$BuildOnly -and $WarpCase -eq 'adaptive-runtime') {
         & $cl @common "$PSScriptRoot/test-f43-adaptive-runtime.cpp" /Fe:adaptive-runtime.exe 2>&1 |
             Tee-Object -FilePath adaptive-runtime-build.log
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -196,8 +233,15 @@ try {
     $argsForWarp = '/DOGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE',"/I$gr/include",
         "$PSScriptRoot/test-f43-csm-warp.cpp",$nativePath,'/Fe:csm-warp.exe','/link',
         $JobLibrary,'d3d12.lib','dxgi.lib','d3dcompiler.lib','dxguid.lib','user32.lib'
+    if ($env:OGSR_BH_BUDGET_GUARD) {
+        & $env:OGSR_BH_BUDGET_GUARD -Phase 'gpu/csm-compile-link' -ProjectedBytes 32MB
+    }
     & $cl @common @argsForWarp 2>&1 | Tee-Object -FilePath warp-build.log
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    if ($BuildOnly) { exit 0 }
+    if ($env:OGSR_BH_BUDGET_GUARD) {
+        & $env:OGSR_BH_BUDGET_GUARD -Phase 'gpu/csm-warp' -ProjectedBytes 64MB
+    }
     & ./csm-warp.exe @warpArgs 2>&1 | Tee-Object -FilePath warp.log
     exit $LASTEXITCODE
 } finally {

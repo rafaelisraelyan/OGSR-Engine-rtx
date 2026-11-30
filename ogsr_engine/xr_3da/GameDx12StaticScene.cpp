@@ -5476,23 +5476,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     const auto shadowRecordStart = Clock::now();
     // Карты принадлежат уровню. Одна прямая очередь последовательно записывает
     // глубину и читает её в цветном проходе, начиная и завершая кадр в SRV.
-    constexpr auto depthState = D3D12_RESOURCE_STATE_DEPTH_WRITE;
-    constexpr auto sampleState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-    const auto transitionShadows = [&](std::span<const ShadowPass> batch,
-        D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after)
-    {
-        std::array<D3D12_RESOURCE_BARRIER, game_shadow12::MaxViews> barriers{};
-        for (size_t index = 0; index < batch.size(); ++index)
-        {
-            const auto view = batch[index].view;
-            auto* map = view.IsSun() ? m_sunShadow.Get() : m_localShadow.Get();
-            barriers[index].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-            // У обеих карт один mip и одна плоскость: subresource == slice.
-            barriers[index].Transition = {map, view.Slice(), before, after};
-        }
-        list->ResourceBarrier(static_cast<UINT>(batch.size()), barriers.data());
-    };
-    const auto activePasses = std::span(passes.data(), passCount);
+    const auto activePasses = std::span<const ShadowPass>(passes.data(), passCount);
     std::array<ShadowDraws, game_shadow12::MaxSunCascades> sunDraws{};
     uint32_t recordedSunMask = 0;
     const auto accumulateShadows = [&](const ShadowPass& pass, const ShadowDraws& draws)
@@ -5783,106 +5767,62 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         for (size_t i = 0; i < dirtyPasses.size(); ++i)
             accumulateShadows(passes[dirtyPasses[i]], results[i]);
     }
-    else if (passCount != 0 && recording.UsesShadowLists())
-    {
-        // Состояния карт задаёт владелец. Списки карт только пишут глубину.
-        transitionShadows(activePasses, sampleState, depthState);
-        struct RecordResult
-        {
-            ShadowDraws draws;
-            HRESULT closed = E_PENDING;
-            DWORD thread = 0;
-            Clock::time_point start{};
-            Clock::time_point end{};
-        };
-        std::array<ID3D12GraphicsCommandList*, GameDx12NativeFrame12::kShadowListCount> lists{};
-        std::array<RecordResult, GameDx12NativeFrame12::kShadowListCount> results{};
-        for (uint32_t index = 0; index < passCount; ++index)
-            if (FAILED(recording.OpenShadowList(index, lists[index])))
-                return Fail(reason, "failed to reset native shadow list");
-
-        const bool parallelRecording = recording.UsesParallelShadowLists() && passCount > 1 && usePrepared;
-        const bool sample = sampleCsm;
-        const auto recordRange = [&](uint32_t first, uint32_t last, uint32_t)
-        {
-            for (uint32_t index = first; index < last; ++index)
-            {
-                const auto& pass = passes[index];
-                auto& result = results[index];
-                if (sample)
-                {
-                    result.thread = GetCurrentThreadId();
-                    result.start = Clock::now();
-                }
-                result.draws = recordShadowMap(lists[index], pass.dsv, pass.size, pass.view.projection, pass.planes, pass.dynamic);
-                result.closed = recording.CloseShadowList(index);
-                if (sample)
-                    result.end = Clock::now();
-            }
-        };
-        GameDx12GRRangeStats12 recordStats;
-        if (parallelRecording)
-        {
-            std::string taskReason;
-            // RunRanges ждёт все принятые callbacks и на ошибке. После возврата
-            // Cancel может безопасно закрыть оставшиеся открытыми списки.
-            if (!GameDx12GR_RunRanges(passCount, 1, recordRange, recordStats, taskReason))
-                return Fail(reason, "native shadow recording failed: " + taskReason);
-        }
-        else
-            recordRange(0, passCount, 0);
-        for (uint32_t index = 0; index < passCount; ++index)
-        {
-            if (FAILED(results[index].closed))
-                return Fail(reason, "failed to close native shadow list");
-            accumulateShadows(passes[index], results[index].draws);
-        }
-        stats.grRecordJobs = recordStats.submitted;
-        stats.grRecordCompleted = recordStats.completed;
-        stats.grRecordWaitMs = recordStats.waitMs;
-        if (sample)
-        {
-            uint32_t mask = 0;
-            uint32_t overlap = 0;
-            std::array<DWORD, GameDx12NativeFrame12::kShadowListCount> participants{};
-            for (uint32_t index = 0; index < passCount; ++index)
-            {
-                mask |= 1u << passes[index].view.projection;
-                participants[index] = results[index].thread;
-                for (uint32_t prior = 0; prior < index; ++prior)
-                    if (results[index].thread != results[prior].thread &&
-                        results[index].start < results[prior].end && results[prior].start < results[index].end)
-                        ++overlap;
-            }
-            const auto end = participants.begin() + passCount;
-            std::sort(participants.begin(), end);
-            const auto used = static_cast<uint32_t>(std::unique(participants.begin(), end) - participants.begin());
-            const char* effective = parallelRecording ? "parallel" : "multi";
-            const char* fallback = recording.UsesParallelShadowLists() && !parallelRecording ?
-                (passCount < 2 ? "single_view" : "packets_unavailable") : "none";
-            Msg("ph_dx12_mt_record: frame=%llu mode=%s fallback=%s lists=%u views=%u mask=0x%x participants=%u "
-                "overlapping_pairs=%u workers=%u submitted=%llu completed=%llu submit_ms=%.6f wait_ms=%.6f",
-                static_cast<unsigned long long>(lighting.frame), effective, fallback, passCount + 2, passCount, mask,
-                used, overlap, recordStats.backgroundWorkers, static_cast<unsigned long long>(recordStats.submitted),
-                static_cast<unsigned long long>(recordStats.completed), recordStats.submitMs, recordStats.waitMs);
-        }
-        if (FAILED(recording.BeginColorList()))
-            return Fail(reason, "failed to start native color list");
-        list = recording.list;
-        stats.commandLists = passCount + 2;
-        transitionShadows(activePasses, depthState, sampleState);
-    }
     else
     {
-        for (const auto& pass : activePasses)
+        using Stage = game_shadow12::FixedShadowStage;
+        GameDx12GRRangeStats12 recordStats;
+        std::string taskReason;
+        const auto draw = [&](ID3D12GraphicsCommandList& target, uint32_t index)
         {
-            const auto batch = std::span(&pass, 1);
-            transitionShadows(batch, sampleState, depthState);
-            const auto draws = recordShadowMap(list, pass.dsv, pass.size, pass.view.projection, pass.planes, pass.dynamic);
-            accumulateShadows(pass, draws);
-            list->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
-            transitionShadows(batch, depthState, sampleState);
+            const auto& pass = passes[index];
+            return recordShadowMap(&target, pass.dsv, pass.size, pass.view.projection, pass.planes, pass.dynamic);
+        };
+        const auto report = [&](bool parallelRecording, const auto& results)
+        {
+            stats.grRecordJobs = recordStats.submitted;
+            stats.grRecordCompleted = recordStats.completed;
+            stats.grRecordWaitMs = recordStats.waitMs;
+            if (sampleCsm)
+            {
+                uint32_t mask = 0;
+                uint32_t overlap = 0;
+                std::array<DWORD, GameDx12NativeFrame12::kShadowListCount> participants{};
+                for (uint32_t index = 0; index < passCount; ++index)
+                {
+                    mask |= 1u << passes[index].view.projection;
+                    participants[index] = results[index].thread;
+                    for (uint32_t prior = 0; prior < index; ++prior)
+                        if (results[index].thread != results[prior].thread &&
+                            results[index].start < results[prior].end && results[prior].start < results[index].end)
+                            ++overlap;
+                }
+                const auto end = participants.begin() + passCount;
+                std::sort(participants.begin(), end);
+                const auto used = static_cast<uint32_t>(std::unique(participants.begin(), end) - participants.begin());
+                const char* effective = parallelRecording ? "parallel" : "multi";
+                const char* fallback = recording.UsesParallelShadowLists() && !parallelRecording ?
+                    (passCount < 2 ? "single_view" : "packets_unavailable") : "none";
+                Msg("ph_dx12_mt_record: frame=%llu mode=%s fallback=%s lists=%u views=%u mask=0x%x participants=%u "
+                    "overlapping_pairs=%u workers=%u submitted=%llu completed=%llu submit_ms=%.6f wait_ms=%.6f",
+                    static_cast<unsigned long long>(lighting.frame), effective, fallback, passCount + 2, passCount, mask,
+                    used, overlap, recordStats.backgroundWorkers, static_cast<unsigned long long>(recordStats.submitted),
+                    static_cast<unsigned long long>(recordStats.completed), recordStats.submitMs, recordStats.waitMs);
+            }
+        };
+        const auto stage = game_shadow12::RecordFixedShadowPasses(recording, activePasses, usePrepared, sampleCsm, draw,
+            [&](uint32_t index, const ShadowDraws& draws) { accumulateShadows(passes[index], draws); }, report,
+            [&](uint32_t count, const auto& work) { return GameDx12GR_RunRanges(count, 1, work, recordStats, taskReason); });
+        switch (stage)
+        {
+        case Stage::Open: return Fail(reason, "failed to reset native shadow list");
+        case Stage::Dispatch: return Fail(reason, "native shadow recording failed: " + taskReason);
+        case Stage::Close: return Fail(reason, "failed to close native shadow list");
+        case Stage::Color: return Fail(reason, "failed to start native color list");
+        case Stage::None: break;
         }
+        list = recording.list;
+        if (passCount != 0 && recording.UsesShadowLists())
+            stats.commandLists = passCount + 2;
     }
     std::memcpy(frameDestination + offsetof(SceneFrameConstants, sunCasterCounts),
         constants.sunCasterCounts, sizeof(constants.sunCasterCounts));
