@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [Parameter(Mandatory)][string]$JobLibrary,
     [string]$IntermediateSource,
-    [ValidateSet('ObjectPackets', 'DynamicShadowView', 'StaticShadowView')][string]$Gate = 'ObjectPackets'
+    [ValidateSet('ObjectPackets', 'DynamicShadowView', 'StaticShadowView', 'SceneGeometry')][string]$Gate = 'ObjectPackets',
+    [ValidatePattern('^[0-9a-fA-F]{40}$')][string]$SceneBaseline
 )
 
 $ErrorActionPreference = 'Stop'
@@ -11,12 +12,17 @@ $PSNativeCommandUseErrorActionPreference = $false
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $dynamicGate = $Gate -eq 'DynamicShadowView'
 $staticGate = $Gate -eq 'StaticShadowView'
+$sceneGate = $Gate -eq 'SceneGeometry'
 $shadowGate = $dynamicGate -or $staticGate
 $arch4b = 'b756848dd3b6e3961751d7729f05ad9a65e11efc'
 $arch4c = '0c9583983e4602d4f6828bf1b37926a36a44cb0a'
-$baseline = if ($staticGate) { $arch4c } elseif ($dynamicGate) { $arch4b } else { 'a1a229dddaa78817fbdce5765cebbfd8b07bb062' }
-if (!$shadowGate -and !$IntermediateSource) { throw 'ObjectPackets требует -IntermediateSource для ARCH-1c.' }
-if ($shadowGate -and $IntermediateSource) { throw "$Gate использует фиксированный Git baseline без -IntermediateSource." }
+$arch4d = 'e494e42be69f30b58df93e47d37cae12aad4e82e'
+$baseline = if ($sceneGate) { $SceneBaseline } elseif ($staticGate) { $arch4c } elseif ($dynamicGate) { $arch4b }
+    else { 'a1a229dddaa78817fbdce5765cebbfd8b07bb062' }
+if ($sceneGate -and !$SceneBaseline) { throw 'SceneGeometry требует -SceneBaseline с полным SHA родительского checkpoint.' }
+if (!$sceneGate -and $SceneBaseline) { throw '-SceneBaseline применяется только для SceneGeometry.' }
+if (!$shadowGate -and !$sceneGate -and !$IntermediateSource) { throw 'ObjectPackets требует -IntermediateSource для ARCH-1c.' }
+if (($shadowGate -or $sceneGate) -and $IntermediateSource) { throw "$Gate использует Git baseline без -IntermediateSource." }
 $git = (Get-Command git -CommandType Application | Select-Object -First 1).Source
 $engine = Join-Path $root 'ogsr_engine/xr_3da'
 $lf = [string][char]10
@@ -90,15 +96,27 @@ function Extract-Variant([string]$Scene, [string]$Types) {
         '    struct ShadowObjectPacket'
     }
     $objectLoop = "    if (validExtras)$lf    {$lf        uint32_t next = poseCount;"
-    [ordered]@{
+    $preparationStart = '    const bool validExtras = extras.session'
+    $candidateStart = '    const auto sceneGeometry = gameaux12::BorrowSceneGeometry(extras,'
+    if ($sceneGate -and $Scene.Contains($candidateStart, [StringComparison]::Ordinal)) {
+        $preparationStart = $candidateStart
+    }
+    $color = if ($sceneGate) { Extract $Scene $objectLoop '    recording.StampOpaqueEnd();' } else {
+        (Extract $Scene $objectLoop '        for (const auto& group : extras.details)') + '    }' + $lf
+    }
+    $snippets = [ordered]@{
         'packet-types.inc' = Extract $Types $firstPacket '    struct Buffer12'
         'packet-culling.inc' = Extract $Scene 'bool SphereInside(' 'struct LocalShadowViews'
         'packet-clear.inc' = Extract $Scene 'void GameDx12StaticScene12::FramePreparation::Clear()' 'GameDx12StaticScene12::SunFrame GameDx12StaticScene12::CaptureSunFrame'
-        'packet-preparation.inc' = Extract $Scene '    const bool validExtras = extras.session' '    stats.cull_ms = Ms(cullStart);' -IncludeEnd
+        'packet-preparation.inc' = Extract $Scene $preparationStart '    stats.cull_ms = Ms(cullStart);' -IncludeEnd
         'packet-deferred.inc' = Extract $Scene '    struct DeferredDraw' '    ID3D12PipelineState* boundPipeline'
-        'packet-color.inc' = (Extract $Scene $objectLoop '        for (const auto& group : extras.details)') + '    }' + $lf
+        'packet-color.inc' = $color
         'packet-gr.inc' = $ranges
     }
+    if ($sceneGate) {
+        $snippets['packet-pose-upload.inc'] = Extract $Scene '    uint8_t* transformDestination = nullptr;' '    const float threshold = ps_r_alphatest_threshold;'
+    }
+    $snippets
 }
 
 # Общие зависимости для всех вариантов сверяются побайтно с baseline.
@@ -121,11 +139,16 @@ $typesPath = Join-Path $engine 'GameDx12StaticScene.h'
 $candidateGeometryPath = Join-Path $engine 'GameDx12ObjectGeometry.h'
 $candidatePacketsPath = Join-Path $engine 'GameDx12ObjectDrawPackets.h'
 $candidateViewPath = Join-Path $engine 'GameDx12ShadowViewPreparation.h'
-$helperPaths = @($candidateGeometryPath, $candidatePacketsPath)
-$inputPaths = @($scenePath, $typesPath) + $helperPaths
-if ($staticGate) {
-    $inputPaths += $candidateViewPath
-    $helperPaths += $candidateViewPath
+$candidateSceneGeometryPath = Join-Path $engine 'GameDx12SceneGeometryView.h'
+$objectIncludes = @($candidateGeometryPath, $candidatePacketsPath)
+$helperPaths = $objectIncludes
+$inputPaths = $objectIncludes
+if ($sceneGate -or !$shadowGate) {
+    $inputPaths += @($scenePath, $typesPath)
+}
+if ($sceneGate) {
+    $helperPaths += @($candidateViewPath, $candidateSceneGeometryPath)
+    $inputPaths += @($candidateViewPath, $candidateSceneGeometryPath)
 } elseif (!$shadowGate) {
     $intermediatePath = (Resolve-Path -LiteralPath $IntermediateSource).Path
     $inputPaths += $intermediatePath
@@ -143,11 +166,10 @@ foreach ($path in $helperPaths) {
 $candidateScene = $workingSources[$scenePath]
 $candidateTypes = $workingSources[$typesPath]
 if ($shadowGate) {
-    if ($dynamicGate) {
-        $candidateScene = Read-Blob 'GameDx12StaticScene.cpp' $arch4c
-        $candidateTypes = Read-Blob 'GameDx12StaticScene.h' $arch4c
-    }
-    foreach ($path in $typesPath, $candidateGeometryPath, $candidatePacketsPath) {
+    $checkpoint = if ($staticGate) { $arch4d } else { $arch4c }
+    $candidateScene = Read-Blob 'GameDx12StaticScene.cpp' $checkpoint
+    $candidateTypes = Read-Blob 'GameDx12StaticScene.h' $checkpoint
+    foreach ($path in $objectIncludes) {
         if ($workingSources[$path].Blob -cne (Get-BlobId (Split-Path -Leaf $path))) {
             throw "$Gate обнаружил изменение общей зависимости baseline: $path."
         }
@@ -173,7 +195,8 @@ if ($shadowGate) {
         $variants = [ordered]@{
             baseline = @{Define=$defines; Scene=$baseScene; Types=$baseTypes;
                 Includes=@($candidateGeometryPath, $candidatePacketsPath); ArchivedView=$archiveView}
-            candidate = @{Define=$defines; Scene=$candidateScene; Types=$candidateTypes; Includes=$helperPaths}
+            candidate = @{Define=$defines; Scene=$candidateScene; Types=$candidateTypes; Includes=$objectIncludes;
+                ArchivedView=(Read-Blob 'GameDx12ShadowViewPreparation.h' $arch4d)}
         }
         $passMarker = 'PASS native static shadow view parity'
     } else {
@@ -186,6 +209,22 @@ if ($shadowGate) {
         }
         $passMarker = 'PASS native dynamic shadow view parity'
     }
+} elseif ($sceneGate) {
+    foreach ($path in $objectIncludes + @($candidateViewPath)) {
+        if ($workingSources[$path].Blob -cne (Get-BlobId (Split-Path -Leaf $path))) {
+            throw "SceneGeometry обнаружил изменение общей зависимости baseline: $path."
+        }
+    }
+    if (!$candidateScene.Text.Contains('    const auto sceneGeometry = gameaux12::BorrowSceneGeometry(extras,', [StringComparison]::Ordinal)) {
+        throw 'SceneGeometry: production RecordNativeFrame не использует новый geometry view.'
+    }
+    $defines = @('/DOGSR_OBJECT_PACKET_MODULE', '/DOGSR_DYNAMIC_SHADOW_VIEW_MODULE', '/DOGSR_SCENE_GEOMETRY_GATE')
+    $variants = [ordered]@{
+        baseline = @{Define=$defines; Scene=$baseScene; Types=$baseTypes; Includes=($objectIncludes + $candidateViewPath)}
+        candidate = @{Define=($defines + '/DOGSR_SCENE_GEOMETRY_MODULE'); Scene=$candidateScene;
+            Types=$candidateTypes; Includes=$helperPaths}
+    }
+    $passMarker = 'PASS native scene geometry parity'
 } else {
     $variants = [ordered]@{
         baseline = @{Define=$null; Scene=$baseScene; Types=$baseTypes; Includes=@()}
@@ -278,7 +317,7 @@ foreach ($variant in $variants.GetEnumerator()) {
     }
     $flags = @('/nologo','/EHsc','/std:c++20','/utf-8','/MT','/O2','/DNOMINMAX',
         '/DOGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE', "/I$($directory.FullName)", "/I$engine", "/I$math", "/I$gr/include", "/I$dx")
-    if ($shadowGate) { $flags += '/fp:fast' }
+    if ($shadowGate -or $sceneGate) { $flags += '/fp:fast' }
     if ($variant.Value.Define) { $flags += $variant.Value.Define }
     Confirm-ProcessBudget "$($variant.Key)/cl" 8MB
     Push-Location -LiteralPath $directory.FullName
@@ -296,7 +335,8 @@ foreach ($variant in $variants.GetEnumerator()) {
                 throw "MSVC не подтвердил физический include $physical."
             }
         }
-        foreach ($path in (@($candidateGeometryPath, $candidatePacketsPath, $candidateViewPath) | Where-Object { Test-Path -LiteralPath $_ })) {
+        foreach ($path in (@($candidateGeometryPath, $candidatePacketsPath, $candidateViewPath, $candidateSceneGeometryPath) |
+                Where-Object { Test-Path -LiteralPath $_ })) {
             if ($path -notin $variant.Value.Includes -and
                 $includeTrace.Contains((Resolve-Path -LiteralPath $path).Path, [StringComparison]::OrdinalIgnoreCase)) {
                 throw "Вариант $($variant.Key) использует посторонний resolver/packet header: $path."

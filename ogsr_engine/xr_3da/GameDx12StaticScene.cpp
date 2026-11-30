@@ -2,6 +2,7 @@
 #include "GameDx12StaticScene.h"
 #include "GameDx12DeferredPass.h"
 #include "GameDx12ObjectGeometry.h"
+#include "GameDx12SceneGeometryView.h"
 #include "GameDx12ClusteredLighting.h"
 #include "GameDx12ShadowRecording.h"
 #include "GameDx12StaticShadowCache.h"
@@ -4652,29 +4653,24 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     FrustumPlane planes[6] = {};
     const bool cull = !SceneCullDisabled() && BuildFrustum(logicalViewProjection, planes);
     stats.total = static_cast<uint32_t>(m_draws.size());
-    const bool validExtras = extras.session == LevelSession() && extras.epoch == LevelEpoch() &&
-        extras.registryGeneration == Generation();
-    if (validExtras && extras.poses.size() > gameaux12::kMaxFrameTransforms)
+    const auto sceneGeometry = gameaux12::BorrowSceneGeometry(extras,
+        {LevelSession(), LevelEpoch(), Generation(), lighting.frame});
+    const bool validExtras = sceneGeometry.valid;
+    if (sceneGeometry.poses.size() > gameaux12::kMaxFrameTransforms)
         return Fail(reason, "skeletal poses exceed frame transform capacity");
+    const gameaux12::CameraVisibility cameraVisibility{planes, cull};
 
     // Общий снимок держит только неизменяемые представления опубликованных
     // данных. Регистрация ресурсов и захват объектов закончены до его создания.
     // Владелец не меняет регистр и снимок до выхода из всех GR-задач.
     const struct PreparationSnapshot
     {
-        uint64_t session, epoch, generation;
         std::span<const DrawSource12> draws;
         std::span<const ShadowCasterTree, 2> casters;
-        std::span<const gameaux12::ObjectDraw> objects;
-        std::span<const uint32_t> parts;
         std::span<const AuxMesh> meshes;
-        uint32_t poseCount;
-    } snapshot{LevelSession(), LevelEpoch(), Generation(), m_draws, m_shadowCasters,
-        validExtras ? std::span(extras.objects) : std::span<const gameaux12::ObjectDraw>{},
-        validExtras ? std::span(extras.objectMeshes) : std::span<const uint32_t>{},
-        m_auxMeshes, validExtras ? static_cast<uint32_t>(extras.poses.size()) : 0};
-    const auto poseCount = snapshot.poseCount;
-    const gameaux12::ObjectGeometryView<AuxMesh> objectGeometry(snapshot.parts, snapshot.meshes, poseCount);
+    } snapshot{m_draws, m_shadowCasters, m_auxMeshes};
+    const auto poseCount = static_cast<uint32_t>(sceneGeometry.poses.size());
+    const gameaux12::ObjectGeometryView<AuxMesh> objectGeometry(sceneGeometry.parts, snapshot.meshes, poseCount);
     const size_t projectionCount = passes.empty() ? 0 : size_t(passes.back().view.projection) + 1;
     static_assert(std::tuple_size_v<decltype(ShadowPreparation::statics)> == std::tuple_size_v<decltype(ShadowPipelines::statics)>);
     // Эталон Verify использует тот же обход, что и исходная serial запись.
@@ -4727,14 +4723,14 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         }();
         // Explicit cap on temporary masks and ordered caster indices.
         constexpr size_t maxSources = 1u << 20;
-        const size_t objectCount = snapshot.objects.size();
+        const size_t objectCount = sceneGeometry.objects.size();
         std::string prepReason;
         GameDx12GRRangeStats12 grStats;
         uint32_t workCount = 0;
         uint32_t participantsUsed = 0;
         try
         {
-            if (snapshot.draws.size() > maxSources || objectCount > maxSources || snapshot.parts.size() > maxSources)
+            if (snapshot.draws.size() > maxSources || objectCount > maxSources || sceneGeometry.parts.size() > maxSources)
                 throw std::runtime_error("GR native preparation exceeds source cap");
             const uint32_t staticBlocks = (static_cast<uint32_t>(snapshot.draws.size()) + grain - 1) / grain;
             const uint32_t objectBlocks = (static_cast<uint32_t>(objectCount) + grain - 1) / grain;
@@ -4750,7 +4746,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 ZoneValue(objectCount);
                 // Список пригодных mesh-частей зависит от снимка объекта, но не от света.
                 // Проверки bounds остаются в каждом проходе и используют frustum света.
-                gameaux12::PrepareShadowObjectPackets(snapshot.objects, objectGeometry, m_shadowObjectRanges, m_shadowObjectPackets);
+                gameaux12::PrepareShadowObjectPackets(sceneGeometry.objects, objectGeometry, m_shadowObjectRanges, m_shadowObjectPackets);
                 shadowObjectSeeds = game_shadow12::ShadowObjectSeeds{m_shadowObjectRanges, m_shadowObjectPackets};
             }
             prepared.Clear();
@@ -4773,7 +4769,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                         for (uint32_t i = first; i < last; ++i)
                         {
                             const auto& draw = snapshot.draws[i];
-                            prepared.statics[i] = !cull || SphereInside(planes, draw.center, draw.radius);
+                            prepared.statics[i] = cameraVisibility.Includes(draw.center, draw.radius);
                         }
                     }
                     else if (task < staticBlocks + objectBlocks)
@@ -4783,8 +4779,8 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                         const uint32_t last = (std::min)(first + grain, static_cast<uint32_t>(objectCount));
                         for (uint32_t i = first; i < last; ++i)
                         {
-                            const auto& object = snapshot.objects[i];
-                            prepared.objects[i] = !cull || SphereInside(planes, object.center, object.radius);
+                            const auto& object = sceneGeometry.objects[i];
+                            prepared.objects[i] = cameraVisibility.Includes(object.center, object.radius);
                         }
                     }
                     else
@@ -4797,7 +4793,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                         auto& view = prepared.shadows[projection];
                         game_shadow12::PrepareStaticShadowView(frustum, snapshot.casters, snapshot.draws,
                             maskAllowed, BoxInside, view.statics);
-                        game_shadow12::PrepareDynamicShadowView(pass.dynamic, frustum, snapshot.objects, objectGeometry,
+                        game_shadow12::PrepareDynamicShadowView(pass.dynamic, frustum, sceneGeometry.objects, objectGeometry,
                             shadowObjectSeeds, maxSources, view.objects);
                     }
                     workers[task] = threadIndex;
@@ -4815,7 +4811,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 stats.grParallelMs = Ms(prepStart);
             }
             usePrepared = complete && std::find(workers.begin(), workers.end(), UINT32_MAX) == workers.end() &&
-                snapshot.session == LevelSession() && snapshot.epoch == LevelEpoch() && snapshot.generation == Generation();
+                sceneGeometry.identity.MatchesLevel(LevelSession(), LevelEpoch(), Generation());
             if (!usePrepared)
                 throw std::runtime_error(prepReason.empty() ? "incomplete GR frame preparation" : prepReason);
             backgroundWorkers = grStats.backgroundWorkers;
@@ -4887,10 +4883,10 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 reported = true;
             }
         }
-        if (lighting.frame % 120 == 0)
+        if (sceneGeometry.identity.frame % 120 == 0)
             Msg("ph_dx12_mt: frame=%llu mode=%s work_items=%u workers=%u participants_used=%u submitted=%llu completed=%llu "
                 "failures=%llu unobserved=%llu grain=%u submit_ms=%.6f wait_ms=%.6f parallel_ms=%.6f serial_ms=%.6f",
-                static_cast<unsigned long long>(lighting.frame), stats.grMode, workCount, grStats.backgroundWorkers, participantsUsed,
+                static_cast<unsigned long long>(sceneGeometry.identity.frame), stats.grMode, workCount, grStats.backgroundWorkers, participantsUsed,
                 static_cast<unsigned long long>(grStats.submitted), static_cast<unsigned long long>(grStats.completed),
                 static_cast<unsigned long long>(grStats.failures), static_cast<unsigned long long>(grStats.unobservedFailures),
                 grain, grStats.submitMs, grStats.waitMs, stats.grParallelMs, stats.grSerialMs);
@@ -4929,7 +4925,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     {
         transformDestination = static_cast<uint8_t*>(m_frameTransformsMapped) + transformOffset;
         if (poseCount != 0)
-            std::memcpy(transformDestination, extras.poses.data(), poseCount * sizeof(DirectX::XMFLOAT4X4));
+            std::memcpy(transformDestination, sceneGeometry.poses.data(), poseCount * sizeof(DirectX::XMFLOAT4X4));
     }
 
     const float threshold = ps_r_alphatest_threshold;
@@ -4943,7 +4939,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         const char* value = std::getenv("OGSR_DX12_GAME_R1_OBJECT_ID");
         return value != nullptr && *value != '\0';
     }();
-    const bool traceAux = traceAuxEnabled && extras.traceId != UINT32_MAX;
+    const bool traceAux = traceAuxEnabled && sceneGeometry.traceId != UINT32_MAX;
     if (R1VisualSelection()[0] != UINT32_MAX || traceAux)
         ++m_visualTraceFrame;
     const auto traceStaticDraw = [&](const DrawSource12& draw, VisualTraceState state)
@@ -5176,8 +5172,8 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 candidate.pendingSlots ? "pending" : "incomplete_source";
 
                 std::vector<uint32_t> meshes;
-                meshes.reserve(extras.details.size());
-                for (const auto& group : extras.details)
+                meshes.reserve(sceneGeometry.details.size());
+                for (const auto& group : sceneGeometry.details)
                 {
                     const auto* mesh = group.mesh < snapshot.meshes.size() ? &snapshot.meshes[group.mesh] : nullptr;
                     if (!mesh || !mesh->indices || !mesh->vb.BufferLocation || !mesh->vb.SizeInBytes ||
@@ -5435,14 +5431,14 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             {
                 for (const auto& packet : preparedPackets.shadows[projection].objects)
                 {
-                    const auto& object = snapshot.objects[packet.objectIndex];
+                    const auto& object = sceneGeometry.objects[packet.objectIndex];
                     const auto& mesh = snapshot.meshes[packet.meshIndex];
                     submitObjectShadow(mesh, object);
                 }
             }
             else
             {
-                for (const auto& object : extras.objects)
+                for (const auto& object : sceneGeometry.objects)
                 {
                     if (!SphereInside(shadowPlanes, object.center, object.radius))
                         continue;
@@ -5547,7 +5543,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 {
                     for (const auto& packet : prepared.objects)
                     {
-                        const auto& object = snapshot.objects[packet.objectIndex];
+                        const auto& object = sceneGeometry.objects[packet.objectIndex];
                         const auto& mesh = snapshot.meshes[packet.meshIndex];
                         game_shadow12::ShadowContentCaster caster;
                         caster.identity = uint64_t(object.id) + 1;
@@ -5557,7 +5553,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                         caster.material = {mesh.descriptor, static_cast<uint32_t>(mesh.surface)};
                         caster.known = mesh.requiredBones <= object.boneCount;
                         game_shadow12::AppendShadowCasterPose(caster,
-                            std::span(extras.poses).subspan(object.poseOffset, object.boneCount));
+                            sceneGeometry.poses.subspan(object.poseOffset, object.boneCount));
                         key.casters.push_back(std::move(caster));
                     }
                 }
@@ -5631,16 +5627,16 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                                 return snapshot.draws[index].visualId == selectedVisual;
                             });
                     }
-                    const bool containsObject = extras.traceId != UINT32_MAX &&
+                    const bool containsObject = sceneGeometry.traceId != UINT32_MAX &&
                         std::any_of(casters.objects.begin(), casters.objects.end(), [&](const auto& packet)
                         {
-                            return snapshot.objects[packet.objectIndex].id == extras.traceId;
+                            return sceneGeometry.objects[packet.objectIndex].id == sceneGeometry.traceId;
                         });
                     Msg("ph_dx12_shadow_membership: frame=%llu slot=%u light=%llu face=%u static=%zu dynamic=%zu "
                         "visual=%u visual_member=%d object=%u object_member=%d",
                         static_cast<unsigned long long>(lighting.frame), frameSlot,
                         static_cast<unsigned long long>(pass.light), pass.face, staticCount, casters.objects.size(),
-                        selectedVisual, containsVisual, extras.traceId, containsObject);
+                        selectedVisual, containsVisual, sceneGeometry.traceId, containsObject);
                 }
             }
             if (dirtyReason == game_shadow12::ShadowContentHit)
@@ -5894,7 +5890,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             uint64_t poseHash = 14695981039346656037ull;
             if (object)
             {
-                const auto poses = std::span(extras.poses).subspan(object->poseOffset, object->boneCount);
+                const auto poses = sceneGeometry.poses.subspan(object->poseOffset, object->boneCount);
                 for (const auto& pose : poses)
                     for (const auto value : std::bit_cast<std::array<uint32_t, 16>>(pose))
                         poseHash = (poseHash ^ value) * 1099511628211ull;
@@ -5916,7 +5912,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             {
                 LogSolarMatrix(sun.frame, slice, "object_world", object->id, std::bit_cast<std::array<float, 16>>(object->world));
                 LogSolarMatrix(sun.frame, slice, "caster_pose0", object->id,
-                    std::bit_cast<std::array<float, 16>>(extras.poses[object->poseOffset]));
+                    std::bit_cast<std::array<float, 16>>(sceneGeometry.poses[object->poseOffset]));
             }
         }
     }
@@ -5983,7 +5979,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     {
         drawMesh(mesh, object.id, mesh.surface, object.poseOffset, 1, m_pipelineSkeletal.Get(),
             object.skyHemi, object.hemiCube, object.hemiValidity, object.skinned);
-        if (traceAux && object.id == extras.traceId && m_auxTraceMessages < kMaxVisualTraceMessages)
+        if (traceAux && object.id == sceneGeometry.traceId && m_auxTraceMessages < kMaxVisualTraceMessages)
         {
             const auto handle = static_cast<uint32_t>(&mesh - m_auxMeshes.data());
             Msg("ph_dx12_f43_r1: aux_gpu object_id=%u generation=%llu frame=%llu handle=%u "
@@ -5999,7 +5995,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 ++m_auxTraceMessages == kMaxVisualTraceMessages ? 1 : 0);
         }
         ++(object.skinned ? auxStats.animatedDraws : auxStats.rigidDraws);
-        if (object.id == extras.traceId)
+        if (object.id == sceneGeometry.traceId)
             ++auxStats.tracedDraws;
     };
 
@@ -6011,7 +6007,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             if (draw.layout != variant)
                 continue;
             if (usePrepared ? !prepared.statics[&draw - m_draws.data()] :
-                cull && !SphereInside(planes, draw.center, draw.radius))
+                !cameraVisibility.Includes(draw.center, draw.radius))
             {
                 ++stats.culled;
                 traceStaticDraw(draw, VisualTraceState::Culled);
@@ -6033,13 +6029,13 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     if (validExtras)
     {
         uint32_t next = poseCount;
-        for (const auto& object : extras.objects)
+        for (const auto& object : sceneGeometry.objects)
         {
             const auto parts = objectGeometry.Parts(object).value_or(std::span<const uint32_t>{});
             if (parts.empty())
                 continue;
-            if (usePrepared ? !prepared.objects[&object - extras.objects.data()] :
-                cull && !SphereInside(planes, object.center, object.radius))
+            if (usePrepared ? !prepared.objects[&object - sceneGeometry.objects.data()] :
+                !cameraVisibility.Includes(object.center, object.radius))
             {
                 ++(object.skinned ? auxStats.animatedCulled : auxStats.rigidCulled);
                 continue;
@@ -6057,7 +6053,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 ++(object.skinned ? auxStats.animatedSubmitted : auxStats.rigidSubmitted);
         }
 
-        for (const auto& group : extras.details)
+        for (const auto& group : sceneGeometry.details)
         {
             if (group.mesh >= m_auxMeshes.size() || m_auxMeshes[group.mesh].skinned ||
                 m_auxMeshes[group.mesh].requiredBones != 1)
@@ -6072,7 +6068,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 const auto& transform = detail.world;
                 const float scale = std::hypot(transform._11, transform._12, transform._13);
                 const float center[] = {transform._41, transform._42, transform._43};
-                if (cull && !SphereInside(planes, center, mesh.radius * scale))
+                if (!cameraVisibility.Includes(center, mesh.radius * scale))
                 {
                     ++auxStats.detailCulled;
                     continue;

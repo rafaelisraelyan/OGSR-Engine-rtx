@@ -9,6 +9,9 @@
 #elif defined(OGSR_OBJECT_GEOMETRY_MODULE)
 #include "GameDx12ObjectGeometry.h"
 #endif
+#ifdef OGSR_SCENE_GEOMETRY_MODULE
+#include "GameDx12SceneGeometryView.h"
+#endif
 #ifdef OGSR_STATIC_SHADOW_GATE
 #include <atomic>
 
@@ -115,11 +118,26 @@ void Check(bool condition, const char* error)
 namespace
 {
 using ColorPacket = std::tuple<uint32_t, uint32_t, SurfaceMode, TransparentMaterial>;
+#ifdef OGSR_SCENE_GEOMETRY_GATE
+struct DetailPacket
+{
+    uint32_t mesh, first, count;
+    SurfaceMode surface;
+    std::vector<std::array<float, 7>> instances;
+    bool operator==(const DetailPacket&) const = default;
+};
+#endif
+
 struct ColorPlan
 {
     std::vector<ColorPacket> immediate, deferred;
     uint32_t rigidVisible = 0, rigidCulled = 0, rigidSubmitted = 0;
     uint32_t animatedVisible = 0, animatedCulled = 0, animatedSubmitted = 0;
+#ifdef OGSR_SCENE_GEOMETRY_GATE
+    std::vector<DetailPacket> details;
+    uint32_t detailMissingMaterial = 0, detailCulled = 0, detailVisible = 0;
+    uint32_t detailBudget = 0, detailSubmitted = 0, detailDraws = 0;
+#endif
     bool operator==(const ColorPlan&) const = default;
 };
 
@@ -168,6 +186,9 @@ struct GameDx12StaticScene12
         TransparentMaterial transparency = TransparentMaterial::None;
         uint32_t requiredBones = 1;
         bool skinned = false;
+#ifdef OGSR_SCENE_GEOMETRY_GATE
+        float radius = 0;
+#endif
     };
     struct ShadowPipelines { std::array<int, 2> statics; };
 
@@ -189,9 +210,16 @@ struct GameDx12StaticScene12
     std::string workerFailure;
 #endif
 
-    uint64_t LevelSession() const { return 11; }
-    uint64_t LevelEpoch() const { return 22; }
-    uint64_t Generation() const { return 33; }
+    uint64_t levelSession = 11, levelEpoch = 22, registryGeneration = 33;
+#ifdef OGSR_SCENE_GEOMETRY_GATE
+    uint64_t geometryFrame = 1;
+    bool separateCamera = false;
+    bool geometryValid = false;
+    uint32_t geometryTrace = UINT32_MAX;
+#endif
+    uint64_t LevelSession() const { return levelSession; }
+    uint64_t LevelEpoch() const { return levelEpoch; }
+    uint64_t Generation() const { return registryGeneration; }
     bool Fail(std::string& reason, const char* error)
     {
         reason = preparationFailure = error;
@@ -262,9 +290,18 @@ struct GameDx12StaticScene12
             const FrustumPlane* planes;
             bool dynamic;
         };
-        const std::array passes{Pass{{0}, planes, true}, Pass{{8}, negative, true}, Pass{{9}, negative, false}};
-        const auto passCount = static_cast<uint32_t>(std::size(passes));
+#ifdef OGSR_SCENE_GEOMETRY_GATE
+        const FrustumPlane separateShadow[6] = {{1, 0, 0, -3}};
+        const auto* primaryShadow = separateCamera ? separateShadow : planes;
+        struct { uint64_t frame; } lighting{geometryFrame};
+        geometryValid = false;
+        geometryTrace = UINT32_MAX;
+#else
+        const auto* primaryShadow = planes;
         struct { uint64_t frame = 1; } lighting;
+#endif
+        const std::array passes{Pass{{0}, primaryShadow, true}, Pass{{8}, negative, true}, Pass{{9}, negative, false}};
+        const auto passCount = static_cast<uint32_t>(std::size(passes));
         struct { bool UsesParallelShadowLists() const { return true; } } recording;
         struct {
             bool casterPreparationRequested, casterPreparationActive = false;
@@ -311,8 +348,34 @@ struct GameDx12StaticScene12
         if (shadowOnly)
             return true;
 
+#ifdef OGSR_SCENE_GEOMETRY_MODULE
+        Check(sceneGeometry.identity.session == LevelSession() && sceneGeometry.identity.epoch == LevelEpoch() &&
+            sceneGeometry.identity.generation == Generation() && sceneGeometry.identity.frame == lighting.frame &&
+            sceneGeometry.traceId == extras.traceId && sceneGeometry.valid == validExtras,
+            "geometry identity, trace selector or validity changed");
+        const auto matchesInput = [validExtras](auto view, const auto& input)
+        {
+            return validExtras ? view.data() == input.data() && view.size() == input.size() : view.empty();
+        };
+        Check(matchesInput(sceneGeometry.objects, extras.objects) && matchesInput(sceneGeometry.parts, extras.objectMeshes) &&
+            matchesInput(sceneGeometry.poses, extras.poses) && matchesInput(sceneGeometry.details, extras.details),
+            "scene geometry must borrow exact source spans or expose an empty invalid view");
+        const auto fixtureObjects = sceneGeometry.objects;
+        const auto fixtureParts = sceneGeometry.parts;
+#else
+        const auto fixtureObjects = snapshot.objects;
+        const auto fixtureParts = snapshot.parts;
+#endif
+#ifdef OGSR_SCENE_GEOMETRY_GATE
+        geometryValid = validExtras;
+#ifdef OGSR_SCENE_GEOMETRY_MODULE
+        geometryTrace = sceneGeometry.traceId;
+#else
+        geometryTrace = extras.traceId;
+#endif
+#endif
         objectRanges.clear();
-        for (const auto& object : snapshot.objects)
+        for (const auto& object : fixtureObjects)
         {
 #if defined(OGSR_OBJECT_PACKET_MODULE) || defined(OGSR_OBJECT_GEOMETRY_MODULE)
             const auto parts = objectGeometry.Parts(object);
@@ -325,11 +388,11 @@ struct GameDx12StaticScene12
 #endif
             if (!parts)
             {
-                objectRanges.push_back(RejectedRange(object, poseCount, snapshot.parts.size()));
+                objectRanges.push_back(RejectedRange(object, poseCount, fixtureParts.size()));
                 continue;
             }
-            Check(object.firstMesh <= snapshot.parts.size() && object.meshCount <= snapshot.parts.size() - object.firstMesh &&
-                parts->data() == snapshot.parts.data() + object.firstMesh && parts->size() == object.meshCount,
+            Check(object.firstMesh <= fixtureParts.size() && object.meshCount <= fixtureParts.size() - object.firstMesh &&
+                parts->data() == fixtureParts.data() + object.firstMesh && parts->size() == object.meshCount,
                 "object range does not borrow the exact frame part slice");
             auto& range = objectRanges.emplace_back(ObjectRange{ObjectRangeState::Valid, object.firstMesh});
             for (const uint32_t handle : *parts)
@@ -342,6 +405,20 @@ struct GameDx12StaticScene12
                 range.parts.emplace_back(handle, ObservePart(object, handle, mesh));
             }
         }
+
+#ifdef OGSR_SCENE_GEOMETRY_GATE
+        size_t transformCount = 1 + poseCount;
+        for (const auto& detail : extras.details)
+            transformCount += detail.transforms.size();
+        std::vector<DirectX::XMFLOAT4X4> transformOutput(transformCount);
+        const auto m_frameTransformsMapped = reinterpret_cast<uint8_t*>(transformOutput.data());
+        const size_t transformOffset = 0;
+#include "packet-pose-upload.inc"
+        Check(validExtras ? transformDestination == m_frameTransformsMapped &&
+            (poseCount == 0 || std::memcmp(transformOutput.data(), extras.poses.data(), poseCount * sizeof(transformOutput.front())) == 0)
+            : transformDestination == nullptr, "actual pose copy differs from the accepted frame");
+        struct { int Get() const { return 1; } } m_pipelineDetail;
+#endif
 
         DirectX::XMFLOAT4X4 logicalViewProjection{};
         logicalViewProjection._14 = 1.0f;
@@ -358,6 +435,18 @@ struct GameDx12StaticScene12
             {
                 auxStats.immediate.push_back(packet(mesh, object));
             };
+#ifdef OGSR_SCENE_GEOMETRY_GATE
+            const auto drawMesh = [&](const AuxMesh&, uint32_t mesh, SurfaceMode surface,
+                uint32_t first, uint32_t count, int pipeline)
+            {
+                Check(pipeline == 1 && static_cast<size_t>(first) + count <= transformOutput.size(),
+                    "detail draw uses invalid pipeline or CPU transform range");
+                auto& packet = auxStats.details.emplace_back(DetailPacket{mesh, first, count, surface});
+                for (const auto& transform : std::span(transformOutput).subspan(first, count))
+                    packet.instances.push_back({transform._41, transform._42, transform._43,
+                        transform._14, transform._24, transform._34, transform._44});
+            };
+#endif
 #include "packet-color.inc"
             gameaux12::SortDeferredDraws(deferred, true);
             for (const auto& entry : deferred)
@@ -435,12 +524,34 @@ CapturedPlan CapturePlan(GameDx12StaticScene12& scene, const gameaux12::Frame& f
         return current.data() == saved.data() && current.size() == bytes.size() &&
             std::memcmp(current.data(), bytes.data(), bytes.size()) == 0;
     };
+#ifdef OGSR_SCENE_GEOMETRY_GATE
+    const auto detailGroups = std::span(frame.details);
+    std::vector<std::tuple<uint32_t, std::span<const std::byte>, std::vector<std::byte>>> detailBytes;
+    for (const auto& group : detailGroups)
+    {
+        const auto bytes = std::as_bytes(std::span(group.transforms));
+        detailBytes.emplace_back(group.mesh, bytes, std::vector<std::byte>(bytes.begin(), bytes.end()));
+    }
+#endif
     const auto checkInputs = [&]
     {
         Check(std::tuple{frame.session, frame.epoch, frame.registryGeneration, frame.traceId} == identities &&
             unchanged(std::as_bytes(std::span(frame.objects)), objects, objectBytes) &&
             unchanged(std::as_bytes(std::span(frame.objectMeshes)), parts, partBytes) &&
-            unchanged(std::as_bytes(std::span(frame.poses)), poses, poseBytes) && frame.details.empty(), "snapshot mutated");
+            unchanged(std::as_bytes(std::span(frame.poses)), poses, poseBytes), "snapshot mutated");
+#ifdef OGSR_SCENE_GEOMETRY_GATE
+        Check(std::span(frame.details).data() == detailGroups.data() && frame.details.size() == detailBytes.size(),
+            "detail groups changed");
+        for (size_t i = 0; i < detailBytes.size(); ++i)
+        {
+            const auto& [mesh, saved, bytes] = detailBytes[i];
+            const auto current = std::as_bytes(std::span(frame.details[i].transforms));
+            Check(frame.details[i].mesh == mesh && current.data() == saved.data() &&
+                std::ranges::equal(current, bytes), "detail inputs changed");
+        }
+#else
+        Check(frame.details.empty(), "snapshot details mutated");
+#endif
     };
 
     Check(scene.Run(frame, true, mode), "native seed preparation");
@@ -497,7 +608,115 @@ void PrintPackets(const char* scenario, const CapturedPlan& plan)
     writeColor("deferred", color.deferred);
     std::printf("color stats %u %u %u %u %u %u\n", color.rigidVisible, color.rigidCulled,
         color.rigidSubmitted, color.animatedVisible, color.animatedCulled, color.animatedSubmitted);
+#ifdef OGSR_SCENE_GEOMETRY_GATE
+    for (const auto& packet : color.details)
+    {
+        std::printf("detail packet %u %u %u %u\n", packet.mesh, packet.first, packet.count, static_cast<unsigned>(packet.surface));
+        for (const auto& value : packet.instances)
+            std::printf("detail transform %.3f %.3f %.3f %.3f %.3f %.3f %.3f\n",
+                value[0], value[1], value[2], value[3], value[4], value[5], value[6]);
+    }
+    std::printf("detail counters %u %u %u %u %u %u\n", color.detailMissingMaterial, color.detailCulled,
+        color.detailVisible, color.detailBudget, color.detailSubmitted, color.detailDraws);
+#endif
 }
+
+#ifdef OGSR_SCENE_GEOMETRY_GATE
+void CheckSceneGeometry(const char* mode)
+{
+    GameDx12StaticScene12 scene;
+    auto frame = MakeFrame(scene);
+    const auto detailAt = [](float x)
+    {
+        gameaux12::DetailInstance result;
+        DirectX::XMStoreFloat4x4(&result.world, DirectX::XMMatrixTranslation(x, 0, 0));
+        result.terrainNormal = {0.25f, 0.5f, 0.75f};
+        result.hemi = 0.875f;
+        return result;
+    };
+    frame.details = {{0, {detailAt(1), detailAt(-1)}}, {99, {detailAt(1)}},
+        {3, {detailAt(1)}}, {1, {}}};
+
+    const auto capture = [&](const char* scenario, const gameaux12::Frame& geometry, bool valid)
+    {
+        auto plan = CapturePlan(scene, geometry, mode);
+        Check(scene.geometryValid == valid && scene.geometryTrace == geometry.traceId,
+            "geometry validity or raw trace selector differs");
+        std::printf("scene %s %llu %llu %llu %llu %u %u\n", scenario,
+            static_cast<unsigned long long>(scene.LevelSession()), static_cast<unsigned long long>(scene.LevelEpoch()),
+            static_cast<unsigned long long>(scene.Generation()), static_cast<unsigned long long>(scene.geometryFrame),
+            static_cast<unsigned>(valid), scene.geometryTrace);
+        PrintPackets(scenario, plan);
+        return plan;
+    };
+
+    const auto positive = capture("scene-valid", frame, true);
+    const auto& color = positive.color;
+    const std::vector<DetailPacket> details{{0, 3, 1, SurfaceMode::Cutout,
+        {{1.0f, 0.0f, 0.0f, 0.25f, 0.5f, 0.75f, 0.875f}}}};
+    Check(color.details == details && color.detailMissingMaterial == 2 && color.detailCulled == 1 &&
+        color.detailVisible == 1 && color.detailBudget == 0 && color.detailSubmitted == 1 && color.detailDraws == 1,
+        "detail membership, GPU transform encoding, offsets or counters differ");
+    Check(positive.objectRanges[7].state == ObjectRangeState::Valid && positive.objectRanges[7].parts.empty() &&
+        positive.objectRanges[8].state == ObjectRangeState::InvalidMeshRange &&
+        positive.objectRanges[9].state == ObjectRangeState::InvalidPoseRange, "object range validity in scene");
+    using Packet = GameDx12StaticScene12::ShadowObjectPacket;
+    const std::vector<Packet> shadowOnly{{1, 3}, {5, 0}};
+    Check(positive.frame.objects[1] == 0 && positive.frame.objects[5] == 0 &&
+        positive.frame.shadows[8].objects == shadowOnly, "camera invisibility rejected a shadow caster");
+
+    scene.separateCamera = true;
+    const auto separate = capture("scene-independent-frusta", frame, true);
+    scene.separateCamera = false;
+    Check(separate.color == positive.color && separate.frame.objects == positive.frame.objects &&
+        separate.frame.shadows[0].objects.empty() && separate.frame.shadows[8].objects == shadowOnly,
+        "shadow visibility changed camera geometry or reused a camera mask");
+
+    const auto checkNoAux = [&](const CapturedPlan& plan)
+    {
+        Check(plan.frame.statics == positive.frame.statics && plan.frame.objects.empty() &&
+            plan.color == ColorPlan{} && plan.objectRanges.empty() && plan.seedRanges.empty() && plan.seedPackets.empty(),
+            "invalid or empty scene changed static masks or produced auxiliary geometry");
+        for (size_t projection = 0; projection < plan.frame.shadows.size(); ++projection)
+            Check(plan.frame.shadows[projection].statics == positive.frame.shadows[projection].statics &&
+                plan.frame.shadows[projection].objects.empty(), "invalid or empty scene changed static or dynamic shadow packets");
+    };
+    struct StaleCase { const char* name; uint64_t gameaux12::Frame::*field; };
+    const std::array staleCases{StaleCase{"stale-session", &gameaux12::Frame::session},
+        StaleCase{"stale-epoch", &gameaux12::Frame::epoch}, StaleCase{"stale-generation", &gameaux12::Frame::registryGeneration}};
+    for (const auto& test : staleCases)
+    {
+        auto stale = frame;
+        ++(stale.*test.field);
+        checkNoAux(capture(test.name, stale, false));
+    }
+
+    ++scene.levelSession;
+    ++scene.levelEpoch;
+    ++scene.registryGeneration;
+    ++scene.geometryFrame;
+    checkNoAux(capture("before-republication", frame, false));
+    frame.session = scene.LevelSession();
+    frame.epoch = scene.LevelEpoch();
+    frame.registryGeneration = scene.Generation();
+    Check(capture("republished", frame, true) == positive, "new owner identity did not restore identical packets");
+
+    frame.objects.clear();
+    frame.objectMeshes.clear();
+    frame.poses.clear();
+    frame.details.clear();
+    checkNoAux(capture("empty-aux", frame, true));
+
+    scene.m_draws.clear();
+    scene.m_shadowCasters = {};
+    const auto empty = capture("empty-scene", frame, true);
+    Check(empty.frame.statics.empty() && empty.frame.objects.empty() && empty.color == ColorPlan{} &&
+        std::ranges::all_of(empty.frame.shadows, [](const auto& view)
+        {
+            return view.objects.empty() && std::ranges::all_of(view.statics, [](const auto& layout) { return layout.empty(); });
+        }), "empty scene produced packets");
+}
+#endif
 
 #ifdef OGSR_DYNAMIC_SHADOW_GATE
 using ShadowPacket = GameDx12StaticScene12::ShadowObjectPacket;
@@ -749,7 +968,11 @@ int main(int argc, char** argv)
     {
         Check(argc == 2 && _putenv_s("OGSR_DX12_GAME_GR", argv[1]) == 0 &&
             _putenv_s("OGSR_DX12_GAME_GR_GRAIN", "32") == 0, "configure fixture GR");
-#if defined(OGSR_STATIC_SHADOW_GATE)
+#if defined(OGSR_SCENE_GEOMETRY_GATE)
+        CheckSceneGeometry(argv[1]);
+        g_j2aJobs.Shutdown();
+        std::puts("PASS native scene geometry parity");
+#elif defined(OGSR_STATIC_SHADOW_GATE)
         CheckStaticShadows(argv[1]);
         g_j2aJobs.Shutdown();
         std::puts("PASS native static shadow view parity");
