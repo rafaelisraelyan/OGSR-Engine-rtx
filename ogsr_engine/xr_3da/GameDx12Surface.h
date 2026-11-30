@@ -21,6 +21,36 @@ enum class SurfaceMode : uint8_t
     Unsupported,
 };
 
+inline constexpr bool IsOverlay(SurfaceMode surface)
+{
+    return surface == SurfaceMode::OverlayOpaque || surface == SurfaceMode::OverlayCutout ||
+        surface == SurfaceMode::OverlayBlend || surface == SurfaceMode::OverlayMultiply;
+}
+
+inline constexpr bool IsBlended(SurfaceMode surface)
+{
+    return surface == SurfaceMode::OverlayBlend || surface == SurfaceMode::OverlayMultiply ||
+        surface == SurfaceMode::Translucent;
+}
+
+inline constexpr bool IsCutout(SurfaceMode surface)
+{
+    return surface == SurfaceMode::Cutout || surface == SurfaceMode::OverlayCutout;
+}
+
+// Допуск в существующие списки солнечных и локальных кастеров.
+inline constexpr bool CastsSunShadow(SurfaceMode surface)
+{
+    return surface == SurfaceMode::Opaque || surface == SurfaceMode::Cutout;
+}
+
+inline constexpr SurfaceMode ResolveSurface(SurfaceMode surface, bool binaryAlpha)
+{
+    if (surface == SurfaceMode::Auto)
+        return binaryAlpha ? SurfaceMode::Cutout : SurfaceMode::Opaque;
+    return surface;
+}
+
 inline constexpr char MaterialLowerAscii(char value)
 {
     return value >= 'A' && value <= 'Z' ? static_cast<char>(value - 'A' + 'a') : value;

@@ -326,35 +326,6 @@ bool HasCutoutCoverage(const XrayTextureData12& dds)
         (transparent + opaque) * 10 >= sampled * 9;
 }
 
-constexpr bool IsOverlay(SurfaceMode surface)
-{
-    return surface == SurfaceMode::OverlayOpaque || surface == SurfaceMode::OverlayCutout ||
-        surface == SurfaceMode::OverlayBlend || surface == SurfaceMode::OverlayMultiply;
-}
-
-constexpr bool IsBlended(SurfaceMode surface)
-{
-    return surface == SurfaceMode::OverlayBlend || surface == SurfaceMode::OverlayMultiply ||
-        surface == SurfaceMode::Translucent;
-}
-
-constexpr bool IsCutout(SurfaceMode surface)
-{
-    return surface == SurfaceMode::Cutout || surface == SurfaceMode::OverlayCutout;
-}
-
-constexpr bool CastsSunShadow(SurfaceMode surface)
-{
-    return surface == SurfaceMode::Opaque || surface == SurfaceMode::Cutout;
-}
-
-constexpr SurfaceMode ResolveSurface(SurfaceMode surface, bool binaryAlpha)
-{
-    if (surface == SurfaceMode::Auto)
-        return binaryAlpha ? SurfaceMode::Cutout : SurfaceMode::Opaque;
-    return surface;
-}
-
 void CountSurfaceDraw(GameDx12StaticScene12::SurfaceStats& stats, SurfaceMode surface)
 {
     switch (surface)
