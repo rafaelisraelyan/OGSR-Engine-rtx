@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "GameDx12StaticScene.h"
+#include "GameDx12DeferredPass.h"
 #include "GameDx12ClusteredLighting.h"
 #include "GameDx12ShadowRecording.h"
 #include "GameDx12StaticShadowCache.h"
@@ -6252,27 +6253,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         recording.EndSolarProbe({sun.session, sun.epoch, sun.generation, sun.frame});
         list->SetGraphicsRoot32BitConstants(kSolarProbePixelRoot, 2, disabledSolarPixel, 0);
     }
-    // R1 сортирует накладки как раньше. В B4 вода (R4 priority 2) идёт
-    // перед стеклом (priority 3), внутри группы порядок от дальних к ближним.
-    const bool sortTransparency = gameaux12::TransparencyEnabled();
-    const auto passPriority = [sortTransparency](const DeferredDraw& entry)
-    {
-        if (sortTransparency && entry.surface == SurfaceMode::Translucent)
-        {
-            const auto category = entry.transparency == gameaux12::TransparentMaterial::None
-                ? gameaux12::TransparentMaterial::Glass : entry.transparency;
-            return static_cast<unsigned>(category);
-        }
-        return IsBlended(entry.surface) ? 1u : 0u;
-    };
-    std::stable_sort(deferred.begin(), deferred.end(), [&](const DeferredDraw& left, const DeferredDraw& right)
-    {
-        const unsigned leftPriority = passPriority(left);
-        const unsigned rightPriority = passPriority(right);
-        if (leftPriority != rightPriority)
-            return leftPriority < rightPriority;
-        return leftPriority != 0 && left.depth > right.depth;
-    });
+    gameaux12::SortDeferredDraws(deferred, gameaux12::TransparencyEnabled());
     const auto beginWater = [&]()
     {
         if (waterPass)

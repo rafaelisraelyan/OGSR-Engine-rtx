@@ -1,4 +1,4 @@
-#include "GameDx12Surface.h"
+#include "GameDx12DeferredPass.h"
 
 #include <cstdio>
 
@@ -42,9 +42,47 @@ constexpr bool MatchesLegacyTechniques()
 }
 
 static_assert(MatchesLegacyTechniques());
+
+struct DeferredDraw
+{
+    int id;
+    SurfaceMode surface;
+    TransparentMaterial transparency;
+    float depth;
+};
+
+bool MatchesDeferredOrder(bool sortTransparency)
+{
+    std::vector<DeferredDraw> draws = {
+        {0, SurfaceMode::OverlayBlend, TransparentMaterial::None, 10},
+        {1, SurfaceMode::OverlayOpaque, TransparentMaterial::None, 200},
+        {2, SurfaceMode::Translucent, TransparentMaterial::Water, 9},
+        {3, SurfaceMode::Translucent, TransparentMaterial::Glass, 100},
+        {4, SurfaceMode::OverlayCutout, TransparentMaterial::None, 500},
+        {5, SurfaceMode::OverlayMultiply, TransparentMaterial::None, 10},
+        {6, SurfaceMode::Translucent, TransparentMaterial::Water, 20},
+        {7, SurfaceMode::Translucent, TransparentMaterial::None, 100},
+    };
+    SortDeferredDraws(draws, sortTransparency);
+    constexpr int legacy[] = {1, 4, 3, 7, 6, 0, 5, 2};
+    constexpr int waterAndGlass[] = {1, 4, 0, 5, 6, 2, 3, 7};
+    const auto& expected = sortTransparency ? waterAndGlass : legacy;
+    for (std::size_t i = 0; i < draws.size(); ++i)
+    {
+        if (draws[i].id != expected[i])
+            return false;
+    }
+    return true;
+}
 }
 
 int main()
 {
     std::puts("PASS legacy surface techniques for all nine modes and both binary-alpha inputs");
+    if (!MatchesDeferredOrder(false) || !MatchesDeferredOrder(true))
+    {
+        std::fputs("FAIL legacy or water/glass deferred ordering\n", stderr);
+        return 1;
+    }
+    std::puts("PASS stable decal order, depth ties and water before glass with transparency enabled");
 }
