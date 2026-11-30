@@ -104,6 +104,7 @@ public:
 
         void BeginWater() const noexcept;
         void EndWater() const noexcept;
+        void TraceWaterGraph(uint64_t frameId) const noexcept;
     };
 
     struct Owner

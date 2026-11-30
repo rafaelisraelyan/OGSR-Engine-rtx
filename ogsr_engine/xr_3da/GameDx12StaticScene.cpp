@@ -3,6 +3,7 @@
 #include "GameDx12ColorGeometry.h"
 #include "GameDx12DeferredPass.h"
 #include "GameDx12ObjectGeometry.h"
+#include "GameDx12RenderDiagnostics.h"
 #include "GameDx12ObjectLighting.h"
 #include "GameDx12SceneGeometryView.h"
 #include "GameDx12ClusteredLighting.h"
@@ -4657,6 +4658,8 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     stats.total = static_cast<uint32_t>(m_draws.size());
     const auto sceneGeometry = gameaux12::BorrowSceneGeometry(extras,
         {LevelSession(), LevelEpoch(), Generation(), lighting.frame});
+    static const bool inspectRendering = gamewater12::Enabled("OGSR_DX12_GAME_RENDER_INSPECTOR");
+    const bool inspectFrame = inspectRendering && sceneGeometry.identity.frame % 120 == 0;
     const bool validExtras = sceneGeometry.valid;
     if (sceneGeometry.poses.size() > gameaux12::kMaxFrameTransforms)
         return Fail(reason, "skeletal poses exceed frame transform capacity");
@@ -5469,6 +5472,11 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     uint32_t recordedSunMask = 0;
     const auto accumulateShadows = [&](const ShadowPass& pass, const ShadowDraws& draws)
     {
+        if (inspectFrame)
+            Msg("ph_dx12_render_projection: frame=%llu projection=%u page=%llu slice=%u static=%u rigid=%u skinned=%u detail=%u detail_draws=%u",
+                static_cast<unsigned long long>(sceneGeometry.identity.frame), pass.view.projection,
+                static_cast<unsigned long long>(pass.page), pass.slice, draws.statics, draws.rigid - draws.detailDraws,
+                draws.skinned, draws.detail, draws.detailDraws);
         stats.staticShadowDraws += draws.statics;
         stats.dynamicShadowDraws += draws.rigid + draws.skinned;
         if (pass.view.IsSun())
@@ -6144,6 +6152,47 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     endWater();
     stats.record_ms = Ms(recordStart);
     stats.sceneCpuMs = (std::max)(0.0, stats.record_ms - shadowRecordMs - stats.waterCpuMs);
+    if (inspectFrame)
+    {
+        const auto counts = gameaux12::DescribePreparedGeometry(prepared, usePrepared);
+        size_t invalidRanges = 0, unresolvedParts = 0;
+        for (const auto& object : sceneGeometry.objects)
+        {
+            const auto parts = objectGeometry.Parts(object);
+            if (!parts)
+            {
+                ++invalidRanges;
+                continue;
+            }
+            for (const uint32_t handle : *parts)
+                unresolvedParts += objectGeometry.Resolve(handle, object) == nullptr;
+        }
+        const auto& identity = sceneGeometry.identity;
+        Msg("ph_dx12_render_frame: frame=%llu session=%llu epoch=%llu generation=%llu slot=%u extras_valid=%d "
+            "prepare=%s prepared=%d shadow_seeds=%d mask_static=%zu mask_object=%zu packets_static_shadow=%zu packets_object_shadow=%zu "
+            "static_draws=%u rigid_draws=%u skinned_draws=%u detail_draws=%u detail_instances=%u "
+            "invalid_object_ranges=%zu unresolved_parts=%zu detail_missing_material=%u detail_capacity_rejections=%u "
+            "material_descriptors=%u transform_capacity=%u prep_ms=%.6f record_ms=%.6f",
+            static_cast<unsigned long long>(identity.frame), static_cast<unsigned long long>(identity.session),
+            static_cast<unsigned long long>(identity.epoch), static_cast<unsigned long long>(identity.generation),
+            frameSlot, validExtras ? 1 : 0, stats.grMode, usePrepared ? 1 : 0, stats.casterPreparationActive ? 1 : 0,
+            counts.visibleStatics, counts.visibleObjects, counts.staticCasterPackets, counts.objectCasterPackets,
+            stats.draws, auxStats.rigidDraws, auxStats.animatedDraws, auxStats.detailDraws, auxStats.detailSubmitted,
+            invalidRanges, unresolvedParts, auxStats.detailMissingMaterial, auxStats.detailBudget,
+            textureHeap->GetDesc().NumDescriptors, static_cast<unsigned>(gameaux12::kMaxFrameTransforms),
+            stats.cull_ms, stats.record_ms);
+        const auto traceMaterials = [&](const char* geometry, const SurfaceStats& surfaces) {
+            Msg("ph_dx12_render_material: frame=%llu geometry=%s opaque=%u cutout=%u overlay_opaque=%u overlay_cutout=%u "
+                "overlay_blend=%u overlay_multiply=%u translucent=%u",
+                static_cast<unsigned long long>(identity.frame), geometry, surfaces.opaque, surfaces.cutout,
+                surfaces.overlayOpaque, surfaces.overlayCutout, surfaces.overlayBlend, surfaces.overlayMultiply,
+                surfaces.translucent);
+        };
+        traceMaterials("static", stats.surfaces);
+        traceMaterials("objects", auxStats.surfaces);
+        if (stats.sceneCopies != 0)
+            recording.TraceWaterGraph(identity.frame);
+    }
     if (dumpDraws)
         ++compareDumpFrames;
     if (stats.draws == 0 && !m_limitLogged)

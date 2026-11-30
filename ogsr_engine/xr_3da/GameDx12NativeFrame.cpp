@@ -997,6 +997,17 @@ void GameDx12NativeFrame12::Recording::StampOpaqueEnd() const noexcept
     }
 }
 
+void GameDx12NativeFrame12::Recording::TraceWaterGraph(uint64_t frameId) const noexcept
+{
+    Msg("ph_dx12_render_graph: frame=%llu slot=%u producer=%u consumer=%u backbuffer=%u opaque_color=%u depth=%u "
+        "transitions=%zu color_first_use=%u color_last_use=%u depth_first_use=%u depth_last_use=%u depth_epilogue=%d",
+        static_cast<unsigned long long>(frameId), slot, waterPlan.order[0], waterPlan.order[1],
+        currentBackbufferResource, opaqueColorResource, waterDepthResource, waterPlan.transitionCount,
+        waterPlan.lifetimes[opaqueColorResource][0].firstUse, waterPlan.lifetimes[opaqueColorResource][0].lastUse,
+        waterPlan.lifetimes[waterDepthResource][0].firstUse, waterPlan.lifetimes[waterDepthResource][0].lastUse,
+        waterPlan.lifetimes[waterDepthResource][0].hasFinalTransition ? 1 : 0);
+}
+
 void GameDx12NativeFrame12::Recording::BeginWater() const noexcept
 {
     if (frame && frame->m_slots[slot].timingQueries && ++frame->m_waterSections == 1)
