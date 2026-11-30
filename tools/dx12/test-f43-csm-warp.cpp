@@ -3019,8 +3019,8 @@ static void RunWaterSections(HWND window, IDXGIFactory4& factory, const Frame::O
     constexpr float colors[][4] = {{64.f / 255.f, 128.f / 255.f, 192.f / 255.f, 1.f},
         {160.f / 255.f, 80.f / 255.f, 48.f / 255.f, 1.f}};
     constexpr float sentinel[4] = {1.f, 0.f, 1.f, 1.f};
-    constexpr uint32_t expected[] = {0xffc08040u, 0xff3050a0u, 0xff7898d0u};
-    constexpr const char* cases[] = {"section-1", "section-2", "wrong-unorm"};
+    constexpr uint32_t expected[] = {0xffc08040u, 0xff3050a0u, 0xff7898d0u, 0xffff00ffu};
+    constexpr const char* cases[] = {"section-1", "section-2", "wrong-unorm", "depth-occluded"};
     WaterConsumer consumer(owner.device);
     ShowWindow(window, SW_SHOWNOACTIVATE);
 
@@ -3062,7 +3062,7 @@ static void RunWaterSections(HWND window, IDXGIFactory4& factory, const Frame::O
             Check(opaque.Width == width && opaque.Height == height, "opaque copy resized with the viewport");
             const auto source = recording.color->GetDesc();
             std::array copies{Readback(owner.device, source, 1), Readback(owner.device, source, 1),
-                Readback(owner.device, source, 1)};
+                Readback(owner.device, source, 1), Readback(owner.device, source, 1)};
             auto bindings = consumer.Bind(recording);
             auto& list = *recording.list;
             constexpr auto targetState = D3D12_RESOURCE_STATE_RENDER_TARGET;
@@ -3088,6 +3088,13 @@ static void RunWaterSections(HWND window, IDXGIFactory4& factory, const Frame::O
                 recording.EndWater();
                 list.ClearDepthStencilView(recording.dsv, D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr);
             }
+            // WaterProbeVertex имеет z=0.5. Реальная D32 read-only DSV
+            // должна отклонить draw после очистки глубины в 0.25.
+            list.ClearDepthStencilView(recording.dsv, D3D12_CLEAR_FLAG_DEPTH, 0.25f, 0, 0, nullptr);
+            recording.BeginWater();
+            drawAndRead(copies[3], false);
+            recording.EndWater();
+            list.ClearDepthStencilView(recording.dsv, D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr);
             HRESULT hr = E_FAIL;
             std::exception_ptr presentError;
             try { hr = frame.Present(owner, 0); }
@@ -3117,8 +3124,11 @@ static void RunWaterSections(HWND window, IDXGIFactory4& factory, const Frame::O
             const auto after = resized[sample].Pixel(0, 32, 20);
             std::printf("waterMain mode=%s case=%s initial=%08x resized=%08x expected=%08x\n",
                 mode, cases[sample], before, after, expected[sample]);
-            Check(WaterPixelMatches(before, expected[sample]) && WaterPixelMatches(after, expected[sample]),
-                "production waterMain ViewMode 46 readback");
+            if (sample == 3)
+                Check(before == expected[sample] && after == expected[sample], "water depth rejection readback");
+            else
+                Check(WaterPixelMatches(before, expected[sample]) && WaterPixelMatches(after, expected[sample]),
+                    "production waterMain ViewMode 46 readback");
             if (sample == 2)
                 Check(!WaterPixelMatches(before, expected[1]) && !WaterPixelMatches(after, expected[1]),
                     "water readback oracle must reject the wrong UNORM view");

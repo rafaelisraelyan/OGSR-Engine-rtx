@@ -225,6 +225,33 @@ constexpr bool RejectsUnsupportedDeclarationsAndLateFailure()
         Compile<1, 1, 1, 2>(definedResource, std::array{Pass{copyReadModifyWrite, {}}}).error == Error::InvalidState;
 }
 
+constexpr bool WaterReadsDepthAndRestoresWrite()
+{
+    constexpr uint32_t depth = 2;
+    constexpr auto depthWrite = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+    constexpr auto depthRead = static_cast<D3D12_RESOURCE_STATES>(
+        static_cast<uint32_t>(D3D12_RESOURCE_STATE_DEPTH_READ) | static_cast<uint32_t>(ReadState));
+    std::array resources{waterResource[0], Resource{1, {}, {}, true, StateOwner::External},
+        Resource{1, depthWrite, depthWrite, true}};
+    constexpr std::array copyInputs{
+        Access{1, 0, 1, D3D12_RESOURCE_STATE_COPY_SOURCE, Mode::Read}, copy[0]
+    };
+    constexpr std::array sampleInputs{sample[0], Access{depth, 0, 1, depthRead, Mode::Read}};
+    const std::array passes{Pass{copyInputs, {}}, Pass{sampleInputs, afterFirst}};
+    const auto graph = Compile<3, 2, 1, 4>(resources, passes);
+    const auto& lifetime = graph.lifetimes[depth][0];
+    resources[depth].initiallyDefined = false;
+    const auto undefined = Compile<3, 2, 1, 4>(resources, passes);
+    return graph.error == Error::None && graph.transitionCount == 4 && graph.transitions == std::array{
+            Transition{0, 0, 0, ReadState, WriteState}, Transition{1, 0, 0, WriteState, ReadState},
+            Transition{1, depth, 0, depthWrite, depthRead}, Transition{NoPass, depth, 0, depthRead, depthWrite}
+        } &&
+        lifetime.firstUse == 1 && lifetime.lastUse == 1 && lifetime.firstWrite == NoPass &&
+        lifetime.hasFinalTransition && undefined.error == Error::UndefinedRead &&
+        undefined.errorPass == 1 && undefined.errorResource == depth && HasNoExecutionPlan(undefined);
+}
+
+static_assert(WaterReadsDepthAndRestoresWrite());
 static_assert(FinalBarrierOnly());
 static_assert(PartialWritesAndReadModifyWrite());
 static_assert(ExternalAccessHazards());

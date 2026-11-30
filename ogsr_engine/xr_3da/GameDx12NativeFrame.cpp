@@ -31,40 +31,56 @@ constexpr uint32_t shadowPhaseQueries = 2 * shadowPhaseCount;
 constexpr uint32_t maxShadowTimingViews = UINT32_MAX / (2 + shadowPhaseQueries);
 
 // Каждая секция воды копирует текущий цвет в текстуру слота с одним подресурсом.
-// Завершение плана возвращает текстуру в состояние, с которого начнётся следующая секция.
+// Глубина определена полной очисткой в Begin и доступна для чтения из воды.
+// План секции возвращает глубину в режим записи для следующих проходов.
 constexpr auto opaqueColorState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 constexpr uint32_t opaqueColorResource = 0;
 constexpr uint32_t currentBackbufferResource = 1;
+constexpr uint32_t waterDepthResource = 2;
+constexpr auto waterDepthWriteState = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+constexpr auto waterDepthReadState = D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 constexpr uint32_t copyOpaqueColor = 0;
 constexpr uint32_t sampleOpaqueColor = 1;
-constexpr auto opaqueColorPlan = []
+constexpr auto waterPlan = []
 {
     using namespace gamegraph12;
     // Вход текущей секции уже определён предыдущими командами активного color list.
     const std::array resources{
         Resource{1, opaqueColorState, opaqueColorState, false},
-        Resource{1, {}, {}, true, StateOwner::External}
+        Resource{1, {}, {}, true, StateOwner::External},
+        Resource{1, waterDepthWriteState, waterDepthWriteState, true}
     };
     const std::array copy{
         Access{currentBackbufferResource, 0, 1, D3D12_RESOURCE_STATE_COPY_SOURCE, Mode::Read},
         Access{opaqueColorResource, 0, 1, D3D12_RESOURCE_STATE_COPY_DEST, Mode::FullWrite}
     };
-    const std::array sample{Access{opaqueColorResource, 0, 1, opaqueColorState, Mode::Read}};
+    const std::array sample{
+        Access{opaqueColorResource, 0, 1, opaqueColorState, Mode::Read},
+        Access{waterDepthResource, 0, 1, waterDepthReadState, Mode::Read}
+    };
     const std::array copyDependency{copyOpaqueColor};
     const std::array passes{Pass{copy, {}}, Pass{sample, copyDependency}};
-    return Compile<2, 2, 1, 2>(resources, passes);
+    return Compile<3, 2, 1, 4>(resources, passes);
 }();
-static_assert(opaqueColorPlan.error == gamegraph12::Error::None && opaqueColorPlan.transitionCount == 2 &&
-    opaqueColorPlan.order == std::array{copyOpaqueColor, sampleOpaqueColor} &&
-    opaqueColorPlan.transitions == std::array{
+static_assert(waterPlan.error == gamegraph12::Error::None && waterPlan.transitionCount == 4 &&
+    waterPlan.order == std::array{copyOpaqueColor, sampleOpaqueColor} &&
+    waterPlan.transitions == std::array{
         gamegraph12::Transition{copyOpaqueColor, opaqueColorResource, 0,
             opaqueColorState, D3D12_RESOURCE_STATE_COPY_DEST},
         gamegraph12::Transition{sampleOpaqueColor, opaqueColorResource, 0,
-            D3D12_RESOURCE_STATE_COPY_DEST, opaqueColorState}} &&
-    opaqueColorPlan.lifetimes[currentBackbufferResource][0].firstUse == copyOpaqueColor &&
-    opaqueColorPlan.lifetimes[currentBackbufferResource][0].lastUse == copyOpaqueColor &&
-    !opaqueColorPlan.lifetimes[currentBackbufferResource][0].hasFinalTransition &&
-    !opaqueColorPlan.lifetimes[opaqueColorResource][0].hasFinalTransition);
+            D3D12_RESOURCE_STATE_COPY_DEST, opaqueColorState},
+        gamegraph12::Transition{sampleOpaqueColor, waterDepthResource, 0,
+            waterDepthWriteState, waterDepthReadState},
+        gamegraph12::Transition{gamegraph12::NoPass, waterDepthResource, 0,
+            waterDepthReadState, waterDepthWriteState}} &&
+    waterPlan.lifetimes[currentBackbufferResource][0].firstUse == copyOpaqueColor &&
+    waterPlan.lifetimes[currentBackbufferResource][0].lastUse == copyOpaqueColor &&
+    !waterPlan.lifetimes[currentBackbufferResource][0].hasFinalTransition &&
+    !waterPlan.lifetimes[opaqueColorResource][0].hasFinalTransition &&
+    waterPlan.lifetimes[waterDepthResource][0].firstUse == sampleOpaqueColor &&
+    waterPlan.lifetimes[waterDepthResource][0].lastUse == sampleOpaqueColor &&
+    waterPlan.lifetimes[waterDepthResource][0].firstWrite == gamegraph12::NoPass &&
+    waterPlan.lifetimes[waterDepthResource][0].hasFinalTransition);
 
 // ABI с StoreSolarProbe в пиксельном шейдере сцены.
 struct SolarProbeData
@@ -985,20 +1001,20 @@ void GameDx12NativeFrame12::Recording::BeginWater() const noexcept
 {
     if (frame && frame->m_slots[slot].timingQueries && ++frame->m_waterSections == 1)
         list->EndQuery(frame->m_slots[slot].timingQueries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 5);
-    constexpr auto shaderRead = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     list->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
     const D3D12_RESOURCE_BARRIER toCopy[] = {
         ColorBarrier(color, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE),
-        OpaqueColorBarrier(opaqueColor, opaqueColorPlan.transitions[0])
+        OpaqueColorBarrier(opaqueColor, waterPlan.transitions[0])
     };
     list->ResourceBarrier(2, toCopy);
     // Привязка внешнего входа Copy к текущему backbuffer этого вызова BeginWater.
     list->CopyResource(opaqueColor, color);
+    // Для D32 сохраняется барьер всех подресурсов.
+    const auto& depthTransition = waterPlan.transitions[2];
     const D3D12_RESOURCE_BARRIER toWater[] = {
         ColorBarrier(color, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
-        OpaqueColorBarrier(opaqueColor, opaqueColorPlan.transitions[1]),
-        ColorBarrier(depth, D3D12_RESOURCE_STATE_DEPTH_WRITE,
-                     D3D12_RESOURCE_STATE_DEPTH_READ | shaderRead)
+        OpaqueColorBarrier(opaqueColor, waterPlan.transitions[1]),
+        ColorBarrier(depth, depthTransition.before, depthTransition.after)
     };
     list->ResourceBarrier(3, toWater);
     list->OMSetRenderTargets(1, &rtv, FALSE, &readOnlyDsv);
@@ -1007,9 +1023,8 @@ void GameDx12NativeFrame12::Recording::BeginWater() const noexcept
 void GameDx12NativeFrame12::Recording::EndWater() const noexcept
 {
     list->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
-    const auto barrier = ColorBarrier(depth,
-        D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-        D3D12_RESOURCE_STATE_DEPTH_WRITE);
+    const auto& finalDepthTransition = waterPlan.transitions[3];
+    const auto barrier = ColorBarrier(depth, finalDepthTransition.before, finalDepthTransition.after);
     list->ResourceBarrier(1, &barrier);
     list->OMSetRenderTargets(1, &rtv, FALSE, &dsv);
     if (frame && frame->m_waterSections == 1)
