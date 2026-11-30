@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "GameDx12StaticScene.h"
 #include "GameDx12DeferredPass.h"
+#include "GameDx12ObjectGeometry.h"
 #include "GameDx12ClusteredLighting.h"
 #include "GameDx12ShadowRecording.h"
 #include "GameDx12StaticShadowCache.h"
@@ -4672,17 +4673,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         validExtras ? std::span(extras.objectMeshes) : std::span<const uint32_t>{},
         m_auxMeshes, validExtras ? static_cast<uint32_t>(extras.poses.size()) : 0};
     const auto poseCount = snapshot.poseCount;
-    const auto objectParts = [&snapshot](const gameaux12::ObjectDraw& object) -> std::span<const uint32_t>
-    {
-        return gameaux12::ObjectPartsRange(object, snapshot.poseCount, snapshot.parts).value_or(std::span<const uint32_t>{});
-    };
-    const auto objectMesh = [&snapshot](uint32_t handle, const gameaux12::ObjectDraw& object) -> const AuxMesh*
-    {
-        if (handle >= snapshot.meshes.size())
-            return nullptr;
-        const auto& mesh = snapshot.meshes[handle];
-        return mesh.skinned == object.skinned && mesh.requiredBones <= object.boneCount ? &mesh : nullptr;
-    };
+    const gameaux12::ObjectGeometryView<AuxMesh> objectGeometry(snapshot.parts, snapshot.meshes, poseCount);
     const size_t projectionCount = passes.empty() ? 0 : size_t(passes.back().view.projection) + 1;
     static_assert(std::tuple_size_v<decltype(ShadowPreparation::statics)> == std::tuple_size_v<decltype(ShadowPipelines::statics)>);
     // Эталон Verify использует тот же обход, что и исходная serial запись.
@@ -4763,8 +4754,8 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 {
                     const auto& object = snapshot.objects[i];
                     const size_t first = m_shadowObjectPackets.size();
-                    for (const uint32_t handle : objectParts(object))
-                        if (const auto* mesh = objectMesh(handle, object); mesh && CastsSunShadow(mesh->surface))
+                    for (const uint32_t handle : objectGeometry.Parts(object).value_or(std::span<const uint32_t>{}))
+                        if (const auto* mesh = objectGeometry.Resolve(handle, object); mesh && CastsSunShadow(mesh->surface))
                             m_shadowObjectPackets.push_back({i, handle});
                     m_shadowObjectRanges[i] = {first, m_shadowObjectPackets.size()};
                 }
@@ -4863,9 +4854,9 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                                         m_shadowObjectPackets.begin() + last);
                                     continue;
                                 }
-                                for (const uint32_t handle : objectParts(object))
+                                for (const uint32_t handle : objectGeometry.Parts(object).value_or(std::span<const uint32_t>{}))
                                 {
-                                    const auto* mesh = objectMesh(handle, object);
+                                    const auto* mesh = objectGeometry.Resolve(handle, object);
                                     if (mesh && CastsSunShadow(mesh->surface))
                                     {
                                         if (view.objects.size() == maxSources)
@@ -4928,9 +4919,9 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                         {
                             if (!SphereInside(frustum, object.center, object.radius))
                                 continue;
-                            for (const uint32_t handle : objectParts(object))
+                            for (const uint32_t handle : objectGeometry.Parts(object).value_or(std::span<const uint32_t>{}))
                             {
-                                const auto* mesh = objectMesh(handle, object);
+                                const auto* mesh = objectGeometry.Resolve(handle, object);
                                 if (mesh && CastsSunShadow(mesh->surface))
                                     view.objects.push_back({static_cast<uint32_t>(&object - extras.objects.data()), handle});
                             }
@@ -5522,9 +5513,9 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 {
                     if (!SphereInside(shadowPlanes, object.center, object.radius))
                         continue;
-                    for (const uint32_t handle : objectParts(object))
+                    for (const uint32_t handle : objectGeometry.Parts(object).value_or(std::span<const uint32_t>{}))
                     {
-                        const auto* mesh = objectMesh(handle, object);
+                        const auto* mesh = objectGeometry.Resolve(handle, object);
                         if (!mesh || !CastsSunShadow(mesh->surface))
                             continue;
                         submitObjectShadow(*mesh, object);
@@ -6171,7 +6162,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         uint32_t next = poseCount;
         for (const auto& object : extras.objects)
         {
-            const auto parts = objectParts(object);
+            const auto parts = objectGeometry.Parts(object).value_or(std::span<const uint32_t>{});
             if (parts.empty())
                 continue;
             if (usePrepared ? !prepared.objects[&object - extras.objects.data()] :
@@ -6184,7 +6175,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             bool submitted = false;
             for (const uint32_t handle : parts)
             {
-                const auto* mesh = objectMesh(handle, object);
+                const auto* mesh = objectGeometry.Resolve(handle, object);
                 if (mesh == nullptr)
                     continue;
                 if (IsOverlay(mesh->surface) || IsBlended(mesh->surface))
