@@ -10,12 +10,16 @@ namespace gamegraph12
 {
 inline constexpr uint32_t NoPass = UINT32_MAX;
 
+enum class StateOwner { Graph, External };
+
 struct Resource
 {
     uint32_t subresources;
+    // Для External физические состояния на границах задаёт владелец ресурса.
     D3D12_RESOURCE_STATES initialState;
     D3D12_RESOURCE_STATES finalState;
     bool initiallyDefined;
+    StateOwner stateOwner = StateOwner::Graph;
 };
 
 // Write определяет всё содержимое указанного подресурса.
@@ -142,10 +146,16 @@ constexpr auto Compile(const std::array<Resource, ResourceCount>& resources,
         const auto& imported = resources[resource];
         if (imported.subresources == 0 || imported.subresources > MaxSubresources)
             return fail(Error::InvalidResource, NoPass, resource);
-        if (!detail::ValidBoundary(imported.initialState) || !detail::ValidBoundary(imported.finalState))
+        const bool ownsState = imported.stateOwner == StateOwner::Graph;
+        if (ownsState && (!detail::ValidBoundary(imported.initialState) || !detail::ValidBoundary(imported.finalState)))
             return fail(Error::InvalidState, NoPass, resource);
         for (uint32_t subresource = 0; subresource < imported.subresources; ++subresource)
-            states[resource][subresource] = {imported.initialState, imported.initiallyDefined};
+        {
+            auto& state = states[resource][subresource];
+            state.defined = imported.initiallyDefined;
+            if (ownsState)
+                state.current = imported.initialState;
+        }
     }
 
     std::array<std::array<bool, PassCount>, PassCount> requiresPass{};
@@ -225,6 +235,8 @@ constexpr auto Compile(const std::array<Resource, ResourceCount>& resources,
     const auto transition = [&](uint32_t pass, uint32_t resource, uint32_t subresource,
                                 D3D12_RESOURCE_STATES required)
     {
+        if (resources[resource].stateOwner != StateOwner::Graph)
+            return true;
         auto& current = states[resource][subresource].current;
         if (current == required)
             return true;

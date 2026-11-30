@@ -34,22 +34,34 @@ constexpr uint32_t maxShadowTimingViews = UINT32_MAX / (2 + shadowPhaseQueries);
 // Завершение плана возвращает текстуру в состояние, с которого начнётся следующая секция.
 constexpr auto opaqueColorState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 constexpr uint32_t opaqueColorResource = 0;
+constexpr uint32_t currentBackbufferResource = 1;
 constexpr uint32_t copyOpaqueColor = 0;
 constexpr uint32_t sampleOpaqueColor = 1;
 constexpr auto opaqueColorPlan = []
 {
     using namespace gamegraph12;
-    const std::array resources{Resource{1, opaqueColorState, opaqueColorState, false}};
-    const std::array copy{Access{opaqueColorResource, 0, 1, D3D12_RESOURCE_STATE_COPY_DEST, Mode::Write}};
+    // Вход текущей секции уже определён предыдущими командами активного color list.
+    const std::array resources{
+        Resource{1, opaqueColorState, opaqueColorState, false},
+        Resource{1, {}, {}, true, StateOwner::External}
+    };
+    const std::array copy{
+        Access{currentBackbufferResource, 0, 1, D3D12_RESOURCE_STATE_COPY_SOURCE, Mode::Read},
+        Access{opaqueColorResource, 0, 1, D3D12_RESOURCE_STATE_COPY_DEST, Mode::Write}
+    };
     const std::array sample{Access{opaqueColorResource, 0, 1, opaqueColorState, Mode::Read}};
     const std::array copyDependency{copyOpaqueColor};
     const std::array passes{Pass{copy, {}}, Pass{sample, copyDependency}};
-    return Compile<1, 2, 1, 2>(resources, passes);
+    return Compile<2, 2, 1, 2>(resources, passes);
 }();
 static_assert(opaqueColorPlan.error == gamegraph12::Error::None && opaqueColorPlan.transitionCount == 2 &&
     opaqueColorPlan.order == std::array{copyOpaqueColor, sampleOpaqueColor} &&
     opaqueColorPlan.transitions[0].pass == copyOpaqueColor &&
-    opaqueColorPlan.transitions[1].pass == sampleOpaqueColor);
+    opaqueColorPlan.transitions[0].resource == opaqueColorResource &&
+    opaqueColorPlan.transitions[1].pass == sampleOpaqueColor &&
+    opaqueColorPlan.transitions[1].resource == opaqueColorResource &&
+    opaqueColorPlan.lifetimes[currentBackbufferResource][0].firstUse == copyOpaqueColor &&
+    opaqueColorPlan.lifetimes[currentBackbufferResource][0].lastUse == copyOpaqueColor);
 
 // ABI с StoreSolarProbe в пиксельном шейдере сцены.
 struct SolarProbeData
@@ -977,6 +989,7 @@ void GameDx12NativeFrame12::Recording::BeginWater() const noexcept
         OpaqueColorBarrier(opaqueColor, opaqueColorPlan.transitions[0])
     };
     list->ResourceBarrier(2, toCopy);
+    // Привязка внешнего входа Copy к текущему backbuffer этого вызова BeginWater.
     list->CopyResource(opaqueColor, color);
     const D3D12_RESOURCE_BARRIER toWater[] = {
         ColorBarrier(color, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),

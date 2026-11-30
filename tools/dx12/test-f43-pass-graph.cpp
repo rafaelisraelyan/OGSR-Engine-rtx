@@ -33,6 +33,27 @@ constexpr bool WaterCopy()
         range.firstUse == 0 && range.lastUse == 1 && range.firstWrite == 0 && range.lastWrite == 0;
 }
 
+constexpr bool WaterCopyReadsExternalBackbuffer()
+{
+    constexpr uint32_t backbuffer = 1;
+    std::array resources{waterResource[0], Resource{1, {}, {}, true, StateOwner::External}};
+    constexpr std::array copyInputs{
+        Access{backbuffer, 0, 1, D3D12_RESOURCE_STATE_COPY_SOURCE, Mode::Read}, copy[0]
+    };
+    const std::array passes{Pass{copyInputs, {}}, Pass{sample, afterFirst}};
+    const auto graph = Compile<2, 2, 1, 4>(resources, passes);
+    const auto& external = graph.lifetimes[backbuffer][0];
+    if (graph.error != Error::None || graph.transitionCount != 2 ||
+        graph.transitions[0].resource != 0 || graph.transitions[1].resource != 0 ||
+        external.firstUse != 0 || external.lastUse != 0 || external.firstWrite != NoPass)
+        return false;
+
+    resources[backbuffer].initiallyDefined = false;
+    const auto undefined = Compile<2, 2, 1, 4>(resources, passes);
+    return undefined.error == Error::UndefinedRead && undefined.errorPass == 0 &&
+        undefined.errorResource == backbuffer;
+}
+
 constexpr bool TransitiveAndDeterministic()
 {
     const std::array passes{
@@ -97,6 +118,7 @@ constexpr bool ReadHazardsAndFinalState()
 }
 
 static_assert(WaterCopy());
+static_assert(WaterCopyReadsExternalBackbuffer());
 static_assert(TransitiveAndDeterministic());
 static_assert(IndependentSubresources());
 static_assert(RejectsInvalidGraphs());
