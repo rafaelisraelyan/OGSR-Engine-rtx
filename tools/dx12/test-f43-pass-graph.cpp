@@ -10,7 +10,7 @@ constexpr auto ReadState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 constexpr auto WriteState = D3D12_RESOURCE_STATE_COPY_DEST;
 constexpr std::array waterResource{Resource{1, ReadState, ReadState, false}};
 constexpr std::array definedResource{Resource{1, ReadState, ReadState, true}};
-constexpr std::array copy{Access{0, 0, 1, WriteState, Mode::Write}};
+constexpr std::array copy{Access{0, 0, 1, WriteState, Mode::FullWrite}};
 constexpr std::array sample{Access{0, 0, 1, ReadState, Mode::Read}};
 constexpr std::array<uint32_t, 1> afterFirst{0};
 constexpr std::array<uint32_t, 1> afterSecond{1};
@@ -30,7 +30,8 @@ constexpr bool WaterCopy()
         toCopy.before == ReadState && toCopy.after == WriteState &&
         toRead.pass == 1 && toRead.resource == 0 && toRead.subresource == 0 &&
         toRead.before == WriteState && toRead.after == ReadState &&
-        range.firstUse == 0 && range.lastUse == 1 && range.firstWrite == 0 && range.lastWrite == 0;
+        range.firstUse == 0 && range.lastUse == 1 && range.firstWrite == 0 && range.lastWrite == 0 &&
+        !range.hasFinalTransition;
 }
 
 constexpr bool WaterCopyReadsExternalBackbuffer()
@@ -68,7 +69,7 @@ constexpr bool TransitiveAndDeterministic()
 constexpr bool IndependentSubresources()
 {
     constexpr std::array resources{Resource{2, ReadState, ReadState, false}};
-    constexpr std::array otherCopy{Access{0, 1, 1, WriteState, Mode::Write}};
+    constexpr std::array otherCopy{Access{0, 1, 1, WriteState, Mode::FullWrite}};
     const std::array noDependencies{Pass{copy, {}}, Pass{otherCopy, {}}};
     const auto graph = Compile<1, 2, 2, 4>(resources, noDependencies);
     return graph.error == Error::None && graph.transitionCount == 4 &&
@@ -86,10 +87,10 @@ constexpr bool RejectsInvalidGraphs()
     const std::array cycle{Pass{copy, afterSecond}, Pass{sample, afterFirst}};
     const std::array undefined{Pass{sample, {}}};
     const std::array ordered{Pass{copy, {}}, Pass{sample, afterFirst}};
-    constexpr std::array invalidWrite{Access{0, 0, 1, ReadState, Mode::Write}};
+    constexpr std::array invalidWrite{Access{0, 0, 1, ReadState, Mode::FullWrite}};
     constexpr std::array invalidRange{Access{0, 0, UINT32_MAX, ReadState, Mode::Read}};
     constexpr std::array combined{
-        Access{0, 0, 1, ReadState, Mode::Read}, Access{0, 0, 1, WriteState, Mode::Write}
+        Access{0, 0, 1, ReadState, Mode::Read}, Access{0, 0, 1, WriteState, Mode::FullWrite}
     };
     return Compile<1, 2, 1, 2>(waterResource, raw).error == Error::MissingDependency &&
         Compile<1, 2, 1, 2>(definedResource, war).error == Error::MissingDependency &&
@@ -114,9 +115,120 @@ constexpr bool ReadHazardsAndFinalState()
         Compile<1, 2, 1, 2>(definedResource, mismatchedRead).error == Error::MissingDependency &&
         graph.error == Error::None && graph.transitionCount == 2 &&
         graph.transitions[1].pass == NoPass && graph.transitions[1].after == ReadState &&
-        graph.lifetimes[0][0].firstWrite == NoPass;
+        graph.lifetimes[0][0].firstWrite == NoPass && graph.lifetimes[0][0].lastUse == 1 &&
+        graph.lifetimes[0][0].hasFinalTransition;
 }
 
+constexpr bool HasNoExecutionPlan(const auto& graph)
+{
+    if (graph.transitionCount != 0)
+        return false;
+    for (const uint32_t pass : graph.order)
+        if (pass != NoPass)
+            return false;
+    for (const auto& resource : graph.lifetimes)
+        for (const auto& lifetime : resource)
+            if (lifetime.firstUse != NoPass || lifetime.lastUse != NoPass ||
+                lifetime.firstWrite != NoPass || lifetime.lastWrite != NoPass || lifetime.hasFinalTransition)
+                return false;
+    return true;
+}
+
+constexpr bool FinalBarrierOnly()
+{
+    constexpr std::array resources{
+        Resource{1, ReadState, WriteState, false},
+        Resource{1, ReadState, ReadState, true},
+        Resource{1, ReadState, WriteState, true, StateOwner::External}
+    };
+    constexpr std::array<Pass, 0> passes{};
+    const auto graph = Compile<3, 0, 1, 1>(resources, passes);
+    const auto& lifetime = graph.lifetimes[0][0];
+    const auto exhausted = Compile<3, 0, 1, 0>(resources, passes);
+    return graph.error == Error::None && graph.transitionCount == 1 &&
+        graph.transitions[0] == Transition{NoPass, 0, 0, ReadState, WriteState} &&
+        lifetime.firstUse == NoPass && lifetime.lastUse == NoPass &&
+        lifetime.firstWrite == NoPass && lifetime.lastWrite == NoPass && lifetime.hasFinalTransition &&
+        !graph.lifetimes[1][0].hasFinalTransition && !graph.lifetimes[2][0].hasFinalTransition &&
+        exhausted.error == Error::TransitionCapacity && exhausted.errorPass == NoPass &&
+        exhausted.errorResource == 0 && HasNoExecutionPlan(exhausted);
+}
+
+constexpr bool PartialWritesAndReadModifyWrite()
+{
+    constexpr auto renderTarget = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    constexpr std::array partial{Access{0, 0, 1, renderTarget, Mode::PartialWrite}};
+    constexpr std::array clear{Access{0, 0, 1, renderTarget, Mode::FullWrite}};
+    constexpr std::array blend{Access{0, 0, 1, renderTarget, Mode::ReadModifyWrite}};
+    constexpr std::array depthLoad{
+        Access{0, 0, 1, D3D12_RESOURCE_STATE_DEPTH_WRITE, Mode::ReadModifyWrite}
+    };
+    const std::array partialRead{Pass{partial, {}}, Pass{sample, afterFirst}};
+    const std::array clearBlendRead{Pass{clear, {}}, Pass{blend, afterFirst}, Pass{sample, afterSecond}};
+    const std::array partialClearRead{Pass{partial, {}}, Pass{clear, afterFirst}, Pass{sample, afterSecond}};
+    const auto undefinedRead = Compile<1, 2, 1, 2>(waterResource, partialRead);
+    const auto undefinedBlend = Compile<1, 1, 1, 2>(waterResource, std::array{Pass{blend, {}}});
+    const auto definedBlend = Compile<1, 3, 1, 2>(waterResource, clearBlendRead);
+    const auto depth = Compile<1, 1, 1, 2>(definedResource, std::array{Pass{depthLoad, {}}});
+    return undefinedRead.error == Error::UndefinedRead && undefinedRead.errorPass == 1 &&
+        undefinedRead.errorResource == 0 && HasNoExecutionPlan(undefinedRead) &&
+        undefinedBlend.error == Error::UndefinedRead && HasNoExecutionPlan(undefinedBlend) &&
+        Compile<1, 2, 1, 2>(definedResource, partialRead).error == Error::None &&
+        Compile<1, 3, 1, 2>(waterResource, partialClearRead).error == Error::None &&
+        definedBlend.error == Error::None && definedBlend.lifetimes[0][0].lastWrite == 1 &&
+        depth.error == Error::None && depth.lifetimes[0][0].firstWrite == 0;
+}
+
+constexpr bool ExternalAccessHazards()
+{
+    constexpr auto renderTarget = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    constexpr std::array external{Resource{1, ReadState, WriteState, true, StateOwner::External}};
+    constexpr std::array partial{Access{0, 0, 1, renderTarget, Mode::PartialWrite}};
+    constexpr std::array blend{Access{0, 0, 1, renderTarget, Mode::ReadModifyWrite}};
+    const std::array ordered{Pass{partial, {}}, Pass{blend, afterFirst}, Pass{sample, afterSecond}};
+    const auto graph = Compile<1, 3, 1, 0>(external, ordered);
+    return graph.error == Error::None && graph.transitionCount == 0 &&
+        !graph.lifetimes[0][0].hasFinalTransition && graph.lifetimes[0][0].lastUse == 2 &&
+        graph.lifetimes[0][0].lastWrite == 1 &&
+        Compile<1, 2, 1, 0>(external, std::array{Pass{partial, {}}, Pass{sample, {}}}).error ==
+            Error::MissingDependency &&
+        Compile<1, 2, 1, 0>(external, std::array{Pass{sample, {}}, Pass{blend, {}}}).error ==
+            Error::MissingDependency &&
+        Compile<1, 2, 1, 0>(external, std::array{Pass{partial, {}}, Pass{blend, {}}}).error ==
+            Error::MissingDependency;
+}
+
+constexpr bool RejectsUnsupportedDeclarationsAndLateFailure()
+{
+    constexpr std::array duplicateDependency{0u, 0u};
+    constexpr std::array invalidOwner{Resource{1, ReadState, ReadState, true, static_cast<StateOwner>(99)}};
+    constexpr std::array invalidMode{Access{0, 0, 1, ReadState, static_cast<Mode>(99)}};
+    constexpr std::array uav{
+        Access{0, 0, 1, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, Mode::PartialWrite}
+    };
+    constexpr std::array readWriteBits{
+        Access{0, 0, 1, static_cast<D3D12_RESOURCE_STATES>(
+            static_cast<uint32_t>(D3D12_RESOURCE_STATE_RENDER_TARGET) | static_cast<uint32_t>(ReadState)),
+            Mode::ReadModifyWrite}
+    };
+    constexpr std::array copyReadModifyWrite{Access{0, 0, 1, WriteState, Mode::ReadModifyWrite}};
+    const auto exhausted = Compile<1, 2, 1, 1>(waterResource,
+        std::array{Pass{copy, {}}, Pass{sample, afterFirst}});
+    return exhausted.error == Error::TransitionCapacity && exhausted.errorPass == 1 &&
+        exhausted.errorResource == 0 && HasNoExecutionPlan(exhausted) &&
+        Compile<1, 0, 1, 0>(invalidOwner, std::array<Pass, 0>{}).error == Error::InvalidResource &&
+        Compile<1, 2, 1, 2>(waterResource, std::array{Pass{copy, {}}, Pass{sample, duplicateDependency}}).error ==
+            Error::InvalidDependency &&
+        Compile<1, 1, 1, 2>(definedResource, std::array{Pass{invalidMode, {}}}).error == Error::InvalidState &&
+        Compile<1, 1, 1, 2>(definedResource, std::array{Pass{uav, {}}}).error == Error::InvalidState &&
+        Compile<1, 1, 1, 2>(definedResource, std::array{Pass{readWriteBits, {}}}).error == Error::InvalidState &&
+        Compile<1, 1, 1, 2>(definedResource, std::array{Pass{copyReadModifyWrite, {}}}).error == Error::InvalidState;
+}
+
+static_assert(FinalBarrierOnly());
+static_assert(PartialWritesAndReadModifyWrite());
+static_assert(ExternalAccessHazards());
+static_assert(RejectsUnsupportedDeclarationsAndLateFailure());
 static_assert(WaterCopy());
 static_assert(WaterCopyReadsExternalBackbuffer());
 static_assert(TransitiveAndDeterministic());

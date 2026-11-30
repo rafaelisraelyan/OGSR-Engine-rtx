@@ -47,7 +47,7 @@ constexpr auto opaqueColorPlan = []
     };
     const std::array copy{
         Access{currentBackbufferResource, 0, 1, D3D12_RESOURCE_STATE_COPY_SOURCE, Mode::Read},
-        Access{opaqueColorResource, 0, 1, D3D12_RESOURCE_STATE_COPY_DEST, Mode::Write}
+        Access{opaqueColorResource, 0, 1, D3D12_RESOURCE_STATE_COPY_DEST, Mode::FullWrite}
     };
     const std::array sample{Access{opaqueColorResource, 0, 1, opaqueColorState, Mode::Read}};
     const std::array copyDependency{copyOpaqueColor};
@@ -56,12 +56,15 @@ constexpr auto opaqueColorPlan = []
 }();
 static_assert(opaqueColorPlan.error == gamegraph12::Error::None && opaqueColorPlan.transitionCount == 2 &&
     opaqueColorPlan.order == std::array{copyOpaqueColor, sampleOpaqueColor} &&
-    opaqueColorPlan.transitions[0].pass == copyOpaqueColor &&
-    opaqueColorPlan.transitions[0].resource == opaqueColorResource &&
-    opaqueColorPlan.transitions[1].pass == sampleOpaqueColor &&
-    opaqueColorPlan.transitions[1].resource == opaqueColorResource &&
+    opaqueColorPlan.transitions == std::array{
+        gamegraph12::Transition{copyOpaqueColor, opaqueColorResource, 0,
+            opaqueColorState, D3D12_RESOURCE_STATE_COPY_DEST},
+        gamegraph12::Transition{sampleOpaqueColor, opaqueColorResource, 0,
+            D3D12_RESOURCE_STATE_COPY_DEST, opaqueColorState}} &&
     opaqueColorPlan.lifetimes[currentBackbufferResource][0].firstUse == copyOpaqueColor &&
-    opaqueColorPlan.lifetimes[currentBackbufferResource][0].lastUse == copyOpaqueColor);
+    opaqueColorPlan.lifetimes[currentBackbufferResource][0].lastUse == copyOpaqueColor &&
+    !opaqueColorPlan.lifetimes[currentBackbufferResource][0].hasFinalTransition &&
+    !opaqueColorPlan.lifetimes[opaqueColorResource][0].hasFinalTransition);
 
 // ABI с StoreSolarProbe в пиксельном шейдере сцены.
 struct SolarProbeData

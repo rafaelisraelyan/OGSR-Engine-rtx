@@ -15,15 +15,16 @@ enum class StateOwner { Graph, External };
 struct Resource
 {
     uint32_t subresources;
-    // Для External физические состояния на границах задаёт владелец ресурса.
+    // Граничные состояния применяются только для Graph. Для External их ведёт владелец.
     D3D12_RESOURCE_STATES initialState;
     D3D12_RESOURCE_STATES finalState;
     bool initiallyDefined;
     StateOwner stateOwner = StateOwner::Graph;
 };
 
-// Write определяет всё содержимое указанного подресурса.
-enum class Mode { Read, Write };
+// FullWrite определяет весь подресурс, например при полной копии или очистке.
+// PartialWrite сохраняет определённость входа. ReadModifyWrite требует определённого входа.
+enum class Mode { Read, FullWrite, PartialWrite, ReadModifyWrite };
 
 struct Access
 {
@@ -34,6 +35,7 @@ struct Access
     Mode mode;
 };
 
+// Идентификаторы ресурсов и проходов — индексы массивов, переданных Compile.
 struct Pass
 {
     std::span<const Access> accesses;
@@ -53,15 +55,20 @@ struct Transition
     uint32_t subresource;
     D3D12_RESOURCE_STATES before;
     D3D12_RESOURCE_STATES after;
+
+    constexpr bool operator==(const Transition&) const noexcept = default;
 };
 
-// ID первого и последнего проходов определяются по порядку выполнения плана.
+// Индексы обычных проходов в порядке исполнения. Финальный переход при наличии
+// использует подресурс после этих проходов, даже если их нет. Освобождением
+// ресурсов управляет владелец отправки команд по фактическому fence.
 struct Lifetime
 {
     uint32_t firstUse = NoPass;
     uint32_t lastUse = NoPass;
     uint32_t firstWrite = NoPass;
     uint32_t lastWrite = NoPass;
+    bool hasFinalTransition = false;
 };
 
 template <size_t ResourceCount, size_t PassCount, size_t MaxSubresources, size_t MaxTransitions>
@@ -107,6 +114,24 @@ constexpr bool ValidWrite(uint32_t bits) noexcept
     return bits != 0 && (bits & ~WriteStates) == 0 && (bits & (bits - 1)) == 0;
 }
 
+constexpr bool ValidAccess(const Access& access) noexcept
+{
+    const auto bits = static_cast<uint32_t>(access.state);
+    switch (access.mode)
+    {
+    case Mode::Read:
+        return ValidRead(bits);
+    case Mode::FullWrite:
+    case Mode::PartialWrite:
+        return ValidWrite(bits);
+    case Mode::ReadModifyWrite:
+        // Смешивание и сохранение содержимого растровых целей.
+        return access.state == D3D12_RESOURCE_STATE_RENDER_TARGET ||
+            access.state == D3D12_RESOURCE_STATE_DEPTH_WRITE;
+    }
+    return false;
+}
+
 constexpr bool ValidBoundary(D3D12_RESOURCE_STATES state) noexcept
 {
     const auto bits = static_cast<uint32_t>(state);
@@ -126,13 +151,16 @@ constexpr auto Compile(const std::array<Resource, ResourceCount>& resources,
                        const std::array<Pass, PassCount>& passes) noexcept
 {
     static_assert(ResourceCount < UINT32_MAX && PassCount < NoPass);
-    Plan<ResourceCount, PassCount, MaxSubresources, MaxTransitions> result{};
-    const auto fail = [&](Error error, uint32_t pass, uint32_t resource = UINT32_MAX)
+    using Result = Plan<ResourceCount, PassCount, MaxSubresources, MaxTransitions>;
+    Result result{};
+    const auto fail = [](Error error, uint32_t pass, uint32_t resource = UINT32_MAX)
     {
-        result.error = error;
-        result.errorPass = pass;
-        result.errorResource = resource;
-        return result;
+        Result rejected{};
+        rejected.error = error;
+        rejected.errorPass = pass;
+        rejected.errorResource = resource;
+        rejected.order.fill(NoPass);
+        return rejected;
     };
 
     struct State
@@ -144,7 +172,8 @@ constexpr auto Compile(const std::array<Resource, ResourceCount>& resources,
     for (uint32_t resource = 0; resource < ResourceCount; ++resource)
     {
         const auto& imported = resources[resource];
-        if (imported.subresources == 0 || imported.subresources > MaxSubresources)
+        if (imported.subresources == 0 || imported.subresources > MaxSubresources ||
+            (imported.stateOwner != StateOwner::Graph && imported.stateOwner != StateOwner::External))
             return fail(Error::InvalidResource, NoPass, resource);
         const bool ownsState = imported.stateOwner == StateOwner::Graph;
         if (ownsState && (!detail::ValidBoundary(imported.initialState) || !detail::ValidBoundary(imported.finalState)))
@@ -177,10 +206,7 @@ constexpr auto Compile(const std::array<Resource, ResourceCount>& resources,
             if (access.count == 0 || access.firstSubresource >= subresources ||
                 access.count > subresources - access.firstSubresource)
                 return fail(Error::InvalidRange, pass, access.resource);
-            const auto bits = static_cast<uint32_t>(access.state);
-            const bool validState = (access.mode == Mode::Read && detail::ValidRead(bits)) ||
-                (access.mode == Mode::Write && detail::ValidWrite(bits));
-            if (!validState)
+            if (!detail::ValidAccess(access))
                 return fail(Error::InvalidState, pass, access.resource);
             for (size_t previous = 0; previous < index; ++previous)
             {
@@ -227,7 +253,7 @@ constexpr auto Compile(const std::array<Resource, ResourceCount>& resources,
             for (const auto& access : passes[pass].accesses)
                 for (const auto& other : passes[earlier].accesses)
                     if (detail::Overlap(access, other) &&
-                        (access.mode == Mode::Write || other.mode == Mode::Write || access.state != other.state))
+                        (access.mode != Mode::Read || other.mode != Mode::Read || access.state != other.state))
                         return fail(Error::MissingDependency, pass, access.resource);
         }
     }
@@ -243,6 +269,8 @@ constexpr auto Compile(const std::array<Resource, ResourceCount>& resources,
         if (result.transitionCount == MaxTransitions)
             return false;
         result.transitions[result.transitionCount++] = {pass, resource, subresource, current, required};
+        if (pass == NoPass)
+            result.lifetimes[resource][subresource].hasFinalTransition = true;
         current = required;
         return true;
     };
@@ -256,16 +284,17 @@ constexpr auto Compile(const std::array<Resource, ResourceCount>& resources,
             {
                 auto& state = states[access.resource][subresource];
                 auto& lifetime = result.lifetimes[access.resource][subresource];
-                if (access.mode == Mode::Read && !state.defined)
+                if ((access.mode == Mode::Read || access.mode == Mode::ReadModifyWrite) && !state.defined)
                     return fail(Error::UndefinedRead, pass, access.resource);
                 if (!transition(pass, access.resource, subresource, access.state))
                     return fail(Error::TransitionCapacity, pass, access.resource);
                 if (lifetime.firstUse == NoPass)
                     lifetime.firstUse = pass;
                 lifetime.lastUse = pass;
-                if (access.mode == Mode::Write)
+                if (access.mode != Mode::Read)
                 {
-                    state.defined = true;
+                    if (access.mode == Mode::FullWrite)
+                        state.defined = true;
                     if (lifetime.firstWrite == NoPass)
                         lifetime.firstWrite = pass;
                     lifetime.lastWrite = pass;
