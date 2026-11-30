@@ -217,9 +217,9 @@ bool ReadMaterial(Bytes bytes, uint16_t levelShaderId, SkeletalPartSource& part,
     mesh.shader.assign(shader);
     mesh.surface = ClassifySurface(shader);
     mesh.texture = SurfaceBaseTextureName(shader, textures);
-    mesh.cutout = mesh.surface == SurfaceMode::Cutout || mesh.surface == SurfaceMode::OverlayCutout;
-    if (mesh.surface == SurfaceMode::Unsupported ||
-        (mesh.skinned && mesh.surface == SurfaceMode::Auto))
+    const auto passes = DescribeSurfacePasses(mesh.surface);
+    mesh.cutout = passes.colorCutout;
+    if (!passes.colorMaterialSupported || (mesh.skinned && mesh.surface == SurfaceMode::Auto))
         part.materialRejection = "ogf_unsupported_material: " + mesh.shader;
     else if (mesh.texture.empty() || mesh.texture.size() > 180)
         part.materialRejection = "ogf_material_texture";

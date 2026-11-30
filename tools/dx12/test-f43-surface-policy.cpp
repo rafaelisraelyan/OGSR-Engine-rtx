@@ -12,36 +12,78 @@ struct TechniqueExpectation
     bool overlay;
     bool blended;
     bool alphaTest;
-    bool castsShadow;
+    ColorPacketRoute colorRoute;
+    ShadowDepthTechnique shadowDepth;
+    bool colorMaterialSupported;
 };
 
 constexpr bool MatchesLegacyTechniques()
 {
     constexpr TechniqueExpectation expected[] = {
-        {SurfaceMode::Auto, false, false, false, false},
-        {SurfaceMode::Opaque, false, false, false, true},
-        {SurfaceMode::Cutout, false, false, true, true},
-        {SurfaceMode::OverlayOpaque, true, false, false, false},
-        {SurfaceMode::OverlayCutout, true, false, true, false},
-        {SurfaceMode::OverlayBlend, true, true, false, false},
-        {SurfaceMode::OverlayMultiply, true, true, false, false},
-        {SurfaceMode::Translucent, false, true, false, false},
-        {SurfaceMode::Unsupported, false, false, false, false},
+        {SurfaceMode::Auto, false, false, false, ColorPacketRoute::Immediate, ShadowDepthTechnique::None, true},
+        {SurfaceMode::Opaque, false, false, false, ColorPacketRoute::Immediate, ShadowDepthTechnique::Opaque, true},
+        {SurfaceMode::Cutout, false, false, true, ColorPacketRoute::Immediate, ShadowDepthTechnique::Cutout, true},
+        {SurfaceMode::OverlayOpaque, true, false, false, ColorPacketRoute::Deferred, ShadowDepthTechnique::None, true},
+        {SurfaceMode::OverlayCutout, true, false, true, ColorPacketRoute::Deferred, ShadowDepthTechnique::None, true},
+        {SurfaceMode::OverlayBlend, true, true, false, ColorPacketRoute::Deferred, ShadowDepthTechnique::None, true},
+        {SurfaceMode::OverlayMultiply, true, true, false, ColorPacketRoute::Deferred, ShadowDepthTechnique::None, true},
+        {SurfaceMode::Translucent, false, true, false, ColorPacketRoute::Deferred, ShadowDepthTechnique::None, true},
+        {SurfaceMode::Unsupported, false, false, false, ColorPacketRoute::Immediate, ShadowDepthTechnique::None, false},
     };
     for (const auto& entry : expected)
     {
         if (IsOverlay(entry.surface) != entry.overlay || IsBlended(entry.surface) != entry.blended ||
-            IsCutout(entry.surface) != entry.alphaTest || CastsSunShadow(entry.surface) != entry.castsShadow)
+            IsCutout(entry.surface) != entry.alphaTest ||
+            CastsSunShadow(entry.surface) != (entry.shadowDepth != ShadowDepthTechnique::None))
             return false;
+
+        const auto passes = DescribeSurfacePasses(entry.surface);
+        if (passes.colorRoute != entry.colorRoute || passes.shadowDepth != entry.shadowDepth ||
+            passes.colorCutout != entry.alphaTest || passes.colorMaterialSupported != entry.colorMaterialSupported)
+            return false;
+
         if (entry.surface != SurfaceMode::Auto &&
             (ResolveSurface(entry.surface, false) != entry.surface || ResolveSurface(entry.surface, true) != entry.surface))
             return false;
+
+        const unsigned legacyPriority = entry.blended ? 1u : 0u;
+        const bool translucent = entry.surface == SurfaceMode::Translucent;
+        for (const auto transparency : {TransparentMaterial::None, TransparentMaterial::Water, TransparentMaterial::Glass})
+            if (DeferredMaterialPriority(entry.surface, transparency, false) != legacyPriority ||
+                DeferredMaterialPriority(entry.surface, transparency, true) !=
+                    (translucent ? (transparency == TransparentMaterial::Water ? 2u : 3u) : legacyPriority))
+                return false;
     }
-    return ResolveSurface(SurfaceMode::Auto, false) == SurfaceMode::Opaque &&
-        ResolveSurface(SurfaceMode::Auto, true) == SurfaceMode::Cutout;
+    const auto resolvedOpaque = ResolveSurface(SurfaceMode::Auto, false);
+    const auto resolvedCutout = ResolveSurface(SurfaceMode::Auto, true);
+    const auto rawUnknown = DescribeSurfacePasses(static_cast<SurfaceMode>(255));
+    return resolvedOpaque == SurfaceMode::Opaque && resolvedCutout == SurfaceMode::Cutout &&
+        DescribeSurfacePasses(resolvedOpaque).shadowDepth == ShadowDepthTechnique::Opaque &&
+        DescribeSurfacePasses(resolvedCutout).shadowDepth == ShadowDepthTechnique::Cutout &&
+        rawUnknown.colorRoute == ColorPacketRoute::Immediate && rawUnknown.shadowDepth == ShadowDepthTechnique::None &&
+        !rawUnknown.colorCutout;
 }
 
 static_assert(MatchesLegacyTechniques());
+
+bool MatchesLegacyBindingInputs()
+{
+    const bool transparency = TransparencyEnabled();
+    return CanonicalShaderName("Models\\xWindows") == "models_xwindows" &&
+        ClassifySurface("Models\\Model_ARef") == SurfaceMode::Cutout &&
+        ClassifySurface("Models\\xWindows") == SurfaceMode::Translucent &&
+        ClassifySurface("Models\\xDistort_Probe") == SurfaceMode::Unsupported &&
+        ClassifySurface("Custom/Shader") == SurfaceMode::Auto &&
+        ClassifySurface("Effects/Water") == (transparency ? SurfaceMode::Translucent : SurfaceMode::Auto) &&
+        ClassifyTransparentMaterial("Effects/Water") ==
+            (transparency ? TransparentMaterial::Water : TransparentMaterial::None) &&
+        ClassifyTransparentMaterial("Models\\xWindows") ==
+            (transparency ? TransparentMaterial::Glass : TransparentMaterial::None) &&
+        SurfaceBaseTextureName("Effects/Water", "Base/Texture.DDS,Other") ==
+            (transparency ? "water\\water_water" : "base\\texture") &&
+        SurfaceBaseTextureName("Models\\xWindows", "Base/Texture.DDS,Other") == "base\\texture" &&
+        UsesWallmarkClamp("Effects/WallmarkMult") && !UsesWallmarkClamp("Effects/Wallmark_Blood");
+}
 
 struct DeferredDraw
 {
@@ -79,6 +121,12 @@ bool MatchesDeferredOrder(bool sortTransparency)
 int main()
 {
     std::puts("PASS legacy surface techniques for all nine modes and both binary-alpha inputs");
+    if (!MatchesLegacyBindingInputs())
+    {
+        std::fputs("FAIL legacy shader, texture or transparency binding inputs\n", stderr);
+        return 1;
+    }
+    std::puts("PASS legacy shader, texture and transparency binding inputs");
     if (!MatchesDeferredOrder(false) || !MatchesDeferredOrder(true))
     {
         std::fputs("FAIL legacy or water/glass deferred ordering\n", stderr);

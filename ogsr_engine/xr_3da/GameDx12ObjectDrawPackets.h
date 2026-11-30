@@ -31,7 +31,8 @@ void PrepareShadowObjectPackets(std::span<const ObjectDraw> objects, const Objec
         const size_t first = packets.size();
         if (const auto parts = geometry.Parts(object))
             for (const uint32_t handle : *parts)
-                if (const auto* mesh = geometry.Resolve(handle, object); mesh && CastsSunShadow(mesh->surface))
+                if (const auto* mesh = geometry.Resolve(handle, object);
+                    mesh && DescribeSurfacePasses(mesh->surface).shadowDepth != ShadowDepthTechnique::None)
                     packets.push_back({static_cast<uint32_t>(index), handle});
         ranges[index] = {first, packets.size()};
     }
@@ -47,7 +48,8 @@ bool VisitObjectColorPackets(const ObjectGeometryView<Mesh>& geometry, const Obj
         const auto* mesh = geometry.Resolve(handle, object);
         if (!mesh)
             continue;
-        emit(handle, *mesh, IsOverlay(mesh->surface) || IsBlended(mesh->surface));
+        const auto route = DescribeSurfacePasses(mesh->surface).colorRoute;
+        emit(handle, *mesh, route == ColorPacketRoute::Deferred);
         submitted = true;
     }
     return submitted;

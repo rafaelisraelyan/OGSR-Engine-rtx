@@ -14,13 +14,7 @@ void SortDeferredDraws(std::vector<Draw>& draws, bool sortTransparency)
     // идёт перед стеклом (priority 3), внутри группы порядок от дальних к ближним.
     const auto passPriority = [sortTransparency](const Draw& entry)
     {
-        if (sortTransparency && entry.surface == SurfaceMode::Translucent)
-        {
-            const auto category = entry.transparency == TransparentMaterial::None
-                ? TransparentMaterial::Glass : entry.transparency;
-            return static_cast<unsigned>(category);
-        }
-        return IsBlended(entry.surface) ? 1u : 0u;
+        return DeferredMaterialPriority(entry.surface, entry.transparency, sortTransparency);
     };
     std::stable_sort(draws.begin(), draws.end(), [&](const Draw& left, const Draw& right)
     {

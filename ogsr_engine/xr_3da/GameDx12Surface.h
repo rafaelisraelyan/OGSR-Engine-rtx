@@ -51,6 +51,39 @@ inline constexpr SurfaceMode ResolveSurface(SurfaceMode surface, bool binaryAlph
     return surface;
 }
 
+enum class ColorPacketRoute : uint8_t
+{
+    Immediate,
+    Deferred,
+};
+
+enum class ShadowDepthTechnique : uint8_t
+{
+    None,
+    Opaque,
+    Cutout,
+};
+
+struct SurfacePassPolicy
+{
+    ColorPacketRoute colorRoute;
+    ShadowDepthTechnique shadowDepth;
+    bool colorCutout;
+    bool colorMaterialSupported;
+};
+
+inline constexpr SurfacePassPolicy DescribeSurfacePasses(SurfaceMode surface)
+{
+    const bool cutout = IsCutout(surface);
+    auto shadowDepth = ShadowDepthTechnique::None;
+    if (CastsSunShadow(surface))
+        shadowDepth = cutout ? ShadowDepthTechnique::Cutout : ShadowDepthTechnique::Opaque;
+
+    // Допуск материала при загрузке и маршрут уже зарегистрированной сетки — разные проверки.
+    return {IsOverlay(surface) || IsBlended(surface) ? ColorPacketRoute::Deferred : ColorPacketRoute::Immediate,
+        shadowDepth, cutout, surface != SurfaceMode::Unsupported};
+}
+
 inline constexpr char MaterialLowerAscii(char value)
 {
     return value >= 'A' && value <= 'Z' ? static_cast<char>(value - 'A' + 'a') : value;
@@ -71,6 +104,14 @@ enum class TransparentMaterial : uint8_t
     Water = 2,
     Glass = 3,
 };
+
+inline constexpr unsigned DeferredMaterialPriority(SurfaceMode surface, TransparentMaterial transparency,
+    bool sortTransparency)
+{
+    if (sortTransparency && surface == SurfaceMode::Translucent)
+        return static_cast<unsigned>(transparency == TransparentMaterial::None ? TransparentMaterial::Glass : transparency);
+    return IsBlended(surface) ? 1u : 0u;
+}
 
 inline bool TransparencyEnabled()
 {
