@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "GameDx12StaticScene.h"
+#include "GameDx12ColorGeometry.h"
 #include "GameDx12DeferredPass.h"
 #include "GameDx12ObjectGeometry.h"
 #include "GameDx12SceneGeometryView.h"
@@ -5999,105 +6000,43 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             ++auxStats.tracedDraws;
     };
 
-    // Базовое покрытие static: classic, uv@24, flora с мировой матрицей.
-    for (uint32_t variant = 1; variant <= 3; ++variant)
-    {
-        for (const auto& draw : m_draws)
+    const gameaux12::ColorGeometryVisibility colorVisibility{cameraVisibility,
+        prepared.statics, prepared.objects, usePrepared};
+    gameaux12::RecordStaticColorGeometry(std::span<const DrawSource12>(m_draws), colorVisibility,
+        [&](const DrawSource12& draw, uint32_t variant)
         {
-            if (draw.layout != variant)
-                continue;
-            if (usePrepared ? !prepared.statics[&draw - m_draws.data()] :
-                !cameraVisibility.Includes(draw.center, draw.radius))
-            {
-                ++stats.culled;
-                traceStaticDraw(draw, VisualTraceState::Culled);
-                if (dumpDraws)
-                    Msg("ph_cmp: dx12draw id=%u variant=%u state=culled shader_id=%u srv=%u surface='%s'",
-                        draw.visualId, variant, draw.shaderId, draw.descriptor,
-                        gameaux12::SurfaceModeName(draw.surface));
-                continue;
-            }
-            if (IsOverlay(draw.surface) || IsBlended(draw.surface))
-            {
+            ++stats.culled;
+            traceStaticDraw(draw, VisualTraceState::Culled);
+            if (dumpDraws)
+                Msg("ph_cmp: dx12draw id=%u variant=%u state=culled shader_id=%u srv=%u surface='%s'",
+                    draw.visualId, variant, draw.shaderId, draw.descriptor,
+                    gameaux12::SurfaceModeName(draw.surface));
+        },
+        [&](const DrawSource12& draw, gameaux12::ColorPacketRoute route)
+        {
+            if (route == gameaux12::ColorPacketRoute::Deferred)
                 deferred.push_back({&draw, nullptr, nullptr, draw.surface, draw.transparency, viewDepth(draw.center)});
-                continue;
-            }
-            drawStatic(draw);
-        }
-    }
+            else
+                drawStatic(draw);
+        });
 
-    if (validExtras)
-    {
-        uint32_t next = poseCount;
-        for (const auto& object : sceneGeometry.objects)
+    gameaux12::RecordObjectDetailColorGeometry(sceneGeometry, colorVisibility, objectGeometry,
+        std::span<const AuxMesh>(m_auxMeshes), auxStats,
+        [&](const AuxMesh& mesh, const gameaux12::ObjectDraw& object, bool deferredDraw)
         {
-            const auto parts = objectGeometry.Parts(object).value_or(std::span<const uint32_t>{});
-            if (parts.empty())
-                continue;
-            if (usePrepared ? !prepared.objects[&object - sceneGeometry.objects.data()] :
-                !cameraVisibility.Includes(object.center, object.radius))
-            {
-                ++(object.skinned ? auxStats.animatedCulled : auxStats.rigidCulled);
-                continue;
-            }
-            ++(object.skinned ? auxStats.animatedVisible : auxStats.rigidVisible);
-            const bool submitted = gameaux12::VisitObjectColorPackets(objectGeometry, object, parts,
-                [&](uint32_t, const AuxMesh& mesh, bool deferredDraw)
-                {
-                    if (deferredDraw)
-                        deferred.push_back({nullptr, &mesh, &object, mesh.surface, mesh.transparency, viewDepth(object.center)});
-                    else
-                        drawObjectPart(mesh, object);
-                });
-            if (submitted)
-                ++(object.skinned ? auxStats.animatedSubmitted : auxStats.rigidSubmitted);
-        }
-
-        for (const auto& group : sceneGeometry.details)
+            if (deferredDraw)
+                deferred.push_back({nullptr, &mesh, &object, mesh.surface, mesh.transparency, viewDepth(object.center)});
+            else
+                drawObjectPart(mesh, object);
+        },
+        [&](const AuxMesh& mesh, uint32_t meshIndex, uint32_t first, uint32_t count)
         {
-            if (group.mesh >= m_auxMeshes.size() || m_auxMeshes[group.mesh].skinned ||
-                m_auxMeshes[group.mesh].requiredBones != 1)
-            {
-                auxStats.detailMissingMaterial += static_cast<uint32_t>(group.transforms.size());
-                continue;
-            }
-            const auto& mesh = m_auxMeshes[group.mesh];
-            const uint32_t first = next;
-            for (const auto& detail : group.transforms)
-            {
-                const auto& transform = detail.world;
-                const float scale = std::hypot(transform._11, transform._12, transform._13);
-                const float center[] = {transform._41, transform._42, transform._43};
-                if (!cameraVisibility.Includes(center, mesh.radius * scale))
-                {
-                    ++auxStats.detailCulled;
-                    continue;
-                }
-                ++auxStats.detailVisible;
-                if (next == gameaux12::kMaxFrameTransforms)
-                {
-                    ++auxStats.detailBudget;
-                    continue;
-                }
-                // Последний столбец матрицы не влияет на xyz affine-преобразования;
-                // он используется только в отдельном detail-потоке t1.
-                auto gpuInstance = transform;
-                gpuInstance._14 = detail.terrainNormal.x;
-                gpuInstance._24 = detail.terrainNormal.y;
-                gpuInstance._34 = detail.terrainNormal.z;
-                gpuInstance._44 = detail.hemi;
-                std::memcpy(transformDestination + next * sizeof(gpuInstance), &gpuInstance, sizeof(gpuInstance));
-                ++next;
-            }
-            if (next > first)
-            {
-                const uint32_t count = next - first;
-                drawMesh(mesh, group.mesh, SurfaceMode::Cutout, first, count, m_pipelineDetail.Get());
-                auxStats.detailSubmitted += count;
-                ++auxStats.detailDraws;
-            }
-        }
-    }
+            drawMesh(mesh, meshIndex, SurfaceMode::Cutout, first, count, m_pipelineDetail.Get());
+        },
+        [&](uint32_t next, const DirectX::XMFLOAT4X4& gpuInstance)
+        {
+            std::memcpy(transformDestination + next * sizeof(gpuInstance), &gpuInstance, sizeof(gpuInstance));
+        });
 
     recording.StampOpaqueEnd();
     if (sun.solarProbe)

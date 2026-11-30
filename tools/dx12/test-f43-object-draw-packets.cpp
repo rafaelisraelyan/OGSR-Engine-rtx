@@ -12,6 +12,12 @@
 #ifdef OGSR_SCENE_GEOMETRY_MODULE
 #include "GameDx12SceneGeometryView.h"
 #endif
+#ifdef OGSR_COLOR_GEOMETRY_MODULE
+#include "GameDx12ColorGeometry.h"
+#endif
+#ifdef OGSR_COLOR_GEOMETRY_GATE
+struct ID3D12PipelineState;
+#endif
 #ifdef OGSR_STATIC_SHADOW_GATE
 #include <atomic>
 
@@ -128,6 +134,34 @@ struct DetailPacket
 };
 #endif
 
+#ifdef OGSR_COLOR_GEOMETRY_GATE
+enum class ColorEventKind : uint32_t { Bind, Static, Aux, Trace };
+struct ColorEvent
+{
+    ColorEventKind kind;
+    std::array<uint32_t, 9> arguments{};
+    std::array<float, 7> scalars{};
+    bool operator==(const ColorEvent&) const = default;
+};
+
+struct DeferredIdentity
+{
+    char kind;
+    uint32_t id, mesh;
+    SurfaceMode surface;
+    TransparentMaterial transparency;
+    float depth;
+    bool operator==(const DeferredIdentity&) const = default;
+};
+
+struct FixturePipeline
+{
+    uint32_t id;
+    explicit operator bool() const noexcept { return id != 0; }
+    ID3D12PipelineState* Get() noexcept { return reinterpret_cast<ID3D12PipelineState*>(&id); }
+};
+#endif
+
 struct ColorPlan
 {
     std::vector<ColorPacket> immediate, deferred;
@@ -137,6 +171,13 @@ struct ColorPlan
     std::vector<DetailPacket> details;
     uint32_t detailMissingMaterial = 0, detailCulled = 0, detailVisible = 0;
     uint32_t detailBudget = 0, detailSubmitted = 0, detailDraws = 0;
+#endif
+#ifdef OGSR_COLOR_GEOMETRY_GATE
+    std::vector<ColorEvent> execution;
+    std::vector<DeferredIdentity> deferredOrder;
+    std::vector<SurfaceMode> staticSurfaces, surfaces;
+    uint32_t staticDraws = 0, staticCulled = 0;
+    uint32_t rigidDraws = 0, animatedDraws = 0, tracedDraws = 0;
 #endif
     bool operator==(const ColorPlan&) const = default;
 };
@@ -168,7 +209,16 @@ struct ObjectRange
 
 struct GameDx12StaticScene12
 {
-    struct DrawSource12 { float center[3]{}; float radius = 0; };
+    struct DrawSource12
+    {
+        float center[3]{};
+        float radius = 0;
+#ifdef OGSR_COLOR_GEOMETRY_GATE
+        uint32_t layout = 1, visualId = 0, icount = 0, shaderId = 0, descriptor = 0;
+        SurfaceMode surface = SurfaceMode::Opaque;
+        TransparentMaterial transparency = TransparentMaterial::None;
+#endif
+    };
     struct ShadowCasterNode
     {
         float minimum[3]{-2, -2, -2}, maximum[3]{2, 2, 2};
@@ -188,6 +238,11 @@ struct GameDx12StaticScene12
         bool skinned = false;
 #ifdef OGSR_SCENE_GEOMETRY_GATE
         float radius = 0;
+#endif
+#ifdef OGSR_COLOR_GEOMETRY_GATE
+        uint32_t descriptor = 1, allocation = 0, vbOffset = 0, ibOffset = 0, indices = 0;
+        struct { uint32_t StrideInBytes = 0, SizeInBytes = 0; } vb;
+        struct { uint32_t Format = 0; } ib;
 #endif
     };
     struct ShadowPipelines { std::array<int, 2> statics; };
@@ -417,11 +472,16 @@ struct GameDx12StaticScene12
         Check(validExtras ? transformDestination == m_frameTransformsMapped &&
             (poseCount == 0 || std::memcmp(transformOutput.data(), extras.poses.data(), poseCount * sizeof(transformOutput.front())) == 0)
             : transformDestination == nullptr, "actual pose copy differs from the accepted frame");
+#ifndef OGSR_COLOR_GEOMETRY_GATE
         struct { int Get() const { return 1; } } m_pipelineDetail;
+#endif
 #endif
 
         DirectX::XMFLOAT4X4 logicalViewProjection{};
         logicalViewProjection._14 = 1.0f;
+#ifdef OGSR_COLOR_GEOMETRY_GATE
+        logicalViewProjection._44 = 0.5f;
+#endif
         const auto captureColor = [&](bool usePrepared)
         {
             ColorPlan auxStats;
@@ -431,6 +491,67 @@ struct GameDx12StaticScene12
                 return ColorPacket{object.id, static_cast<uint32_t>(&mesh - m_auxMeshes.data()),
                     mesh.surface, mesh.transparency};
             };
+#ifdef OGSR_COLOR_GEOMETRY_GATE
+            struct
+            {
+                uint32_t draws = 0, culled = 0;
+                std::vector<SurfaceMode> surfaces;
+            } stats;
+            enum class VisualTraceState : uint32_t { Submitted, Culled };
+            FixturePipeline m_pipelineClassicCutout{1}, m_pipelineState{2},
+                m_pipelineUv24Cutout{3}, m_pipelineUv24{4}, m_pipelineSkeletal{5}, m_pipelineDetail{6};
+            constexpr float kWallmarkClipShift = 0.125f;
+            constexpr bool dumpDraws = false, traceAux = false;
+            constexpr uint64_t m_visualTraceFrame = 0;
+            constexpr uint32_t kMaxVisualTraceMessages = 1;
+            uint32_t m_auxTraceMessages = 0;
+            struct FixtureTexture { uint32_t srvFormat = 0; };
+            const std::array m_textures{FixtureTexture{}};
+            const auto CountSurfaceDraw = [](auto& surfaces, SurfaceMode surface) { surfaces.push_back(surface); };
+            const auto bindPipeline = [&](SurfaceMode surface, uint32_t layout, ID3D12PipelineState* regular,
+                TransparentMaterial material)
+            {
+                const std::array pipelines{&m_pipelineClassicCutout, &m_pipelineState, &m_pipelineUv24Cutout,
+                    &m_pipelineUv24, &m_pipelineSkeletal, &m_pipelineDetail};
+                const auto found = std::ranges::find_if(pipelines, [regular](auto* pipeline) {
+                    return pipeline->Get() == regular;
+                });
+                Check(found != pipelines.end(), "unknown regular PSO");
+                auxStats.execution.push_back({ColorEventKind::Bind,
+                    {static_cast<uint32_t>(surface), layout, (*found)->id, static_cast<uint32_t>(material)}});
+            };
+            const auto submitStaticGeometry = [&](const DrawSource12& draw, float clipShift)
+            {
+                auxStats.execution.push_back({ColorEventKind::Static,
+                    {draw.visualId, draw.icount, draw.layout, draw.descriptor, draw.shaderId}, {clipShift}});
+            };
+            const auto traceStaticDraw = [&](const DrawSource12& draw, VisualTraceState state)
+            {
+                auxStats.execution.push_back({ColorEventKind::Trace, {draw.visualId, static_cast<uint32_t>(state)}});
+            };
+            const auto submitAuxGeometry = [&](const AuxMesh& mesh, uint32_t id, SurfaceMode surface,
+                uint32_t first, uint32_t count, bool detail, float skyHemi, const float* cube,
+                uint32_t hemiValidity, bool skinned)
+            {
+                const auto handle = static_cast<uint32_t>(&mesh - m_auxMeshes.data());
+                auto& event = auxStats.execution.emplace_back(ColorEvent{ColorEventKind::Aux,
+                    {id, handle, mesh.indices, first, count, static_cast<uint32_t>(surface),
+                        static_cast<uint32_t>(detail), static_cast<uint32_t>(skinned), hemiValidity}, {skyHemi}});
+                if (cube)
+                    std::copy_n(cube, 6, event.scalars.begin() + 1);
+                if (!detail)
+                {
+                    auxStats.immediate.emplace_back(id, handle, surface, mesh.transparency);
+                    return;
+                }
+                Check(static_cast<size_t>(first) + count <= transformOutput.size(), "detail CPU transform range");
+                auto& detailPacket = auxStats.details.emplace_back(DetailPacket{handle, first, count, surface});
+                for (const auto& transform : std::span(transformOutput).subspan(first, count))
+                    detailPacket.instances.push_back({transform._41, transform._42, transform._43,
+                        transform._14, transform._24, transform._34, transform._44});
+            };
+#include "packet-color-callbacks.inc"
+#else
             const auto drawObjectPart = [&](const AuxMesh& mesh, const gameaux12::ObjectDraw& object)
             {
                 auxStats.immediate.push_back(packet(mesh, object));
@@ -447,10 +568,29 @@ struct GameDx12StaticScene12
                         transform._14, transform._24, transform._34, transform._44});
             };
 #endif
+#endif
 #include "packet-color.inc"
+#ifdef OGSR_COLOR_GEOMETRY_GATE
+#include "packet-deferred-sort.inc"
+            for (const auto& entry : deferred)
+            {
+                if (entry.draw)
+                    auxStats.deferredOrder.push_back({'s', entry.draw->visualId, 0, entry.surface, entry.transparency, entry.depth});
+                else
+                {
+                    auxStats.deferred.push_back(packet(*entry.mesh, *entry.object));
+                    auxStats.deferredOrder.push_back({'o', entry.object->id,
+                        static_cast<uint32_t>(entry.mesh - m_auxMeshes.data()), entry.surface, entry.transparency, entry.depth});
+                }
+            }
+            auxStats.staticDraws = stats.draws;
+            auxStats.staticCulled = stats.culled;
+            auxStats.staticSurfaces = std::move(stats.surfaces);
+#else
             gameaux12::SortDeferredDraws(deferred, true);
             for (const auto& entry : deferred)
                 auxStats.deferred.push_back(packet(*entry.mesh, *entry.object));
+#endif
             return auxStats;
         };
         color = captureColor(true);
@@ -619,7 +759,135 @@ void PrintPackets(const char* scenario, const CapturedPlan& plan)
     std::printf("detail counters %u %u %u %u %u %u\n", color.detailMissingMaterial, color.detailCulled,
         color.detailVisible, color.detailBudget, color.detailSubmitted, color.detailDraws);
 #endif
+#ifdef OGSR_COLOR_GEOMETRY_GATE
+    for (const auto& event : color.execution)
+    {
+        std::printf("execute %u", static_cast<uint32_t>(event.kind));
+        for (const auto argument : event.arguments)
+            std::printf(" %u", argument);
+        for (const auto scalar : event.scalars)
+            std::printf(" %.3f", scalar);
+        std::puts("");
+    }
+    for (const auto& entry : color.deferredOrder)
+        std::printf("deferred order %c %u %u %u %u %.3f\n", entry.kind, entry.id, entry.mesh,
+            static_cast<uint32_t>(entry.surface), static_cast<uint32_t>(entry.transparency), entry.depth);
+    std::printf("geometry counters %u %u %u %u %u\n", color.staticDraws, color.staticCulled,
+        color.rigidDraws, color.animatedDraws, color.tracedDraws);
+#endif
 }
+
+#ifdef OGSR_COLOR_GEOMETRY_GATE
+void CheckGeometryColor(const char* mode)
+{
+    GameDx12StaticScene12 scene;
+    scene.m_draws.clear();
+    scene.m_shadowCasters = {};
+    using Surface = SurfaceMode;
+    using Material = TransparentMaterial;
+    const auto addStatic = [&](uint32_t layout, uint32_t id, float x, Surface surface, Material material = Material::None)
+    {
+        auto& draw = scene.m_draws.emplace_back();
+        draw.layout = layout;
+        draw.visualId = id;
+        draw.icount = id * 3;
+        draw.shaderId = id + 100;
+        draw.descriptor = id + 200;
+        draw.center[0] = x;
+        draw.surface = surface;
+        draw.transparency = material;
+    };
+    addStatic(3, 30, 2, Surface::Opaque);
+    addStatic(1, 10, 1, Surface::Cutout);
+    addStatic(2, 20, -1, Surface::Opaque);
+    addStatic(2, 21, 1, Surface::Opaque);
+    addStatic(2, 22, 2, Surface::Translucent, Material::Glass);
+    addStatic(1, 12, 2, Surface::Translucent, Material::Water);
+    addStatic(3, 31, 2, Surface::Translucent, Material::Glass);
+    addStatic(3, 32, 3, Surface::Translucent, Material::Water);
+    addStatic(1, 13, 2, Surface::Translucent, Material::Water);
+    addStatic(2, 23, 0, Surface::Cutout);
+    addStatic(1, 14, 1, Surface::OverlayOpaque);
+
+    scene.m_auxMeshes.push_back({Surface::Translucent, Material::Glass});
+    for (size_t i = 0; i < scene.m_auxMeshes.size(); ++i)
+        scene.m_auxMeshes[i].indices = 30 + static_cast<uint32_t>(i) * 3;
+    auto frame = MakeFrame(scene);
+    auto& animated = frame.objects[6];
+    animated.skyHemi = 0.75f;
+    animated.hemiCube[2] = 0.5f;
+    animated.hemiValidity = 4;
+    auto translucent = frame.objects.front();
+    translucent.id = 200;
+    translucent.firstMesh = static_cast<uint32_t>(frame.objectMeshes.size());
+    translucent.meshCount = 2;
+    translucent.center[0] = 2;
+    frame.objects.push_back(translucent);
+    frame.objectMeshes.insert(frame.objectMeshes.end(), {4, 6});
+    const auto detailAt = [](float x) {
+        gameaux12::DetailInstance detail;
+        DirectX::XMStoreFloat4x4(&detail.world, DirectX::XMMatrixTranslation(x, 0, 0));
+        detail.terrainNormal = {0.25f, 0.5f, 0.75f};
+        detail.hemi = 0.875f;
+        return detail;
+    };
+    frame.details = {{0, {detailAt(1), detailAt(-1), detailAt(2)}}, {1, {detailAt(3)}}, {99, {detailAt(1)}}};
+
+    const auto plan = CapturePlan(scene, frame, mode);
+    const auto& color = plan.color;
+    const std::vector<ColorPacket> immediate{
+        {101, 1, Surface::Cutout, {}}, {101, 0, Surface::Opaque, {}}, {101, 1, Surface::Cutout, {}},
+        {107, 3, Surface::Cutout, {}}};
+    Check(color.immediate == immediate && color.rigidDraws == 3 && color.animatedDraws == 1 &&
+        color.tracedDraws == 3, "immediate geometry order, duplicates or object counters");
+    Check(color.staticDraws == 4 && color.staticCulled == 1 &&
+        color.staticSurfaces == std::vector<Surface>({Surface::Cutout, Surface::Opaque, Surface::Cutout, Surface::Opaque}),
+        "static surface grouping and visibility");
+    const std::vector<DeferredIdentity> deferred{
+        {'s', 14, 0, Surface::OverlayOpaque, Material::None, 1.5f}, {'o', 105, 5, Surface::OverlayOpaque, Material::None, 0.5f},
+        {'o', 101, 2, Surface::OverlayBlend, Material::None, 1.5f},
+        {'s', 32, 0, Surface::Translucent, Material::Water, 3.5f},
+        {'s', 12, 0, Surface::Translucent, Material::Water, 2.5f}, {'s', 13, 0, Surface::Translucent, Material::Water, 2.5f},
+        {'o', 200, 4, Surface::Translucent, Material::Water, 2.5f}, {'o', 105, 4, Surface::Translucent, Material::Water, 0.5f},
+        {'s', 22, 0, Surface::Translucent, Material::Glass, 2.5f}, {'s', 31, 0, Surface::Translucent, Material::Glass, 2.5f},
+        {'o', 200, 6, Surface::Translucent, Material::Glass, 2.5f}};
+    Check(color.deferredOrder == deferred, "deferred material group, clip.w ordering or stable ties");
+    const std::vector<DetailPacket> details{
+        {0, 3, 2, Surface::Cutout, {{1, 0, 0, .25f, .5f, .75f, .875f}, {2, 0, 0, .25f, .5f, .75f, .875f}}},
+        {1, 5, 1, Surface::Cutout, {{3, 0, 0, .25f, .5f, .75f, .875f}}}};
+    Check(color.details == details && color.detailCulled == 1 && color.detailMissingMaterial == 1 &&
+        color.detailVisible == 3 && color.detailSubmitted == 3 && color.detailDraws == 2 && color.detailBudget == 0,
+        "detail instance range, transforms or counters");
+
+    using Kind = ColorEventKind;
+    std::vector<uint32_t> staticIds, psos;
+    std::vector<ColorEvent> aux;
+    for (size_t i = 0; i < color.execution.size(); ++i)
+    {
+        const auto& event = color.execution[i];
+        if (event.kind == Kind::Bind)
+            psos.push_back(event.arguments[2]);
+        if (event.kind == Kind::Static || event.kind == Kind::Aux)
+            Check(i > 0 && color.execution[i - 1].kind == Kind::Bind, "draw preceded its PSO binding");
+        if (event.kind == Kind::Static)
+        {
+            staticIds.push_back(event.arguments[0]);
+            Check(event.arguments[1] == event.arguments[0] * 3 && event.arguments[3] == event.arguments[0] + 200 &&
+                event.arguments[4] == event.arguments[0] + 100, "static geometry draw inputs");
+        }
+        if (event.kind == Kind::Aux)
+            aux.push_back(event);
+    }
+    Check(staticIds == std::vector<uint32_t>({10, 21, 23, 30}) &&
+        psos == std::vector<uint32_t>({1, 4, 3, 4, 5, 5, 5, 5, 6, 6}), "layout order or regular PSO selection");
+    Check(aux.size() == 6 && aux[0].arguments == std::array<uint32_t, 9>{101, 1, 33, 0, 1, 2, 0, 0, 0} &&
+        aux[3] == ColorEvent{Kind::Aux, {107, 3, 39, 1, 1, 2, 0, 1, 4}, {.75f, 0, 0, .5f}} &&
+        aux[4].arguments == std::array<uint32_t, 9>{0, 0, 30, 3, 2, 2, 1, 0, 0} &&
+        aux[5].arguments == std::array<uint32_t, 9>{1, 1, 33, 5, 1, 2, 1, 0, 0},
+        "auxiliary index count, pose offset, material, hemi or detail bindings");
+    PrintPackets("geometry-color", plan);
+}
+#endif
 
 #ifdef OGSR_SCENE_GEOMETRY_GATE
 void CheckSceneGeometry(const char* mode)
@@ -968,7 +1236,12 @@ int main(int argc, char** argv)
     {
         Check(argc == 2 && _putenv_s("OGSR_DX12_GAME_GR", argv[1]) == 0 &&
             _putenv_s("OGSR_DX12_GAME_GR_GRAIN", "32") == 0, "configure fixture GR");
-#if defined(OGSR_SCENE_GEOMETRY_GATE)
+#if defined(OGSR_COLOR_GEOMETRY_GATE)
+        Check(_putenv_s("OGSR_DX12_GAME_TRANSPARENCY", "1") == 0, "configure deferred transparency");
+        CheckGeometryColor(argv[1]);
+        g_j2aJobs.Shutdown();
+        std::puts("PASS native geometry color parity");
+#elif defined(OGSR_SCENE_GEOMETRY_GATE)
         CheckSceneGeometry(argv[1]);
         g_j2aJobs.Shutdown();
         std::puts("PASS native scene geometry parity");
