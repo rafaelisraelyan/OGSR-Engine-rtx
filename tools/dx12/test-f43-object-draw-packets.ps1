@@ -2,13 +2,17 @@
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [Parameter(Mandatory)][string]$JobLibrary,
-    [Parameter(Mandatory)][string]$IntermediateSource
+    [string]$IntermediateSource,
+    [ValidateSet('ObjectPackets', 'DynamicShadowView')][string]$Gate = 'ObjectPackets'
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
-$baseline = 'a1a229dddaa78817fbdce5765cebbfd8b07bb062'
+$dynamicGate = $Gate -eq 'DynamicShadowView'
+$baseline = if ($dynamicGate) { 'b756848dd3b6e3961751d7729f05ad9a65e11efc' } else { 'a1a229dddaa78817fbdce5765cebbfd8b07bb062' }
+if (!$dynamicGate -and !$IntermediateSource) { throw 'ObjectPackets требует -IntermediateSource для ARCH-1c.' }
+if ($dynamicGate -and $IntermediateSource) { throw 'DynamicShadowView сравнивает ARCH-4c с Git baseline ARCH-4b.' }
 $git = (Get-Command git -CommandType Application | Select-Object -First 1).Source
 $engine = Join-Path $root 'ogsr_engine/xr_3da'
 $lf = [string][char]10
@@ -109,25 +113,64 @@ $baseScene = Read-Blob 'GameDx12StaticScene.cpp'
 $baseTypes = Read-Blob 'GameDx12StaticScene.h'
 $scenePath = Join-Path $engine 'GameDx12StaticScene.cpp'
 $typesPath = Join-Path $engine 'GameDx12StaticScene.h'
-$intermediatePath = (Resolve-Path -LiteralPath $IntermediateSource).Path
 $candidateGeometryPath = Join-Path $engine 'GameDx12ObjectGeometry.h'
 $candidatePacketsPath = Join-Path $engine 'GameDx12ObjectDrawPackets.h'
+$candidateViewPath = Join-Path $engine 'GameDx12ShadowViewPreparation.h'
+$helperPaths = @($candidateGeometryPath, $candidatePacketsPath)
+$inputPaths = @($scenePath, $typesPath) + $helperPaths
+if ($dynamicGate) {
+    $inputPaths += $candidateViewPath
+    $helperPaths += $candidateViewPath
+} else {
+    $intermediatePath = (Resolve-Path -LiteralPath $IntermediateSource).Path
+    $inputPaths += $intermediatePath
+}
 $workingSources = [ordered]@{}
-foreach ($path in $intermediatePath, $scenePath, $typesPath, $candidateGeometryPath, $candidatePacketsPath) {
+foreach ($path in $inputPaths) {
     $source = Read-WorkingSource $path
     $workingSources[$path] = $source
     $sourceHashes[$path] = $source.Sha256
 }
-foreach ($path in $candidateGeometryPath, $candidatePacketsPath) {
+foreach ($path in $helperPaths) {
     $source = $workingSources[$path]
     "SOURCE helper $(Split-Path -Leaf $path) $($source.Blob) $($source.Sha256)"
 }
-$variants = [ordered]@{
-    baseline = @{Define=$null; Scene=$baseScene; Types=$baseTypes; Includes=@()}
-    intermediate = @{Define='/DOGSR_OBJECT_GEOMETRY_MODULE'; Scene=$workingSources[$intermediatePath];
-        Types=$baseTypes; Includes=@($candidateGeometryPath)}
-    candidate = @{Define='/DOGSR_OBJECT_PACKET_MODULE'; Scene=$workingSources[$scenePath];
-        Types=$workingSources[$typesPath]; Includes=@($candidateGeometryPath, $candidatePacketsPath)}
+$candidateScene = $workingSources[$scenePath]
+$candidateTypes = $workingSources[$typesPath]
+if ($dynamicGate) {
+    foreach ($path in $typesPath, $candidateGeometryPath, $candidatePacketsPath) {
+        if ($workingSources[$path].Blob -cne (Get-BlobId (Split-Path -Leaf $path))) {
+            throw "ARCH-4c изменил общий вход baseline: $path."
+        }
+    }
+    $verifyStart = '            if (grMode == renderprep12::Mode::Verify)'
+    $verifyEnd = '                stats.grMode = "static-verify";'
+    $legacyStart = '        if (part != ShadowDrawPart::Static && dynamic && validExtras && pipelines.aux)'
+    $legacyEnd = '        if (projection < sunDetails.size()'
+    foreach ($markers in @(@($verifyStart, $verifyEnd), @($legacyStart, $legacyEnd))) {
+        $reference = Extract $baseScene.Text $markers[0] $markers[1]
+        if ((Extract $candidateScene.Text $markers[0] $markers[1]) -cne $reference) {
+            throw "ARCH-4c изменил независимый путь: $($markers[0])."
+        }
+        "SOURCE independent $($markers[0].Trim()) $(Get-Sha256 ([Text.Encoding]::UTF8.GetBytes($reference)))"
+    }
+    $shadowDefines = @('/DOGSR_OBJECT_PACKET_MODULE', '/DOGSR_DYNAMIC_SHADOW_GATE')
+    $variants = [ordered]@{
+        baseline = @{Define=$shadowDefines; Scene=$baseScene; Types=$baseTypes;
+            Includes=@($candidateGeometryPath, $candidatePacketsPath)}
+        candidate = @{Define=($shadowDefines + '/DOGSR_DYNAMIC_SHADOW_VIEW_MODULE'); Scene=$candidateScene;
+            Types=$candidateTypes; Includes=$helperPaths}
+    }
+    $passMarker = 'PASS native dynamic shadow view parity'
+} else {
+    $variants = [ordered]@{
+        baseline = @{Define=$null; Scene=$baseScene; Types=$baseTypes; Includes=@()}
+        intermediate = @{Define='/DOGSR_OBJECT_GEOMETRY_MODULE'; Scene=$workingSources[$intermediatePath];
+            Types=$baseTypes; Includes=@($candidateGeometryPath)}
+        candidate = @{Define='/DOGSR_OBJECT_PACKET_MODULE'; Scene=$candidateScene;
+            Types=$candidateTypes; Includes=$helperPaths}
+    }
+    $passMarker = 'PASS native object color and shadow packet parity'
 }
 
 $jobs = (Resolve-Path -LiteralPath $JobLibrary).Path
@@ -176,6 +219,9 @@ function Confirm-ProcessBudget([string]$Stage, [long]$ForecastBytes) {
         @($free.Values | Where-Object { $_ -lt ($reserve + $ForecastBytes) }).Count) {
         throw "Недостаточно места для этапа fixture: $Stage."
     }
+    if ($env:OGSR_BH_BUDGET_GUARD) {
+        & $env:OGSR_BH_BUDGET_GUARD -Phase "cpu/$Stage" -ProjectedBytes $ForecastBytes
+    }
 }
 
 $expected = $null
@@ -199,6 +245,7 @@ foreach ($variant in $variants.GetEnumerator()) {
     }
     $flags = @('/nologo','/EHsc','/std:c++20','/utf-8','/MT','/O2','/DNOMINMAX',
         '/DOGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE', "/I$engine", "/I$math", "/I$gr/include", "/I$dx", "/I$($directory.FullName)")
+    if ($dynamicGate) { $flags += '/fp:fast' }
     if ($variant.Value.Define) { $flags += $variant.Value.Define }
     Confirm-ProcessBudget "$($variant.Key)/cl" 8MB
     Push-Location -LiteralPath $directory.FullName
@@ -216,7 +263,7 @@ foreach ($variant in $variants.GetEnumerator()) {
                 throw "MSVC не подтвердил физический include $physical."
             }
         }
-        foreach ($path in $candidateGeometryPath, $candidatePacketsPath) {
+        foreach ($path in $helperPaths) {
             if ($path -notin $variant.Value.Includes -and
                 $includeTrace.Contains((Resolve-Path -LiteralPath $path).Path, [StringComparison]::OrdinalIgnoreCase)) {
                 throw "Вариант $($variant.Key) использует посторонний resolver/packet header: $path."
@@ -232,7 +279,7 @@ foreach ($variant in $variants.GetEnumerator()) {
             & ./object-draw-packets.exe $mode *> "$mode.log"
             $exitCode = $LASTEXITCODE
             $lines = @(Get-Content -LiteralPath "$mode.log")
-            if ($exitCode -ne 0 -or 'PASS native object color and shadow packet parity' -notin $lines) {
+            if ($exitCode -ne 0 -or $passMarker -cnotin $lines) {
                 $lines | Out-Host
                 throw "Прогон $($variant.Key)/$mode завершился с кодом $exitCode."
             }

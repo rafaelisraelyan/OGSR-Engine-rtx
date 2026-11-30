@@ -7,6 +7,7 @@
 #include "GameDx12StaticShadowCache.h"
 #include "GameDx12ShadowAddress.h"
 #include "GameDx12ShadowCullMask.h"
+#include "GameDx12ShadowViewPreparation.h"
 #include "GameDx12ShadowFilter.h"
 #include "GameDx12ShadowFilterHlsl.h"
 #include "GameDx12DetailShadowDraws.h"
@@ -4742,6 +4743,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             workCount = staticBlocks + objectBlocks + passCount;
 
             const auto prepStart = Clock::now();
+            std::optional<game_shadow12::ShadowObjectSeeds> shadowObjectSeeds;
             if (stats.casterPreparationRequested)
             {
                 ZoneScopedN("DX12 shadow object packet seed");
@@ -4749,6 +4751,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 // Список пригодных mesh-частей зависит от снимка объекта, но не от света.
                 // Проверки bounds остаются в каждом проходе и используют frustum света.
                 gameaux12::PrepareShadowObjectPackets(snapshot.objects, objectGeometry, m_shadowObjectRanges, m_shadowObjectPackets);
+                shadowObjectSeeds = game_shadow12::ShadowObjectSeeds{m_shadowObjectRanges, m_shadowObjectPackets};
             }
             prepared.Clear();
             prepared.shadows.resize(projectionCount);
@@ -4828,34 +4831,8 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                             };
                             visit(visit, 0, 0, 0x3f);
                         }
-                        if (pass.dynamic)
-                        {
-                            for (uint32_t i = 0; i < objectCount; ++i)
-                            {
-                                const auto& object = snapshot.objects[i];
-                                if (!SphereInside(frustum, object.center, object.radius))
-                                    continue;
-                                if (stats.casterPreparationRequested)
-                                {
-                                    const auto [first, last] = m_shadowObjectRanges[i];
-                                    if (last - first > maxSources - view.objects.size())
-                                        throw std::runtime_error("GR native shadow packet cap exceeded");
-                                    view.objects.insert(view.objects.end(), m_shadowObjectPackets.begin() + first,
-                                        m_shadowObjectPackets.begin() + last);
-                                    continue;
-                                }
-                                for (const uint32_t handle : objectGeometry.Parts(object).value_or(std::span<const uint32_t>{}))
-                                {
-                                    const auto* mesh = objectGeometry.Resolve(handle, object);
-                                    if (mesh && CastsSunShadow(mesh->surface))
-                                    {
-                                        if (view.objects.size() == maxSources)
-                                            throw std::runtime_error("GR native shadow packet cap exceeded");
-                                        view.objects.push_back({i, handle});
-                                    }
-                                }
-                            }
-                        }
+                        game_shadow12::PrepareDynamicShadowView(pass.dynamic, frustum, snapshot.objects, objectGeometry,
+                            shadowObjectSeeds, maxSources, view.objects);
                     }
                     workers[task] = threadIndex;
                 }

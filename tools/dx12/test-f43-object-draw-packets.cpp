@@ -9,6 +9,9 @@
 #elif defined(OGSR_OBJECT_GEOMETRY_MODULE)
 #include "GameDx12ObjectGeometry.h"
 #endif
+#ifdef OGSR_DYNAMIC_SHADOW_VIEW_MODULE
+#include "GameDx12ShadowViewPreparation.h"
+#endif
 #include "gr/jobs/JobGroup.h"
 #include "gr/jobs/JobSystem.h"
 
@@ -23,6 +26,7 @@
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -136,11 +140,18 @@ struct GameDx12StaticScene12
         {SurfaceMode::Translucent, TransparentMaterial::Water}, {SurfaceMode::OverlayOpaque}};
     ColorPlan color;
     std::vector<ObjectRange> objectRanges;
+    bool preparedViewReady = false;
+    const char* preparationMode = nullptr;
+    std::string preparationFailure;
 
     uint64_t LevelSession() const { return 11; }
     uint64_t LevelEpoch() const { return 22; }
     uint64_t Generation() const { return 33; }
-    bool Fail(std::string&, const char* error) { throw std::runtime_error(error); }
+    bool Fail(std::string& reason, const char* error)
+    {
+        reason = preparationFailure = error;
+        return false;
+    }
 
     ObjectRange RejectedRange(const gameaux12::ObjectDraw& object, size_t poseCount, size_t partCount) const
     {
@@ -185,8 +196,11 @@ struct GameDx12StaticScene12
         m_shadowCasters[1].nodes[0].count = 1;
     }
 
-    bool Run(const gameaux12::Frame& extras, bool seed, const char* mode)
+    bool Run(const gameaux12::Frame& extras, bool seed, const char* mode, bool shadowOnly = false)
     {
+        preparedViewReady = false;
+        preparationMode = nullptr;
+        preparationFailure.clear();
         const auto cullStart = Clock::now();
         const bool cull = true;
         const FrustumPlane planes[6] = {{1, 0, 0, 0}};
@@ -209,6 +223,9 @@ struct GameDx12StaticScene12
         } stats{seed};
         std::string reason;
 #include "packet-preparation.inc"
+        preparationMode = stats.grMode;
+        if (shadowOnly && !usePrepared)
+            return true;
         Check(usePrepared && stats.casterPreparationActive == seed, "native preparation or seed fell back");
         const bool serial = std::strcmp(mode, "serial") == 0;
         const bool verify = std::strcmp(mode, "verify") == 0;
@@ -216,6 +233,9 @@ struct GameDx12StaticScene12
             "unexpected native GR mode");
         Check(serial ? stats.grPrepJobs == 0 : stats.grPrepJobs != 0 && stats.grPrepJobs == stats.grPrepCompleted,
             "native GR workers did not complete");
+        preparedViewReady = true;
+        if (shadowOnly)
+            return true;
 
         objectRanges.clear();
         for (const auto& object : snapshot.objects)
@@ -404,6 +424,131 @@ void PrintPackets(const char* scenario, const CapturedPlan& plan)
     std::printf("color stats %u %u %u %u %u %u\n", color.rigidVisible, color.rigidCulled,
         color.rigidSubmitted, color.animatedVisible, color.animatedCulled, color.animatedSubmitted);
 }
+
+#ifdef OGSR_DYNAMIC_SHADOW_GATE
+using ShadowPacket = GameDx12StaticScene12::ShadowObjectPacket;
+constexpr uint32_t kDynamicPacketCap = 1u << 20;
+constexpr uint32_t kSharedPartCount = kDynamicPacketCap / 2;
+
+void CheckRepeatedPacketRange(std::span<const ShadowPacket> packets, uint32_t objectIndex)
+{
+    Check(packets.size() == kSharedPartCount, "shared range packet count");
+    for (size_t i = 0; i < packets.size(); ++i)
+        Check(packets[i] == ShadowPacket{objectIndex, static_cast<uint32_t>(i % 2)}, "shared range packet order");
+}
+
+void CheckExactCap(std::span<const ShadowPacket> packets)
+{
+    Check(packets.size() == kDynamicPacketCap, "dynamic packet cap boundary");
+    CheckRepeatedPacketRange(packets.first(kSharedPartCount), 0);
+    CheckRepeatedPacketRange(packets.last(kSharedPartCount), 1);
+}
+
+gameaux12::Frame MakeOverlappingFrame(const GameDx12StaticScene12& scene)
+{
+    auto frame = MakeFrame(scene);
+    frame.objects.resize(2, frame.objects.front());
+    frame.objects.back() = frame.objects.front();
+    frame.objects.back().id = 102;
+    for (auto& object : frame.objects)
+        object.meshCount = kSharedPartCount;
+    frame.objectMeshes.resize(kSharedPartCount);
+    for (uint32_t i = 0; i < kSharedPartCount; ++i)
+        frame.objectMeshes[i] = i % 2;
+    return frame;
+}
+
+void CheckDynamicShadows(const char* mode)
+{
+    const bool verify = std::strcmp(mode, "verify") == 0;
+    GameDx12StaticScene12 scene;
+    const auto fixtureFrame = MakeFrame(scene);
+    GameDx12StaticScene12 emptyScene;
+    emptyScene.m_draws.clear();
+    emptyScene.m_shadowCasters = {};
+    auto empty = MakeFrame(emptyScene);
+    empty.objects.clear();
+    empty.objectMeshes.clear();
+    empty.poses.clear();
+    for (const bool seed : {false, true})
+    {
+        Check(emptyScene.Run(empty, seed, mode, true) && emptyScene.preparedViewReady,
+            "empty scene did not reach the shadow view consumer");
+        Check(emptyScene.m_preparedFrame.shadows.size() == 10 &&
+            std::ranges::all_of(emptyScene.m_preparedFrame.shadows, [](const auto& view) { return view.objects.empty(); }),
+            "empty scene produced dynamic packets");
+        Check(!seed || (emptyScene.m_shadowObjectRanges.empty() && emptyScene.m_shadowObjectPackets.empty()),
+            "empty scene produced seed packets");
+        std::printf("dynamic empty %u\n", static_cast<unsigned>(seed));
+
+        Check(scene.Run(fixtureFrame, seed, mode, true) && scene.preparedViewReady,
+            "normal scene did not reach the shadow view consumer");
+        const auto& shadows = scene.m_preparedFrame.shadows;
+        const std::vector<ShadowPacket> expectedPositive{{0, 1}, {0, 0}, {0, 1}, {6, 3}};
+        const std::vector<ShadowPacket> expectedNegative{{1, 3}, {5, 0}};
+        Check(shadows.size() == 10 && shadows[0].objects == expectedPositive && shadows[8].objects == expectedNegative,
+            "normal scene dynamic caster membership or order");
+        for (size_t projection = 0; projection < shadows.size(); ++projection)
+        {
+            const auto& packets = shadows[projection].objects;
+            if (projection != 0 && projection != 8)
+                Check(packets.empty(), "dynamic disabled or absent projection produced packets");
+            for (const auto& packet : packets)
+                std::printf("dynamic packet %u %zu %u %u\n", static_cast<unsigned>(seed), projection,
+                    packet.objectIndex, packet.meshIndex);
+        }
+        if (seed)
+        {
+            const std::vector<std::pair<size_t, size_t>> expectedRanges{
+                {0, 3}, {3, 4}, {4, 4}, {4, 4}, {4, 4}, {4, 5}, {5, 6}, {6, 6}, {6, 6}, {6, 6}};
+            Check(scene.m_shadowObjectRanges == expectedRanges, "normal scene seed offsets");
+        }
+
+        auto overlap = MakeOverlappingFrame(scene);
+        Check(scene.Run(overlap, seed, mode, true) && scene.preparedViewReady, "exact dynamic cap was rejected");
+        CheckExactCap(scene.m_preparedFrame.shadows[0].objects);
+        Check(scene.m_preparedFrame.shadows[8].objects.empty() && scene.m_preparedFrame.shadows[9].objects.empty(),
+            "exact cap leaked into another projection");
+        std::printf("dynamic exact-cap %u %u\n", static_cast<unsigned>(seed), kDynamicPacketCap);
+
+        auto extra = overlap.objects.front();
+        extra.id = 103;
+        extra.firstMesh = 1;
+        extra.meshCount = 1;
+        overlap.objects.push_back(extra);
+        const bool accepted = scene.Run(overlap, seed, mode, true);
+        Check(!scene.preparedViewReady, "overflow published a partially prepared view");
+        if (verify)
+            Check(!accepted && scene.preparationFailure == "GR native verify failed; no partial frame submitted",
+                "Verify did not abort the frame after dynamic packet overflow");
+        else
+            Check(accepted && scene.preparationMode && std::strcmp(scene.preparationMode, "static-serial-fallback") == 0,
+                "serial or parallel overflow did not select the existing legacy fallback");
+        CheckExactCap(scene.m_preparedFrame.shadows[0].objects);
+        std::printf("dynamic overflow %u %u unpublished\n", static_cast<unsigned>(seed), kDynamicPacketCap + 1);
+
+        // Больше cap в общем seed storage, но обе видимые проекции укладываются в cap.
+        overlap.objects[1].center[0] = overlap.objects[2].center[0] = -1.0f;
+        Check(scene.Run(overlap, seed, mode, true) && scene.preparedViewReady, "split projections were rejected");
+        CheckRepeatedPacketRange(scene.m_preparedFrame.shadows[0].objects, 0);
+        const auto& split = scene.m_preparedFrame.shadows[8].objects;
+        Check(split.size() == kSharedPartCount + 1 && split.back() == ShadowPacket{2, 1}, "split projection tail");
+        CheckRepeatedPacketRange(std::span(split).first(kSharedPartCount), 1);
+        Check(scene.m_preparedFrame.shadows[9].objects.empty(), "split projection reached a dynamic-disabled pass");
+        if (seed)
+        {
+            const std::vector<std::pair<size_t, size_t>> ranges{
+                {0, kSharedPartCount}, {kSharedPartCount, kDynamicPacketCap}, {kDynamicPacketCap, kDynamicPacketCap + 1}};
+            Check(scene.m_shadowObjectRanges == ranges, "overlapping object ranges did not produce exact seed ranges");
+            Check(scene.m_shadowObjectPackets.size() == kDynamicPacketCap + 1 &&
+                scene.m_shadowObjectPackets.back() == ShadowPacket{2, 1}, "overlapping seed packet tail");
+            CheckExactCap(std::span(scene.m_shadowObjectPackets).first(kDynamicPacketCap));
+        }
+        std::printf("dynamic split %u %u %u %u\n", static_cast<unsigned>(seed), kSharedPartCount,
+            kSharedPartCount + 1, kDynamicPacketCap + 1);
+    }
+}
+#endif
 }
 
 int main(int argc, char** argv)
@@ -412,6 +557,11 @@ int main(int argc, char** argv)
     {
         Check(argc == 2 && _putenv_s("OGSR_DX12_GAME_GR", argv[1]) == 0 &&
             _putenv_s("OGSR_DX12_GAME_GR_GRAIN", "32") == 0, "configure fixture GR");
+#ifdef OGSR_DYNAMIC_SHADOW_GATE
+        CheckDynamicShadows(argv[1]);
+        g_j2aJobs.Shutdown();
+        std::puts("PASS native dynamic shadow view parity");
+#else
         GameDx12StaticScene12 scene;
         const auto frame = MakeFrame(scene);
         const auto actual = CapturePlan(scene, frame, argv[1]);
@@ -489,6 +639,7 @@ int main(int argc, char** argv)
         }
         g_j2aJobs.Shutdown();
         std::puts("PASS native object color and shadow packet parity");
+#endif
         return 0;
     }
     catch (const std::exception& error)
