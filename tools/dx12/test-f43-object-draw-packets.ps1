@@ -1,11 +1,13 @@
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'Run')]
 param(
-    [Parameter(Mandatory)][string]$OutputDirectory,
-    [Parameter(Mandatory)][string]$JobLibrary,
+    [Parameter(Mandatory, ParameterSetName = 'Run')][string]$OutputDirectory,
+    [Parameter(Mandatory, ParameterSetName = 'Run')][string]$JobLibrary,
+    [Parameter(Mandatory, ParameterSetName = 'Provenance')][switch]$ProvenanceOnly,
     [string]$IntermediateSource,
     [ValidateSet('ObjectPackets', 'DynamicShadowView', 'StaticShadowView', 'SceneGeometry', 'GeometryColor')][string]$Gate = 'ObjectPackets',
     [ValidatePattern('^[0-9a-fA-F]{40}$')][string]$SceneBaseline,
-    [ValidatePattern('^[0-9a-fA-F]{40}$')][string]$ColorBaseline
+    [ValidatePattern('^[0-9a-fA-F]{40}$')][string]$ColorBaseline,
+    [ValidatePattern('^[0-9a-fA-F]{40}$')][string]$CandidateCommit
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,6 +29,7 @@ if ($sceneGate -and !$SceneBaseline) { throw 'SceneGeometry требует -Scen
 if (!$sceneGate -and $SceneBaseline) { throw '-SceneBaseline применяется только для SceneGeometry.' }
 if ($colorGate -and !$ColorBaseline) { throw 'GeometryColor требует -ColorBaseline с полным SHA родительского checkpoint.' }
 if (!$colorGate -and $ColorBaseline) { throw '-ColorBaseline применяется только для GeometryColor.' }
+if (!$geometryGate -and $CandidateCommit) { throw '-CandidateCommit применяется только для SceneGeometry и GeometryColor.' }
 if ($Gate -eq 'ObjectPackets' -and !$IntermediateSource) { throw 'ObjectPackets требует -IntermediateSource для ARCH-1c.' }
 if ($Gate -ne 'ObjectPackets' -and $IntermediateSource) { throw "$Gate использует Git baseline без -IntermediateSource." }
 $git = (Get-Command git -CommandType Application | Select-Object -First 1).Source
@@ -154,24 +157,36 @@ $viewDefines = @('/DOGSR_OBJECT_PACKET_MODULE', '/DOGSR_DYNAMIC_SHADOW_VIEW_MODU
 $sceneDefines = $viewDefines + '/DOGSR_SCENE_GEOMETRY_GATE'
 
 if ($colorGate) {
-    $scenePath = Join-Path $engine 'GameDx12StaticScene.cpp'
-    $typesPath = Join-Path $engine 'GameDx12StaticScene.h'
-    $candidateScene = Read-WorkingSource $scenePath
-    $candidateTypes = Read-WorkingSource $typesPath
-    $sourceHashes[$scenePath] = $candidateScene.Sha256
-    $sourceHashes[$typesPath] = $candidateTypes.Sha256
     $commonHeaders = $sharedHeaders + $objectHeaders + @($viewHeader, $sceneHeader)
-    foreach ($name in $commonHeaders + @('GameDx12J2APreparation.cpp', $colorHeader)) {
-        $path = Join-Path $engine $name
-        $source = Read-WorkingSource $path
-        if ($name -ne $colorHeader -and $source.Blob -cne (Get-BlobId $name)) {
-            throw "GeometryColor обнаружил изменение общей зависимости baseline: $path."
+    $candidateHeaders = $commonHeaders + $colorHeader
+    if ($CandidateCommit) {
+        $candidateScene = Read-Blob 'GameDx12StaticScene.cpp' $CandidateCommit
+        $candidateTypes = Read-Blob 'GameDx12StaticScene.h' $CandidateCommit
+        foreach ($name in $commonHeaders + 'GameDx12J2APreparation.cpp') {
+            if ((Get-BlobId $name $CandidateCommit) -cne (Get-BlobId $name)) {
+                throw "GeometryColor обнаружил изменение общей зависимости между checkpoints: $name."
+            }
         }
-        $sourceHashes[$path] = $source.Sha256
-        "SOURCE shared $name $($source.Blob) $($source.Sha256)"
+    } else {
+        $scenePath = Join-Path $engine 'GameDx12StaticScene.cpp'
+        $typesPath = Join-Path $engine 'GameDx12StaticScene.h'
+        $candidateScene = Read-WorkingSource $scenePath
+        $candidateTypes = Read-WorkingSource $typesPath
+        $sourceHashes[$scenePath] = $candidateScene.Sha256
+        $sourceHashes[$typesPath] = $candidateTypes.Sha256
+        foreach ($name in $candidateHeaders + 'GameDx12J2APreparation.cpp') {
+            $path = Join-Path $engine $name
+            $source = Read-WorkingSource $path
+            if ($name -ne $colorHeader -and $source.Blob -cne (Get-BlobId $name)) {
+                throw "GeometryColor обнаружил изменение общей зависимости baseline: $path."
+            }
+            $sourceHashes[$path] = $source.Sha256
+            "SOURCE shared $name $($source.Blob) $($source.Sha256)"
+        }
     }
-    if (!(Get-ColorStart $candidateScene.Text).Contains('ColorGeometryVisibility', [StringComparison]::Ordinal)) {
-        throw 'GeometryColor: production RecordNativeFrame не использует новый color module.'
+    if ((Get-ColorStart $baseScene.Text).Contains('ColorGeometryVisibility', [StringComparison]::Ordinal) -or
+        !(Get-ColorStart $candidateScene.Text).Contains('ColorGeometryVisibility', [StringComparison]::Ordinal)) {
+        throw 'GeometryColor требует старый production color loop в baseline и новый color module в candidate.'
     }
     $recordStart = '    const auto bindPipeline = [&]('
     $recordEnd = '    // Слоты декодируются на потоке владельца.'
@@ -186,12 +201,19 @@ if ($colorGate) {
     }
     "SOURCE accepted GPU binding $(Get-Sha256 ([Text.Encoding]::UTF8.GetBytes($baselineRecording)))"
     "SOURCE accepted draw callbacks $(Get-Sha256 ([Text.Encoding]::UTF8.GetBytes($baselineCallbacks)))"
-    $includes = @($commonHeaders | ForEach-Object { Join-Path $engine $_ })
     $defines = $sceneDefines + @('/DOGSR_SCENE_GEOMETRY_MODULE', '/DOGSR_COLOR_GEOMETRY_GATE')
     $variants = [ordered]@{
-        baseline = @{Define=$defines; Scene=$baseScene; Types=$baseTypes; Includes=$includes}
-        candidate = @{Define=($defines + '/DOGSR_COLOR_GEOMETRY_MODULE'); Scene=$candidateScene;
-            Types=$candidateTypes; Includes=($includes + (Join-Path $engine $colorHeader))}
+        baseline = @{Define=$defines; Scene=$baseScene; Types=$baseTypes}
+        candidate = @{Define=($defines + '/DOGSR_COLOR_GEOMETRY_MODULE'); Scene=$candidateScene; Types=$candidateTypes}
+    }
+    if ($CandidateCommit) {
+        $variants.baseline.Snapshot = $baseline
+        $variants.baseline.Headers = $objectHeaders + @($viewHeader, $sceneHeader)
+        $variants.candidate.Snapshot = $CandidateCommit
+        $variants.candidate.Headers = $variants.baseline.Headers + $colorHeader
+    } else {
+        $variants.baseline.Includes = @($commonHeaders | ForEach-Object { Join-Path $engine $_ })
+        $variants.candidate.Includes = @($candidateHeaders | ForEach-Object { Join-Path $engine $_ })
     }
     $passMarker = 'PASS native geometry color parity'
 } elseif ($shadowGate) {
@@ -230,13 +252,19 @@ if ($colorGate) {
         $passMarker = 'PASS native dynamic shadow view parity'
     }
 } elseif ($sceneGate) {
-    $candidateScene = Read-Blob 'GameDx12StaticScene.cpp' $arch1d
-    $candidateTypes = Read-Blob 'GameDx12StaticScene.h' $arch1d
+    $checkpoint = if ($CandidateCommit) { $CandidateCommit } else { $arch1d }
+    $candidateScene = Read-Blob 'GameDx12StaticScene.cpp' $checkpoint
+    $candidateTypes = Read-Blob 'GameDx12StaticScene.h' $checkpoint
+    $anchor = '    const auto sceneGeometry = gameaux12::BorrowSceneGeometry(extras,'
+    if ($baseScene.Text.Contains($anchor, [StringComparison]::Ordinal) -or
+        !$candidateScene.Text.Contains($anchor, [StringComparison]::Ordinal)) {
+        throw 'SceneGeometry требует исходный geometry contract в baseline и BorrowSceneGeometry в candidate.'
+    }
     $headers = $objectHeaders + $viewHeader
     $variants = [ordered]@{
         baseline = @{Define=$sceneDefines; Scene=$baseScene; Types=$baseTypes; Snapshot=$baseline; Headers=$headers}
         candidate = @{Define=($sceneDefines + '/DOGSR_SCENE_GEOMETRY_MODULE'); Scene=$candidateScene;
-            Types=$candidateTypes; Snapshot=$arch1d; Headers=($headers + $sceneHeader)}
+            Types=$candidateTypes; Snapshot=$checkpoint; Headers=($headers + $sceneHeader)}
     }
     $passMarker = 'PASS native scene geometry parity'
 } else {
@@ -253,8 +281,57 @@ if ($colorGate) {
     $passMarker = 'PASS native object color and shadow packet parity'
 }
 
-$jobs = (Resolve-Path -LiteralPath $JobLibrary).Path
+function Get-VariantSourcePlan($Variant) {
+    $files = [ordered]@{}
+    if ($Variant.Snapshot) {
+        foreach ($name in $sharedHeaders + $Variant.Headers) {
+            $archive = Read-Blob $name $Variant.Snapshot
+            $files[$name] = @{Kind='header'; Bytes=$archive.Bytes; Sha256=$archive.Sha256; Blob=$archive.Blob}
+        }
+    }
+    foreach ($snippet in (Extract-Variant $Variant.Scene.Text $Variant.Types.Text).GetEnumerator()) {
+        $bytes = [Text.Encoding]::UTF8.GetBytes($snippet.Value)
+        $files[$snippet.Key] = @{Kind='fragment'; Bytes=$bytes; Sha256=(Get-Sha256 $bytes)}
+    }
+    $files
+}
+
 $fixture = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot 'test-f43-object-draw-packets.cpp')).Path
+$sourcePlans = [ordered]@{}
+foreach ($variant in $variants.GetEnumerator()) {
+    $sourcePlans[$variant.Key] = Get-VariantSourcePlan $variant.Value
+}
+
+if ($ProvenanceOnly) {
+    $report = [ordered]@{
+        Gate=$Gate; Baseline=$baseline; Fixture=(Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash
+        Runner=(Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
+        LocalSourceSHA256=$sourceHashes
+        Compile='NOT_RUN'; CPU='NOT_RUN'; GPU='NOT_RUN'; Variants=[ordered]@{}
+    }
+    foreach ($variant in $variants.GetEnumerator()) {
+        $files = [ordered]@{}
+        foreach ($file in $sourcePlans[$variant.Key].GetEnumerator()) {
+            $files[$file.Key] = [ordered]@{Kind=$file.Value.Kind; SHA256=$file.Value.Sha256; Blob=$file.Value.Blob}
+        }
+        $report.Variants[$variant.Key] = [ordered]@{
+            IncludesFrom=$variant.Value.Snapshot
+            SceneBlob=$variant.Value.Scene.Blob; SceneSHA256=$variant.Value.Scene.Sha256
+            TypesBlob=$variant.Value.Types.Blob; TypesSHA256=$variant.Value.Types.Sha256
+            Files=$files
+        }
+    }
+    foreach ($path in $sourceHashes.Keys) {
+        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -cne $sourceHashes[$path]) {
+            throw "Вход изменился при построении source plan: $path."
+        }
+    }
+    $report | ConvertTo-Json -Depth 8 -Compress
+    "PASS source provenance $Gate"
+    return
+}
+
+$jobs = (Resolve-Path -LiteralPath $JobLibrary).Path
 foreach ($path in $jobs, $fixture, $PSCommandPath) {
     $sourceHashes[$path] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
     "INPUT $(Split-Path -Leaf $path) $($sourceHashes[$path])"
@@ -313,25 +390,18 @@ foreach ($variant in $variants.GetEnumerator()) {
     "SOURCE $($variant.Key) GameDx12StaticScene.cpp $($scene.Blob) $($scene.Sha256)"
     "SOURCE $($variant.Key) GameDx12StaticScene.h $($types.Blob) $($types.Sha256)"
     $generated = [ordered]@{}
-    if ($variant.Value.Snapshot) {
-        foreach ($name in $sharedHeaders + $variant.Value.Headers) {
-            $archive = Read-Blob $name $variant.Value.Snapshot
-            $path = Join-Path $directory.FullName $name
-            [IO.File]::WriteAllBytes($path, $archive.Bytes)
-            $generated[$path] = $archive.Sha256
-            "SOURCE $($variant.Key) $name $($archive.Blob) $($archive.Sha256)"
+    foreach ($file in $sourcePlans[$variant.Key].GetEnumerator()) {
+        $path = Join-Path $directory.FullName $file.Key
+        [IO.File]::WriteAllBytes($path, $file.Value.Bytes)
+        $generated[$path] = $file.Value.Sha256
+        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -cne $file.Value.Sha256) {
+            throw "Байты production исходника не совпали: $path."
         }
-    }
-    $snippets = Extract-Variant $scene.Text $types.Text
-    foreach ($item in $snippets.GetEnumerator()) {
-        $path = Join-Path $directory.FullName $item.Key
-        $bytes = [Text.Encoding]::UTF8.GetBytes($item.Value)
-        $generated[$path] = Get-Sha256 $bytes
-        [IO.File]::WriteAllBytes($path, $bytes)
-        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -cne $generated[$path]) {
-            throw "Байты извлечённого production-фрагмента не совпали: $path."
+        if ($file.Value.Kind -eq 'header') {
+            "SOURCE $($variant.Key) $($file.Key) $($file.Value.Blob) $($file.Value.Sha256)"
+        } else {
+            "SNIPPET $($variant.Key) $($file.Key) $($file.Value.Sha256)"
         }
-        "SNIPPET $($variant.Key) $($item.Key) $($generated[$path])"
     }
     $flags = @('/nologo','/EHsc','/std:c++20','/utf-8','/MT','/O2','/DNOMINMAX',
         '/DOGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE', "/I$($directory.FullName)", "/I$engine", "/I$math", "/I$gr/include", "/I$dx")
