@@ -4674,11 +4674,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     const auto poseCount = snapshot.poseCount;
     const auto objectParts = [&snapshot](const gameaux12::ObjectDraw& object) -> std::span<const uint32_t>
     {
-        if (object.generation == 0 || object.boneCount == 0 || object.boneCount > gameaux12::kMaxBones ||
-            object.poseOffset > snapshot.poseCount || object.boneCount > snapshot.poseCount - object.poseOffset ||
-            object.firstMesh > snapshot.parts.size() || object.meshCount > snapshot.parts.size() - object.firstMesh)
-            return {};
-        return snapshot.parts.subspan(object.firstMesh, object.meshCount);
+        return gameaux12::ObjectPartsRange(object, snapshot.poseCount, snapshot.parts).value_or(std::span<const uint32_t>{});
     };
     const auto objectMesh = [&snapshot](uint32_t handle, const gameaux12::ObjectDraw& object) -> const AuxMesh*
     {

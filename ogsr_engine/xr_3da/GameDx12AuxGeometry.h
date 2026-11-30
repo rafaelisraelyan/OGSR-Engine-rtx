@@ -8,6 +8,8 @@
 #include <DirectXMath.h>
 
 #include <cstdint>
+#include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -91,6 +93,16 @@ struct Frame
 inline bool ObjectPoseRangeValid(const ObjectDraw& object, size_t size) noexcept
 {
     return object.boneCount != 0 && object.poseOffset <= size && object.boneCount <= size - object.poseOffset;
+}
+
+// Пустой диапазон допустим. Отсутствие значения означает отказ проверки.
+inline std::optional<std::span<const uint32_t>> ObjectPartsRange(const ObjectDraw& object, size_t poseCount,
+    std::span<const uint32_t> parts) noexcept
+{
+    if (object.generation == 0 || object.boneCount > kMaxBones || !ObjectPoseRangeValid(object, poseCount) ||
+        object.firstMesh > parts.size() || object.meshCount > parts.size() - object.firstMesh)
+        return std::nullopt;
+    return parts.subspan(object.firstMesh, object.meshCount);
 }
 
 // Вызывается для валидных диапазонов слева направо. Курсоры указывают на

@@ -404,6 +404,91 @@ void TestPoses()
     gameaux12::ObjectDraw invalid;
     invalid.poseOffset = UINT32_MAX;
     Check(!gameaux12::ObjectPoseRangeValid(invalid, frame.poses.size()), "poses invalid trace");
+
+    const auto* originalObjects = frame.objects.data();
+    const auto* originalPoses = frame.poses.data();
+    const auto* originalHandles = frame.objectMeshes.data();
+    const auto identityBefore = std::array{frame.session, frame.epoch, frame.registryGeneration};
+    const auto traceBefore = frame.traceId;
+    const auto handlesBefore = frame.objectMeshes;
+    const auto poseCountBefore = frame.poses.size();
+    std::vector<unsigned char> objectBytes(frame.objects.size() * sizeof(gameaux12::ObjectDraw));
+    std::vector<unsigned char> poseBytes(poseCountBefore * sizeof(XMFLOAT4X4));
+    std::memcpy(objectBytes.data(), originalObjects, objectBytes.size());
+    std::memcpy(poseBytes.data(), originalPoses, poseBytes.size());
+    for (const auto& object : frame.objects)
+    {
+        const auto range = gameaux12::ObjectPartsRange(object, frame.poses.size(), frame.objectMeshes);
+        Check(range && range->size() == object.meshCount &&
+            range->data() == originalHandles + object.firstMesh,
+            "poses captured object part range borrows original handles");
+    }
+
+    constexpr uint32_t orderedHandles[] = {17, 4, 17, 23};
+    constexpr uint32_t poseCount = 2 * gameaux12::kMaxBones;
+    struct PartRangeCase
+    {
+        const char* name;
+        uint64_t generation;
+        uint32_t poseOffset, boneCount, firstMesh, meshCount;
+        bool accepted;
+    };
+    const PartRangeCase cases[] = {
+        {"poses original part order and duplicates", 1, 0, gameaux12::kMaxBones, 0, 4, true},
+        {"poses interior part range", 1, 0, 1, 1, 2, true},
+        {"poses exact final pose and mesh", 1, poseCount - 1, 1, 3, 1, true},
+        {"poses valid empty at start", 1, 0, 1, 0, 0, true},
+        {"poses valid empty at end", 1, 0, 1, 4, 0, true},
+        {"poses zero generation", 0, 0, 1, 0, 1, false},
+        {"poses zero bones", 1, 0, 0, 0, 1, false},
+        {"poses too many bones", 1, 0, gameaux12::kMaxBones + 1, 0, 1, false},
+        {"poses huge bone count", 1, 0, UINT32_MAX, 0, 1, false},
+        {"poses offset at end with bones", 1, poseCount, 1, 0, 1, false},
+        {"poses count past end", 1, poseCount - 1, 2, 0, 1, false},
+        {"poses huge offset", 1, UINT32_MAX, 1, 0, 1, false},
+        {"poses mesh offset at end with handles", 1, 0, 1, 4, 1, false},
+        {"poses invalid empty past end", 1, 0, 1, 5, 0, false},
+        {"poses mesh count past end", 1, 0, 1, 3, 2, false},
+        {"poses huge first mesh", 1, 0, 1, UINT32_MAX, 1, false},
+        {"poses huge mesh count", 1, 0, 1, 1, UINT32_MAX, false},
+    };
+    for (const auto& test : cases)
+    {
+        auto object = frame.objects.front();
+        object.generation = test.generation;
+        object.poseOffset = test.poseOffset;
+        object.boneCount = test.boneCount;
+        object.firstMesh = test.firstMesh;
+        object.meshCount = test.meshCount;
+        const auto range = gameaux12::ObjectPartsRange(object, poseCount, orderedHandles);
+        Check(range.has_value() == test.accepted, test.name);
+        if (range)
+        {
+            Check(range->size() == test.meshCount && range->data() == orderedHandles + test.firstMesh, test.name);
+            for (size_t part = 0; part < range->size(); ++part)
+                Check((*range)[part] == orderedHandles[test.firstMesh + part], test.name);
+        }
+    }
+
+    auto empty = frame.objects.front();
+    empty.firstMesh = 0;
+    empty.meshCount = 0;
+    const auto noParts = gameaux12::ObjectPartsRange(empty, frame.poses.size(), {});
+    Check(noParts && noParts->empty(), "poses valid empty snapshot parts");
+    empty.meshCount = 1;
+    Check(!gameaux12::ObjectPartsRange(empty, frame.poses.size(), {}), "poses nonempty object with no parts");
+    Check(!gameaux12::ObjectPartsRange(frame.objects.front(), 0, frame.objectMeshes), "poses empty pose snapshot");
+
+    Check(frame.objects.data() == originalObjects && frame.poses.data() == originalPoses &&
+        frame.objectMeshes.data() == originalHandles &&
+        std::array{frame.session, frame.epoch, frame.registryGeneration} == identityBefore &&
+        frame.traceId == traceBefore &&
+        frame.objects.size() * sizeof(gameaux12::ObjectDraw) == objectBytes.size() &&
+        frame.poses.size() == poseCountBefore && frame.objectMeshes == handlesBefore &&
+        std::memcmp(frame.objects.data(), objectBytes.data(), objectBytes.size()) == 0 &&
+        std::memcmp(frame.poses.data(), poseBytes.data(), poseBytes.size()) == 0,
+        "poses part-range validation leaves captured inputs intact");
+    Msg("PASS poses object parts range boundaries, handle order and snapshot integrity");
     Msg("PASS poses serial oracle ids=%u,%u bones=%zu poses_hash=%016llx center=%.3f",
         frame.objects[0].id, frame.objects[1].id, frame.poses.size(),
         static_cast<unsigned long long>(gameaux12::Hash(frame.poses)), frame.objects[0].center[0]);
