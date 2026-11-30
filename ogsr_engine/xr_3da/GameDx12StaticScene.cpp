@@ -4748,17 +4748,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 ZoneValue(objectCount);
                 // Список пригодных mesh-частей зависит от снимка объекта, но не от света.
                 // Проверки bounds остаются в каждом проходе и используют frustum света.
-                m_shadowObjectRanges.resize(objectCount);
-                m_shadowObjectPackets.clear();
-                for (uint32_t i = 0; i < objectCount; ++i)
-                {
-                    const auto& object = snapshot.objects[i];
-                    const size_t first = m_shadowObjectPackets.size();
-                    for (const uint32_t handle : objectGeometry.Parts(object).value_or(std::span<const uint32_t>{}))
-                        if (const auto* mesh = objectGeometry.Resolve(handle, object); mesh && CastsSunShadow(mesh->surface))
-                            m_shadowObjectPackets.push_back({i, handle});
-                    m_shadowObjectRanges[i] = {first, m_shadowObjectPackets.size()};
-                }
+                gameaux12::PrepareShadowObjectPackets(snapshot.objects, objectGeometry, m_shadowObjectRanges, m_shadowObjectPackets);
             }
             prepared.Clear();
             prepared.shadows.resize(projectionCount);
@@ -6172,18 +6162,14 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 continue;
             }
             ++(object.skinned ? auxStats.animatedVisible : auxStats.rigidVisible);
-            bool submitted = false;
-            for (const uint32_t handle : parts)
-            {
-                const auto* mesh = objectGeometry.Resolve(handle, object);
-                if (mesh == nullptr)
-                    continue;
-                if (IsOverlay(mesh->surface) || IsBlended(mesh->surface))
-                    deferred.push_back({nullptr, mesh, &object, mesh->surface, mesh->transparency, viewDepth(object.center)});
-                else
-                    drawObjectPart(*mesh, object);
-                submitted = true;
-            }
+            const bool submitted = gameaux12::VisitObjectColorPackets(objectGeometry, object, parts,
+                [&](uint32_t, const AuxMesh& mesh, bool deferredDraw)
+                {
+                    if (deferredDraw)
+                        deferred.push_back({nullptr, &mesh, &object, mesh.surface, mesh.transparency, viewDepth(object.center)});
+                    else
+                        drawObjectPart(mesh, object);
+                });
             if (submitted)
                 ++(object.skinned ? auxStats.animatedSubmitted : auxStats.rigidSubmitted);
         }

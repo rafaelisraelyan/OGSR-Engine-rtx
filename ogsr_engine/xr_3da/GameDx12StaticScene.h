@@ -7,6 +7,7 @@
 #include "GameDx12Lighting.h"
 #include "GameDx12LocalShadowAllocator.h"
 #include "GameDx12NativeFrame.h"
+#include "GameDx12ObjectDrawPackets.h"
 #include "GameDx12AdaptiveShadowRuntime.h"
 #include "GameDx12FrameStructuredUpload.h"
 #include "GameDx12DetailShadowSnapshot.h"
@@ -347,12 +348,7 @@ private:
         bool boundsVerified = false;
     };
 
-    struct ShadowObjectPacket
-    {
-        uint32_t objectIndex;
-        uint32_t meshIndex;
-        bool operator==(const ShadowObjectPacket&) const = default;
-    };
+    using ShadowObjectPacket = gameaux12::ObjectDrawPacket;
 
     struct ShadowPreparation
     {

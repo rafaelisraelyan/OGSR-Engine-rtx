@@ -1,0 +1,499 @@
+#include <windows.h>
+#include <immintrin.h>
+#include "GameDx12AuxGeometry.h"
+#include "GameDx12DeferredPass.h"
+#include "GameDx12J2APreparation.h"
+#include "GameDx12ShadowCullMask.h"
+#ifdef OGSR_OBJECT_PACKET_MODULE
+#include "GameDx12ObjectDrawPackets.h"
+#elif defined(OGSR_OBJECT_GEOMETRY_MODULE)
+#include "GameDx12ObjectGeometry.h"
+#endif
+#include "gr/jobs/JobGroup.h"
+#include "gr/jobs/JobSystem.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <exception>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#define ZoneScopedN(...)
+#define ZoneValue(...)
+
+namespace
+{
+using Clock = std::chrono::steady_clock;
+using gameaux12::SurfaceMode;
+using gameaux12::TransparentMaterial;
+using FrustumPlane = game_shadow12::ShadowCullPlane;
+gr::jobs::JobSystem g_j2aJobs;
+
+bool EnsureJobs(std::string&)
+{
+    if (g_j2aJobs.IsInitialized())
+        return true;
+    gr::jobs::JobConfig config;
+    config.backgroundWorkers = 2;
+    config.automaticWorkers = false;
+    return g_j2aJobs.Initialize(config);
+}
+
+double Ms(Clock::time_point start)
+{
+    return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+}
+
+double ElapsedMs(Clock::time_point start) { return Ms(start); }
+void Msg(const char*, ...) {}
+
+void Check(bool condition, const char* error)
+{
+    if (!condition)
+        throw std::runtime_error(error);
+}
+
+#include "packet-culling.inc"
+}
+
+#include "packet-gr.inc"
+
+namespace
+{
+using ColorPacket = std::tuple<uint32_t, uint32_t, SurfaceMode, TransparentMaterial>;
+struct ColorPlan
+{
+    std::vector<ColorPacket> immediate, deferred;
+    uint32_t rigidVisible = 0, rigidCulled = 0, rigidSubmitted = 0;
+    uint32_t animatedVisible = 0, animatedCulled = 0, animatedSubmitted = 0;
+    bool operator==(const ColorPlan&) const = default;
+};
+
+enum class ObjectRangeState : unsigned
+{
+    Valid,
+    InvalidGeneration,
+    InvalidPoseRange,
+    InvalidMeshRange,
+};
+
+enum class MeshPartState : unsigned
+{
+    Caster,
+    ColorOnly,
+    InvalidHandle,
+    SkinMismatch,
+    InsufficientBones,
+};
+
+struct ObjectRange
+{
+    ObjectRangeState state;
+    size_t offset = 0;
+    std::vector<std::pair<uint32_t, MeshPartState>> parts;
+    bool operator==(const ObjectRange&) const = default;
+};
+
+struct GameDx12StaticScene12
+{
+    struct DrawSource12 { float center[3]{}; float radius = 0; };
+    struct ShadowCasterNode
+    {
+        float minimum[3]{-2, -2, -2}, maximum[3]{2, 2, 2};
+        uint32_t first = 0, count = 0, left = 0, right = 0;
+    };
+    struct ShadowCasterTree
+    {
+        std::vector<uint32_t> draws;
+        std::vector<ShadowCasterNode> nodes;
+        bool boundsVerified = false;
+    };
+    struct AuxMesh
+    {
+        SurfaceMode surface;
+        TransparentMaterial transparency = TransparentMaterial::None;
+        uint32_t requiredBones = 1;
+        bool skinned = false;
+    };
+    struct ShadowPipelines { std::array<int, 2> statics; };
+
+#include "packet-types.inc"
+
+    std::vector<DrawSource12> m_draws{{{-1, 0, 0}}, {{1, 0, 0}}, {{0, 0, 0}}, {{-1, 0, 0}}};
+    std::array<ShadowCasterTree, 2> m_shadowCasters;
+    std::vector<AuxMesh> m_auxMeshes{
+        {SurfaceMode::Opaque}, {SurfaceMode::Cutout}, {SurfaceMode::OverlayBlend},
+        {SurfaceMode::Cutout, TransparentMaterial::None, 2, true},
+        {SurfaceMode::Translucent, TransparentMaterial::Water}, {SurfaceMode::OverlayOpaque}};
+    ColorPlan color;
+    std::vector<ObjectRange> objectRanges;
+
+    uint64_t LevelSession() const { return 11; }
+    uint64_t LevelEpoch() const { return 22; }
+    uint64_t Generation() const { return 33; }
+    bool Fail(std::string&, const char* error) { throw std::runtime_error(error); }
+
+    ObjectRange RejectedRange(const gameaux12::ObjectDraw& object, size_t poseCount, size_t partCount) const
+    {
+        if (object.generation == 0)
+            return {ObjectRangeState::InvalidGeneration};
+        if (object.boneCount > gameaux12::kMaxBones || !gameaux12::ObjectPoseRangeValid(object, poseCount))
+            return {ObjectRangeState::InvalidPoseRange};
+        if (object.firstMesh > partCount || object.meshCount > partCount - object.firstMesh)
+            return {ObjectRangeState::InvalidMeshRange};
+        throw std::runtime_error("unexpected rejection of a valid object range");
+    }
+
+    MeshPartState ObservePart(const gameaux12::ObjectDraw& object, uint32_t handle, const AuxMesh* resolved) const
+    {
+        if (resolved)
+        {
+            Check(handle < m_auxMeshes.size() && resolved == &m_auxMeshes[handle], "resolved mesh does not borrow the input entry");
+            return gameaux12::CastsSunShadow(resolved->surface) ? MeshPartState::Caster : MeshPartState::ColorOnly;
+        }
+        if (handle >= m_auxMeshes.size())
+            return MeshPartState::InvalidHandle;
+        const auto& mesh = m_auxMeshes[handle];
+        if (mesh.skinned != object.skinned)
+            return MeshPartState::SkinMismatch;
+        if (mesh.requiredBones > object.boneCount)
+            return MeshPartState::InsufficientBones;
+        throw std::runtime_error("unexpected rejection of a compatible mesh");
+    }
+
+    GameDx12StaticScene12()
+    {
+        auto& tree = m_shadowCasters[0];
+        tree.draws = {2, 0, 1};
+        tree.nodes = {{}, {}, {}};
+        tree.nodes[0].left = 1;
+        tree.nodes[0].right = 2;
+        tree.nodes[1].count = 1;
+        tree.nodes[2].first = 1;
+        tree.nodes[2].count = 2;
+        m_shadowCasters[1].draws = {3};
+        m_shadowCasters[1].nodes = {{}};
+        m_shadowCasters[1].nodes[0].count = 1;
+    }
+
+    bool Run(const gameaux12::Frame& extras, bool seed, const char* mode)
+    {
+        const auto cullStart = Clock::now();
+        const bool cull = true;
+        const FrustumPlane planes[6] = {{1, 0, 0, 0}};
+        const FrustumPlane negative[6] = {{-1, 0, 0, 0}};
+        struct Pass
+        {
+            struct { uint32_t projection; } view;
+            const FrustumPlane* planes;
+            bool dynamic;
+        };
+        const std::array passes{Pass{{0}, planes, true}, Pass{{8}, negative, true}, Pass{{9}, negative, false}};
+        const auto passCount = static_cast<uint32_t>(std::size(passes));
+        struct { uint64_t frame = 1; } lighting;
+        struct { bool UsesParallelShadowLists() const { return true; } } recording;
+        struct {
+            bool casterPreparationRequested, casterPreparationActive = false;
+            const char* grMode = "static-serial";
+            double grParallelMs = 0, grSerialMs = 0, cull_ms = 0;
+            uint64_t grPrepJobs = 0, grPrepCompleted = 0;
+        } stats{seed};
+        std::string reason;
+#include "packet-preparation.inc"
+        Check(usePrepared && stats.casterPreparationActive == seed, "native preparation or seed fell back");
+        const bool serial = std::strcmp(mode, "serial") == 0;
+        const bool verify = std::strcmp(mode, "verify") == 0;
+        Check(std::strcmp(stats.grMode, serial ? "static-serial-packets" : verify ? "static-verify" : "static-parallel") == 0,
+            "unexpected native GR mode");
+        Check(serial ? stats.grPrepJobs == 0 : stats.grPrepJobs != 0 && stats.grPrepJobs == stats.grPrepCompleted,
+            "native GR workers did not complete");
+
+        objectRanges.clear();
+        for (const auto& object : snapshot.objects)
+        {
+#if defined(OGSR_OBJECT_PACKET_MODULE) || defined(OGSR_OBJECT_GEOMETRY_MODULE)
+            const auto parts = objectGeometry.Parts(object);
+#else
+            const auto parts = gameaux12::ObjectPartsRange(object, poseCount, snapshot.parts);
+            const auto legacyParts = objectParts(object);
+            const auto expectedParts = parts.value_or(std::span<const uint32_t>{});
+            Check(legacyParts.data() == expectedParts.data() && legacyParts.size() == expectedParts.size(),
+                "legacy object traversal uses a different part range");
+#endif
+            if (!parts)
+            {
+                objectRanges.push_back(RejectedRange(object, poseCount, snapshot.parts.size()));
+                continue;
+            }
+            Check(object.firstMesh <= snapshot.parts.size() && object.meshCount <= snapshot.parts.size() - object.firstMesh &&
+                parts->data() == snapshot.parts.data() + object.firstMesh && parts->size() == object.meshCount,
+                "object range does not borrow the exact frame part slice");
+            auto& range = objectRanges.emplace_back(ObjectRange{ObjectRangeState::Valid, object.firstMesh});
+            for (const uint32_t handle : *parts)
+            {
+#if defined(OGSR_OBJECT_PACKET_MODULE) || defined(OGSR_OBJECT_GEOMETRY_MODULE)
+                const auto* mesh = objectGeometry.Resolve(handle, object);
+#else
+                const auto* mesh = objectMesh(handle, object);
+#endif
+                range.parts.emplace_back(handle, ObservePart(object, handle, mesh));
+            }
+        }
+
+        DirectX::XMFLOAT4X4 logicalViewProjection{};
+        logicalViewProjection._14 = 1.0f;
+        const auto captureColor = [&](bool usePrepared)
+        {
+            ColorPlan auxStats;
+#include "packet-deferred.inc"
+            const auto packet = [&](const AuxMesh& mesh, const gameaux12::ObjectDraw& object)
+            {
+                return ColorPacket{object.id, static_cast<uint32_t>(&mesh - m_auxMeshes.data()),
+                    mesh.surface, mesh.transparency};
+            };
+            const auto drawObjectPart = [&](const AuxMesh& mesh, const gameaux12::ObjectDraw& object)
+            {
+                auxStats.immediate.push_back(packet(mesh, object));
+            };
+#include "packet-color.inc"
+            gameaux12::SortDeferredDraws(deferred, true);
+            for (const auto& entry : deferred)
+                auxStats.deferred.push_back(packet(*entry.mesh, *entry.object));
+            return auxStats;
+        };
+        color = captureColor(true);
+        Check(color == captureColor(false), "prepared and legacy color traversal differ");
+        return true;
+    }
+};
+
+#include "packet-clear.inc"
+
+gameaux12::Frame MakeFrame(const GameDx12StaticScene12& scene)
+{
+    gameaux12::Frame frame;
+    frame.session = scene.LevelSession();
+    frame.epoch = scene.LevelEpoch();
+    frame.registryGeneration = scene.Generation();
+    frame.traceId = 101;
+    frame.poses.resize(3);
+    for (size_t i = 0; i < frame.poses.size(); ++i)
+        DirectX::XMStoreFloat4x4(&frame.poses[i], DirectX::XMMatrixTranslation(static_cast<float>(i), 0, 0));
+    frame.objectMeshes = {1, 0, 1, 2, 99, 3, 3, 0, 0, 99, 3, 4, 5, 0, 3};
+    const auto append = [&](uint32_t first, uint32_t count, float x, bool skinned = false)
+    {
+        auto& object = frame.objects.emplace_back();
+        object.id = static_cast<uint16_t>(100 + frame.objects.size());
+        object.generation = 1;
+        object.poseOffset = skinned ? 1u : 0u;
+        object.boneCount = skinned ? 2u : 1u;
+        object.skinned = skinned;
+        object.firstMesh = first;
+        object.meshCount = count;
+        object.center[0] = x;
+        DirectX::XMStoreFloat4x4(&object.world, DirectX::XMMatrixTranslation(x, 0, 0));
+    };
+    append(0, 6, 1);
+    append(6, 2, -1, true);
+    append(8, 1, 1);
+    frame.objects.back().generation = 0;
+    append(9, 2, 1);
+    append(11, 2, 0);
+    append(13, 1, -1);
+    append(14, 1, 2, true);
+    append(15, 0, 1);
+    append(16, 0, 1);
+    append(14, 1, 1, true);
+    frame.objects.back().poseOffset = 2;
+    return frame;
+}
+
+struct CapturedPlan
+{
+    GameDx12StaticScene12::FramePreparation frame;
+    ColorPlan color;
+    std::vector<ObjectRange> objectRanges;
+    std::vector<std::pair<size_t, size_t>> seedRanges;
+    std::vector<GameDx12StaticScene12::ShadowObjectPacket> seedPackets;
+    bool operator==(const CapturedPlan&) const = default;
+};
+
+CapturedPlan CapturePlan(GameDx12StaticScene12& scene, const gameaux12::Frame& frame, const char* mode)
+{
+    const auto identities = std::tuple{frame.session, frame.epoch, frame.registryGeneration, frame.traceId};
+    const auto objects = std::as_bytes(std::span(frame.objects));
+    const auto parts = std::as_bytes(std::span(frame.objectMeshes));
+    const auto poses = std::as_bytes(std::span(frame.poses));
+    const std::vector objectBytes(objects.begin(), objects.end());
+    const std::vector partBytes(parts.begin(), parts.end());
+    const std::vector poseBytes(poses.begin(), poses.end());
+    const auto unchanged = [](auto current, auto saved, const auto& bytes)
+    {
+        return current.data() == saved.data() && current.size() == bytes.size() &&
+            std::memcmp(current.data(), bytes.data(), bytes.size()) == 0;
+    };
+    const auto checkInputs = [&]
+    {
+        Check(std::tuple{frame.session, frame.epoch, frame.registryGeneration, frame.traceId} == identities &&
+            unchanged(std::as_bytes(std::span(frame.objects)), objects, objectBytes) &&
+            unchanged(std::as_bytes(std::span(frame.objectMeshes)), parts, partBytes) &&
+            unchanged(std::as_bytes(std::span(frame.poses)), poses, poseBytes) && frame.details.empty(), "snapshot mutated");
+    };
+
+    Check(scene.Run(frame, true, mode), "native seed preparation");
+    checkInputs();
+    const CapturedPlan result{scene.m_preparedFrame, scene.color, scene.objectRanges,
+        scene.m_shadowObjectRanges, scene.m_shadowObjectPackets};
+    Check(scene.Run(frame, false, mode), "native per-view preparation");
+    checkInputs();
+    Check(scene.m_preparedFrame == result.frame && scene.color == result.color && scene.objectRanges == result.objectRanges,
+        "seed and per-view packets differ");
+    return result;
+}
+
+void PrintPackets(const char* scenario, const CapturedPlan& plan)
+{
+    constexpr std::array rangeNames{"valid", "invalid-generation", "invalid-pose-range", "invalid-mesh-range"};
+    constexpr std::array partNames{"caster", "color-only", "invalid-handle", "skin-mismatch", "insufficient-bones"};
+    std::printf("scenario %s\n", scenario);
+    for (size_t index = 0; index < plan.objectRanges.size(); ++index)
+    {
+        const auto& range = plan.objectRanges[index];
+        std::printf("parts %zu %s %zu %zu\n", index, rangeNames[static_cast<size_t>(range.state)], range.offset, range.parts.size());
+        for (const auto& [handle, state] : range.parts)
+            std::printf("part %zu %u %s\n", index, handle, partNames[static_cast<size_t>(state)]);
+    }
+    for (size_t index = 0; index < plan.seedRanges.size(); ++index)
+    {
+        const auto [first, last] = plan.seedRanges[index];
+        std::printf("seed range %zu %zu %zu\n", index, first, last);
+    }
+    for (const auto& packet : plan.seedPackets)
+        std::printf("seed object %u %u\n", packet.objectIndex, packet.meshIndex);
+    const auto& frame = plan.frame;
+    const auto& color = plan.color;
+    for (const uint8_t visible : frame.statics)
+        std::printf("static %u\n", static_cast<unsigned>(visible));
+    for (const uint8_t visible : frame.objects)
+        std::printf("object %u\n", static_cast<unsigned>(visible));
+    for (size_t view = 0; view < frame.shadows.size(); ++view)
+    {
+        for (size_t layout = 0; layout < frame.shadows[view].statics.size(); ++layout)
+            for (const auto index : frame.shadows[view].statics[layout])
+                std::printf("shadow static %zu %zu %u\n", view, layout, index);
+        for (const auto& packet : frame.shadows[view].objects)
+            std::printf("shadow object %zu %u %u\n", view, packet.objectIndex, packet.meshIndex);
+    }
+    const auto writeColor = [](const char* pass, const auto& packets)
+    {
+        for (const auto& [id, mesh, surface, transparency] : packets)
+            std::printf("color %s %u %u %u %u\n", pass, id, mesh,
+                static_cast<unsigned>(surface), static_cast<unsigned>(transparency));
+    };
+    writeColor("immediate", color.immediate);
+    writeColor("deferred", color.deferred);
+    std::printf("color stats %u %u %u %u %u %u\n", color.rigidVisible, color.rigidCulled,
+        color.rigidSubmitted, color.animatedVisible, color.animatedCulled, color.animatedSubmitted);
+}
+}
+
+int main(int argc, char** argv)
+{
+    try
+    {
+        Check(argc == 2 && _putenv_s("OGSR_DX12_GAME_GR", argv[1]) == 0 &&
+            _putenv_s("OGSR_DX12_GAME_GR_GRAIN", "32") == 0, "configure fixture GR");
+        GameDx12StaticScene12 scene;
+        const auto frame = MakeFrame(scene);
+        const auto actual = CapturePlan(scene, frame, argv[1]);
+        using Range = ObjectRangeState;
+        using Part = MeshPartState;
+        const std::vector<ObjectRange> expectedRanges{
+            {Range::Valid, 0, {{1, Part::Caster}, {0, Part::Caster}, {1, Part::Caster},
+                {2, Part::ColorOnly}, {99, Part::InvalidHandle}, {3, Part::SkinMismatch}}},
+            {Range::Valid, 6, {{3, Part::Caster}, {0, Part::SkinMismatch}}},
+            {Range::InvalidGeneration},
+            {Range::Valid, 9, {{99, Part::InvalidHandle}, {3, Part::SkinMismatch}}},
+            {Range::Valid, 11, {{4, Part::ColorOnly}, {5, Part::ColorOnly}}},
+            {Range::Valid, 13, {{0, Part::Caster}}},
+            {Range::Valid, 14, {{3, Part::Caster}}},
+            {Range::Valid, 15},
+            {Range::InvalidMeshRange},
+            {Range::InvalidPoseRange},
+        };
+        const std::vector<std::pair<size_t, size_t>> expectedSeedRanges{
+            {0, 3}, {3, 4}, {4, 4}, {4, 4}, {4, 4}, {4, 5}, {5, 6}, {6, 6}, {6, 6}, {6, 6}};
+        const std::vector<GameDx12StaticScene12::ShadowObjectPacket> expectedSeedPackets{
+            {0, 1}, {0, 0}, {0, 1}, {1, 3}, {5, 0}, {6, 3}};
+        Check(actual.objectRanges == expectedRanges, "object ranges or mesh rejection reasons differ");
+        Check(actual.seedRanges == expectedSeedRanges && actual.seedPackets == expectedSeedPackets,
+            "shadow seed ranges, membership or order");
+
+        GameDx12StaticScene12::FramePreparation expected;
+        expected.statics = {0, 1, 1, 0};
+        expected.objects = {1, 0, 1, 1, 1, 0, 1, 1, 1, 1};
+        expected.shadows.resize(10);
+        expected.shadows[0].statics[0] = {2, 1};
+        expected.shadows[0].objects = {{0, 1}, {0, 0}, {0, 1}, {6, 3}};
+        expected.shadows[8].statics[0] = expected.shadows[9].statics[0] = {2, 0};
+        expected.shadows[8].statics[1] = expected.shadows[9].statics[1] = {3};
+        expected.shadows[8].objects = {{1, 3}, {5, 0}};
+        Check(actual.frame == expected, "shadow packet membership or order");
+        auto swapped = actual.frame;
+        std::swap(swapped.shadows[0].objects[0], swapped.shadows[0].objects[1]);
+        Check(!(swapped == expected), "oracle missed reordered shadow packet");
+
+        const ColorPlan expectedColor{
+            {{101, 1, SurfaceMode::Cutout, {}}, {101, 0, SurfaceMode::Opaque, {}},
+                {101, 1, SurfaceMode::Cutout, {}}, {107, 3, SurfaceMode::Cutout, {}}},
+            {{105, 5, SurfaceMode::OverlayOpaque, {}}, {101, 2, SurfaceMode::OverlayBlend, {}},
+                {105, 4, SurfaceMode::Translucent, TransparentMaterial::Water}},
+            3, 1, 2, 1, 1, 1};
+        Check(actual.color == expectedColor, "color packet visibility, membership, classification or order");
+        PrintPackets("compatible-bones", actual);
+
+        // Тот же skinned mesh и диапазон частей. Меняется только число костей объекта.
+        auto insufficientBones = frame;
+        insufficientBones.objects[6].boneCount = 1;
+        auto expectedNegative = actual;
+        expectedNegative.objectRanges[6].parts[0].second = Part::InsufficientBones;
+        for (size_t index = 6; index < expectedNegative.seedRanges.size(); ++index)
+            expectedNegative.seedRanges[index] = {5, 5};
+        expectedNegative.seedPackets.pop_back();
+        expectedNegative.frame.shadows[0].objects.pop_back();
+        expectedNegative.color.immediate.pop_back();
+        --expectedNegative.color.animatedSubmitted;
+        const auto negative = CapturePlan(scene, insufficientBones, argv[1]);
+        Check(negative == expectedNegative, "same-skin mesh with insufficient bones changed unrelated decisions");
+        PrintPackets("insufficient-bones", negative);
+
+        for (auto field : {&gameaux12::Frame::session, &gameaux12::Frame::epoch, &gameaux12::Frame::registryGeneration})
+        {
+            auto stale = frame;
+            ++(stale.*field);
+            Check(scene.Run(stale, true, argv[1]), "native stale preparation");
+            Check(scene.m_preparedFrame.objects.empty() && scene.color == ColorPlan{} &&
+                scene.objectRanges.empty() && scene.m_shadowObjectRanges.empty() && scene.m_shadowObjectPackets.empty(),
+                "stale object snapshot");
+            for (const auto& view : scene.m_preparedFrame.shadows)
+                Check(view.objects.empty(), "stale snapshot produced caster packets");
+        }
+        g_j2aJobs.Shutdown();
+        std::puts("PASS native object color and shadow packet parity");
+        return 0;
+    }
+    catch (const std::exception& error)
+    {
+        std::fprintf(stderr, "FAIL: %s\n", error.what());
+        return 1;
+    }
+}
