@@ -25,7 +25,8 @@ constexpr uint32_t captureFrames = 30;
 constexpr uint32_t captureMaxWidth = 1920;
 constexpr uint32_t captureMaxHeight = 1080;
 constexpr uint32_t captureSceneStart = 120;
-constexpr uint32_t frameTimingQueries = 7;
+constexpr uint32_t particleTimingFirst = 7;
+constexpr uint32_t frameTimingQueries = particleTimingFirst + 4;
 constexpr uint32_t shadowPhaseCount = static_cast<uint32_t>(GameDx12NativeFrame12::ShadowPhase::Count);
 constexpr uint32_t shadowPhaseQueries = 2 * shadowPhaseCount;
 constexpr uint32_t maxShadowTimingViews = UINT32_MAX / (2 + shadowPhaseQueries);
@@ -450,6 +451,8 @@ HRESULT GameDx12NativeFrame12::Begin(HWND window, const Owner& owner, Recording&
     m_lastGpuTiming.csmMilliseconds = m_lastGpuTiming.localMilliseconds = 0;
     m_lastGpuTiming.opaqueMilliseconds = m_lastGpuTiming.waterMilliseconds = 0;
     m_lastGpuTiming.waterMeasured = false;
+    m_lastGpuTiming.particleMask = 0;
+    m_lastGpuTiming.particleMilliseconds.fill(0);
     m_lastGpuTiming.localPhaseMilliseconds.fill(0);
     m_lastGpuTiming.localPhasesMeasured = false;
     m_cpuTiming = {};
@@ -512,6 +515,15 @@ HRESULT GameDx12NativeFrame12::Begin(HWND window, const Owner& owner, Recording&
                 {
                     m_lastGpuTiming.waterMilliseconds = tickMs * static_cast<double>(ticks[6] - ticks[5]);
                     m_lastGpuTiming.waterMeasured = true;
+                }
+                for (uint32_t pass = 0; pass < 2; ++pass)
+                {
+                    const uint32_t first = particleTimingFirst + pass * 2;
+                    if ((slot.timingParticleMask & (1u << pass)) && ticks[first + 1] >= ticks[first])
+                    {
+                        m_lastGpuTiming.particleMask |= 1u << pass;
+                        m_lastGpuTiming.particleMilliseconds[pass] = tickMs * static_cast<double>(ticks[first + 1] - ticks[first]);
+                    }
                 }
                 uint64_t firstShadow = UINT64_MAX, lastShadow = 0;
                 for (size_t view = 0; view < slot.timingViews.size(); ++view)
@@ -609,6 +621,7 @@ HRESULT GameDx12NativeFrame12::Begin(HWND window, const Owner& owner, Recording&
 
     m_timingScene = m_timingOpaque = false;
     m_waterSections = 0;
+    m_particleTiming = 0;
     if (slot.timingQueries)
         slot.list->EndQuery(slot.timingQueries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0);
 
@@ -1042,9 +1055,39 @@ void GameDx12NativeFrame12::Recording::EndWater() const noexcept
         list->EndQuery(frame->m_slots[slot].timingQueries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 6);
 }
 
+void GameDx12NativeFrame12::Recording::StampParticles(bool cutout, bool end) const noexcept
+{
+    if (!frame || !list || slot != frame->m_slot || frame->m_activeList != list)
+        return;
+    auto& queries = frame->m_slots[slot].timingQueries;
+    if (!queries)
+        return;
+    const uint32_t pass = cutout ? 0u : 1u;
+    list->EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, particleTimingFirst + pass * 2 + end);
+    if (end)
+        frame->m_particleTiming |= 1u << pass;
+}
+
+bool GameDx12NativeFrame12::Recording::StageParticleUploads(ParticleUploadBatch uploads) const noexcept
+{
+    if (!frame || !frame->m_recording || frame->m_unknown || frame->m_slot != slot ||
+        frame->m_activeList != list || !uploads.owner || !uploads.finish || frame->m_pendingParticleUploads.finish)
+        return false;
+    frame->m_pendingParticleUploads = uploads;
+    return true;
+}
+
+void GameDx12NativeFrame12::CompleteParticleUploads(ParticleUploadOutcome outcome) noexcept
+{
+    const auto uploads = std::exchange(m_pendingParticleUploads, {});
+    if (uploads.finish)
+        uploads.finish(uploads.owner, outcome);
+}
+
 HRESULT GameDx12NativeFrame12::Cancel() noexcept
 {
     const auto close = CloseRecording();
+    CompleteParticleUploads(FAILED(close) ? ParticleUploadOutcome::Unknown : ParticleUploadOutcome::Cancelled);
     for (auto& entry : m_pendingShadowContent)
         if (auto* cache = std::exchange(entry, nullptr))
             cache->CancelUnsubmitted();
@@ -1225,6 +1268,9 @@ HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame)
         resolve(query, m_timingScene ? (m_timingOpaque ? 5u : 4u) : 2u);
         if (m_waterSections == 1)
             resolve(5, 2);
+        for (uint32_t pass = 0; pass < 2; ++pass)
+            if (m_particleTiming & (1u << pass))
+                resolve(particleTimingFirst + pass * 2, 2);
         const auto views = static_cast<uint32_t>(slot.timingViews.size());
         if (views != 0)
             m_activeList->ResolveQueryData(slot.shadowQueries.Get(), D3D12_QUERY_TYPE_TIMESTAMP,
@@ -1296,6 +1342,7 @@ HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame)
     m_cpuTiming.closeMs += ms(closing, now());
     if (FAILED(close))
     {
+        CompleteParticleUploads(ParticleUploadOutcome::Unknown);
         Cancel();
         return close;
     }
@@ -1332,6 +1379,7 @@ HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame)
     const auto quarantineCaches = [&] { for (auto* cache : caches) if (cache) cache->Quarantine(); };
     if (FAILED(signal))
     {
+        CompleteParticleUploads(ParticleUploadOutcome::Unknown);
         if (descriptors)
             descriptors->Quarantine();
         quarantineCaches();
@@ -1339,6 +1387,7 @@ HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame)
         return signal;
     }
     owner.fenceValue = slot.fence = value;
+    CompleteParticleUploads(ParticleUploadOutcome::Submitted);
     if (descriptors)
     {
         const auto commit = descriptors->CommitSubmitted(owner.fence, value);
@@ -1431,6 +1480,7 @@ HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame)
             slot.timingScene = m_timingScene;
             slot.timingOpaque = m_timingOpaque;
             slot.timingWater = m_waterSections == 1;
+            slot.timingParticleMask = m_particleTiming;
         }
         if (captured)
         {
@@ -1466,6 +1516,7 @@ void GameDx12NativeFrame12::Release() noexcept
 
 void GameDx12NativeFrame12::Quarantine() noexcept
 {
+    CompleteParticleUploads(ParticleUploadOutcome::Unknown);
     if (auto* descriptors = std::exchange(m_pendingShadowDescriptors, nullptr))
         descriptors->Quarantine();
     for (auto& entry : m_pendingShadowContent)

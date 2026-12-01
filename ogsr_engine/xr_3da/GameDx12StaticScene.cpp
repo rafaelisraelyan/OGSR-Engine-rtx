@@ -4121,7 +4121,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     const SceneFrameView& scene,
     FrameStats12& stats, AuxStats& auxStats, std::string& reason)
 {
-    const auto& [logicalViewProjection, cameraPosition, extras, sun, lighting, water] = scene;
+    const auto& [logicalViewProjection, cameraPosition, extras, sun, lighting, water, particles] = scene;
     auto* list = recording.list;
     const uint32_t frameSlot = recording.slot;
     stats = FrameStats12{};
@@ -4142,6 +4142,13 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         !std::isfinite(cameraPosition[2]))
         return Fail(reason, "static scene camera is not finite");
 
+    gameparticle12::RenderFrame particleFrame;
+    if (particles)
+    {
+        if (particles->inventory.frame != lighting.frame ||
+            FAILED(PrepareParticles(recording, adapter, *particles, kMaxTextures, kStagingBytes, particleFrame)))
+            return Fail(reason, "particle frame preparation failed");
+    }
     const auto cullStart = Clock::now();
     SceneFrameConstants constants{};
     std::vector<LocalLightGpu> localLights;
@@ -4426,7 +4433,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     const bool waterView = gamewater12::IsWaterViewMode(viewMode) || viewMode == 19u;
     const bool waterReady = water.valid && (viewMode == 0 || waterView) && gameaux12::TransparencyEnabled() &&
         recording.opaqueColor != nullptr && normalTexture != m_textureKeys.end() &&
-        m_textures[normalTexture->second].image != nullptr;
+        normalTexture->second < m_textures.size() && m_textures[normalTexture->second].image != nullptr;
     if (waterReady)
     {
         using namespace DirectX;
@@ -5760,9 +5767,9 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         solarOptions.y == UINT32_MAX ? recording.height / 2 : solarOptions.y
     };
     const uint32_t disabledSolarPixel[] = {UINT32_MAX, UINT32_MAX};
+    D3D12_GPU_VIRTUAL_ADDRESS probeAddress = 0;
     if (m_solarProbePipeline)
     {
-        D3D12_GPU_VIRTUAL_ADDRESS probeAddress = 0;
         if (FAILED(recording.BeginSolarProbe(sun.solarProbe, probeAddress)))
             return Fail(reason, "native solar probe buffer preparation failed");
         list->SetGraphicsRootUnorderedAccessView(kSolarProbeBufferRoot, probeAddress);
@@ -5942,6 +5949,29 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             std::memcpy(transformDestination + next * sizeof(gpuInstance), &gpuInstance, sizeof(gpuInstance));
         });
 
+    const auto particleRecordStart = particles ? Clock::now() : Clock::time_point{};
+    uint32_t particleDraws = 0;
+    if (particles)
+    {
+        recording.StampParticles(true, false);
+        particleDraws = m_particleRenderer.Record(*list, particleFrame, true, *textureHeap,
+            m_textureDescriptorSize, &logicalViewProjection._11, threshold);
+        if (particleDraws)
+        {
+            recording.StampParticles(true, true);
+            bindColorFrame(list);
+            list->SetGraphicsRootDescriptorTable(6, shadowSrv);
+            list->SetGraphicsRootDescriptorTable(kLocalShadowSrvRoot, adaptiveBinding.pageCount ? adaptiveBinding.table : localShadowSrv);
+            boundPipeline = nullptr;
+            worldIdentity = false;
+            if (m_solarProbePipeline)
+            {
+                list->SetGraphicsRootUnorderedAccessView(kSolarProbeBufferRoot, probeAddress);
+                list->SetGraphicsRoot32BitConstants(kSolarProbePixelRoot, 2, disabledSolarPixel, 0);
+            }
+        }
+    }
+    double particleRecordMs = particles ? Ms(particleRecordStart) : 0.0;
     recording.StampOpaqueEnd();
     if (sun.solarProbe)
     {
@@ -6055,6 +6085,32 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     if (!drewPuddlePass)
         drawPuddles();
     endWater();
+    if (particles)
+    {
+        const auto start = Clock::now();
+        recording.StampParticles(false, false);
+        const auto transparentDraws = m_particleRenderer.Record(*list, particleFrame, false, *textureHeap,
+            m_textureDescriptorSize, &logicalViewProjection._11, threshold);
+        if (transparentDraws)
+            recording.StampParticles(false, true);
+        particleDraws += transparentDraws;
+        particleRecordMs += Ms(start);
+        uint32_t eligible = 0;
+        for (const auto& batch : particleFrame.plan.batches)
+            eligible += batch.indexCount / 6;
+        stats.draws += particleDraws;
+        stats.particleDraws = particleDraws;
+        stats.particleQuads = eligible;
+        if (lighting.frame % 120 == 0 || particles->counts.budget || particles->counts.truncatedQuads)
+            Msg("ph_dx12_particles: frame=%llu source_quads=%llu truncated=%llu budget=%u captured=%zu "
+                "eligible=%u unresolved=%u emitters=%zu batches=%zu recorded_draws=%u capture_ms=%.4f prepare_ms=%.4f record_ms=%.4f",
+                static_cast<unsigned long long>(lighting.frame),
+                static_cast<unsigned long long>(particles->counts.sourceQuads),
+                static_cast<unsigned long long>(particles->counts.truncatedQuads), particles->counts.budget,
+                particles->geometry.indices.size() / 6, eligible, particleFrame.plan.unresolvedQuads,
+                particles->keys.size(), particleFrame.plan.batches.size(), particleDraws,
+                particles->captureMs, particles->prepareMs, particleRecordMs);
+    }
     stats.record_ms = Ms(recordStart);
     stats.sceneCpuMs = (std::max)(0.0, stats.record_ms - shadowRecordMs - stats.waterCpuMs);
     if (inspectFrame)
@@ -6133,6 +6189,9 @@ void GameDx12StaticScene12::OnDeviceReset(uint64_t nextEpoch)
 
 void GameDx12StaticScene12::ReleaseGpu()
 {
+    m_particleRenderer.Reset();
+    m_particleTransfers = {};
+    m_particleResidentBytes = 0;
     m_draws.clear();
     m_shadowCasters = {};
     for (auto& pool : m_vertexPools)
@@ -6194,6 +6253,8 @@ void GameDx12StaticScene12::ReleaseGpu()
 
 void GameDx12StaticScene12::QuarantineGpu() noexcept
 {
+    m_particleRenderer.Quarantine();
+    m_particleTransfers = {};
     m_quarantined = true;
     m_loaded = false;
     // Ресурсы не освобождаются: их последнее использование не подтверждено.

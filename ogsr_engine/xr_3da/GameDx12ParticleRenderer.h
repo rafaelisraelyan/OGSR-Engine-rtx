@@ -1,0 +1,97 @@
+#pragma once
+
+#include "GameDx12FrameStructuredUpload.h"
+#include "GameDx12ParticleMaterials.h"
+
+#include <d3dcompiler.h>
+
+namespace gameparticle12
+{
+enum class Residency : uint8_t { Missing, Unsupported, Pending, Ready, Failed };
+
+struct TextureBinding
+{
+    Residency state = Residency::Missing;
+    uint32_t descriptor = 0;
+    uint64_t version = 0;
+    DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+    bool operator==(const TextureBinding&) const = default;
+};
+
+struct MaterialKey
+{
+    std::string shader, image;
+    uint32_t blend = UINT32_MAX, priority = 0;
+    Cull cull = Cull::None;
+    bool clamp = false, strict = false;
+    bool operator==(const MaterialKey&) const = default;
+};
+
+struct MaterialStamp
+{
+    uint64_t session = 0, epoch = 0, registry = 0, material = 0, texture = 0;
+    bool operator==(const MaterialStamp&) const = default;
+};
+
+struct RenderInput
+{
+    Prepared geometry;
+    MaterialInventory inventory;
+    std::vector<MaterialKey> keys;
+    CaptureCounts counts;
+    double captureMs = 0, prepareMs = 0;
+};
+
+struct ResolvedMaterial
+{
+    MaterialStamp stamp;
+    TextureBinding texture;
+    Cull cull = Cull::None;
+    bool clamp = false;
+};
+
+struct RenderFrame
+{
+    DrawPlan plan;
+    std::vector<ResolvedMaterial> materials;
+    D3D12_VERTEX_BUFFER_VIEW vertices{};
+    D3D12_INDEX_BUFFER_VIEW indices{};
+    uint32_t slot = UINT32_MAX;
+};
+
+// Буферы слота доступны после NativeFrame::Begin и удерживаются до его fence.
+class Renderer
+{
+public:
+    static constexpr uint32_t SlotCount = 2;
+    HRESULT Prepare(ID3D12Device& device, uint32_t slot, uint64_t registry,
+        const RenderInput& source, std::span<const TextureBinding> textures, RenderFrame& frame);
+    uint32_t Record(ID3D12GraphicsCommandList& list, const RenderFrame& frame, bool cutout,
+        ID3D12DescriptorHeap& heap, uint32_t descriptorSize, const float* viewProjection,
+        float alphaTest) const noexcept;
+    void Reset() noexcept;
+    void Quarantine() noexcept;
+    uint64_t GeometryCapacity(uint32_t slot) const noexcept;
+
+    static D3D12_RENDER_TARGET_BLEND_DESC BlendDescription(uint32_t mode) noexcept;
+    HRESULT Initialize(ID3D12Device& device, DXGI_FORMAT color, DXGI_FORMAT depth);
+
+private:
+    struct Slot
+    {
+        game_shadow12::FrameStructuredUpload vertices, indices;
+        uint64_t frame = UINT64_MAX;
+    };
+    struct MaterialRecord
+    {
+        MaterialKey key;
+        TextureBinding texture;
+    };
+    std::array<Slot, SlotCount> slots_;
+    std::vector<MaterialRecord> materials_;
+    uint64_t registry_ = 0;
+    DXGI_FORMAT color_ = DXGI_FORMAT_UNKNOWN, depth_ = DXGI_FORMAT_UNKNOWN;
+    Microsoft::WRL::ComPtr<ID3D12RootSignature> root_;
+    std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>, 18> states_;
+};
+}

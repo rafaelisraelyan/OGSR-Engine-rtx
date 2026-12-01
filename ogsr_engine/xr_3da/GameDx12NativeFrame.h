@@ -27,6 +27,12 @@ public:
     static constexpr uint32_t kShadowListCount = game_shadow12::MaxViews;
 
     enum class ShadowPhase : uint32_t { Static, Copy, Dynamic, Count };
+    enum class ParticleUploadOutcome : uint8_t { Cancelled, Submitted, Unknown };
+    struct ParticleUploadBatch
+    {
+        void* owner = nullptr;
+        void (*finish)(void*, ParticleUploadOutcome) noexcept = nullptr;
+    };
 
     struct SolarProbeSettings
     {
@@ -87,6 +93,7 @@ public:
             game_shadow12::ShadowPageResources& pages, game_shadow12::ShadowAddressPlan& addresses,
             game_shadow12::ShadowDescriptors::Binding& binding) const;
         HRESULT StageShadowContentCache(game_shadow12::ShadowContentCache& cache, uint64_t submitFence) const noexcept;
+        bool StageParticleUploads(ParticleUploadBatch uploads) const noexcept;
         bool UsesShadowLists() const noexcept;
         bool UsesParallelShadowLists() const noexcept;
         HRESULT OpenShadowList(uint32_t index, ID3D12GraphicsCommandList*& result) const noexcept;
@@ -99,6 +106,7 @@ public:
             ShadowPhase phase, bool end) const noexcept;
         void StampSceneStart() const noexcept;
         void StampOpaqueEnd() const noexcept;
+        void StampParticles(bool cutout, bool end) const noexcept;
         HRESULT BeginSolarProbe(bool capture, D3D12_GPU_VIRTUAL_ADDRESS& address) const noexcept;
         void EndSolarProbe(const SolarProbeFrame& identity) const noexcept;
 
@@ -150,6 +158,8 @@ public:
         double csmMilliseconds = 0, localMilliseconds = 0, opaqueMilliseconds = 0, waterMilliseconds = 0;
         std::array<double, static_cast<size_t>(ShadowPhase::Count)> localPhaseMilliseconds{};
         bool waterMeasured = false;
+        uint32_t particleMask = 0;
+        std::array<double, 2> particleMilliseconds{};
         bool localPhasesMeasured = false;
         struct View { uint32_t projection; double milliseconds; };
         std::vector<View> views;
@@ -191,6 +201,8 @@ private:
     HRESULT CloseRecording() noexcept;
     game_shadow12::ShadowDescriptors* m_pendingShadowDescriptors = nullptr;
     std::array<game_shadow12::ShadowContentCache*, 2> m_pendingShadowContent{};
+    ParticleUploadBatch m_pendingParticleUploads{};
+    void CompleteParticleUploads(ParticleUploadOutcome outcome) noexcept;
     ID3D12Fence* m_recordingFence = nullptr;
 
     template <typename T> using Ptr = Microsoft::WRL::ComPtr<T>;
@@ -226,6 +238,7 @@ private:
         uint64_t fence = 0;
         uint64_t timingPresent = 0;
         bool timingScene = false, timingOpaque = false, timingWater = false;
+        uint32_t timingParticleMask = 0;
     };
 
     HRESULT PrepareShadowTiming(ID3D12Device& device, Slot& slot, uint32_t views) const noexcept;
@@ -263,6 +276,7 @@ private:
     std::vector<ID3D12CommandList*> m_submitLists;
     bool m_timingScene = false, m_timingOpaque = false;
     uint32_t m_waterSections = 0;
+    uint32_t m_particleTiming = 0;
     bool m_separateShadowLists = false;
     bool m_parallelShadowLists = false;
     bool m_recording = false;

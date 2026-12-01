@@ -1,0 +1,199 @@
+#include "stdafx.h"
+#include "GameDx12ParticlePreparation.h"
+#include "GameDx12ParticleCapture.h"
+#include "GameDx12J2ABatch.h"
+#include "GameDx12J2APreparation.h"
+#include "IGame_Persistent.h"
+#include "PS_instance.h"
+#include "../Include/xrRender/RenderVisual.h"
+
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <limits>
+
+std::optional<gameparticle12::RenderInput> CaptureNativeParticles(uint64_t session, uint64_t epoch,
+    uint64_t frame, bool render, bool diagnostics)
+{
+    if (!g_pGamePersistent || (!render && !diagnostics))
+        return std::nullopt;
+    try
+    {
+        using namespace gameparticle12;
+        const auto captureStart = std::chrono::steady_clock::now();
+        Snapshot snapshot;
+        snapshot.session = session;
+        snapshot.epoch = epoch;
+        snapshot.frame = frame;
+        {
+            std::vector<IRenderVisual*> roots;
+            roots.reserve((std::min)(static_cast<size_t>(MaxVisuals), g_pGamePersistent->ps_active.size()));
+            for (auto* instance : g_pGamePersistent->ps_active)
+            {
+                if (roots.size() >= MaxVisuals) { ++snapshot.counts.budget; break; }
+                if (!instance || instance->Locked() || !instance->renderable.visual ||
+                    instance->renderable_Invisible() || instance->renderable_HUD() ||
+                    g_pGamePersistent->ps_destroy.find(instance) != g_pGamePersistent->ps_destroy.end())
+                    continue;
+                roots.push_back(instance->renderable.visual);
+            }
+            PS::CaptureNativeParticleRoots(roots, snapshot);
+        }
+        const auto prepareStart = std::chrono::steady_clock::now();
+        if (!ValidLayout(snapshot))
+        {
+            Msg("ph_dx12_particles: state=rejected reason=invalid_snapshot");
+            return std::nullopt;
+        }
+        std::vector<uint8_t> valid(snapshot.quads.size(), 255u);
+        const uint32_t count = static_cast<uint32_t>(valid.size());
+        const char* requested = std::getenv("OGSR_DX12_GAME_GR");
+        const bool verify = requested && std::strcmp(requested, "verify") == 0;
+        const bool parallel = verify || (requested && std::strcmp(requested, "parallel") == 0);
+        GameDx12GRRangeStats12 gr{};
+        std::string reason;
+        if (parallel && count)
+        {
+            const auto classify = [&](uint32_t first, uint32_t last, uint32_t)
+            {
+                ClassifyRange(snapshot.quads, valid, first, last);
+            };
+            if (!GameDx12GR_RunRanges(count, 256, classify, gr, reason))
+            {
+                Msg("ph_dx12_particles: state=rejected reason=gr_failure detail='%s'", reason.c_str());
+                return std::nullopt;
+            }
+        }
+        else
+            ClassifyRange(snapshot.quads, valid, 0, count);
+        Prepared prepared;
+        if (!BuildPackets(snapshot, session, epoch, valid, prepared))
+        {
+            Msg("ph_dx12_particles: state=rejected reason=packet_validation");
+            return std::nullopt;
+        }
+        if (verify)
+        {
+            std::vector<uint8_t> serial(count);
+            ClassifyRange(snapshot.quads, serial, 0, count);
+            Prepared reference;
+            if (serial != valid || !BuildPackets(snapshot, session, epoch, serial, reference) ||
+                !(reference == prepared))
+            {
+                Msg("ph_dx12_particles: state=rejected reason=gr_verify_mismatch");
+                return std::nullopt;
+            }
+        }
+        const auto& c = snapshot.counts;
+        if (diagnostics) Msg("ph_dx12_particles: state=captured_only session=%llu epoch=%llu frame=%llu active=%u "
+            "roots=%u visited=%u duplicate=%u hud=%u empty=%u unsupported=%u invalid=%u budget=%u "
+            "source_quads=%llu truncated_quads=%llu copied_quads=%u invalid_quads=%u emitters=%u "
+            "packets=%u vertices=%u indices=%u gr=%s gr_submitted=%llu gr_completed=%llu",
+            static_cast<unsigned long long>(session), static_cast<unsigned long long>(epoch),
+            static_cast<unsigned long long>(snapshot.frame), static_cast<unsigned>(g_pGamePersistent->ps_active.size()),
+            c.roots, c.visited, c.duplicate, c.hud, c.empty, c.unsupported, c.invalid, c.budget,
+            static_cast<unsigned long long>(c.sourceQuads), static_cast<unsigned long long>(c.truncatedQuads),
+            count, prepared.invalidQuads, static_cast<unsigned>(snapshot.emitters.size()),
+            static_cast<unsigned>(prepared.packets.size()), static_cast<unsigned>(prepared.vertices.size()),
+            static_cast<unsigned>(prepared.indices.size()), verify ? "verify" : parallel && count ? "parallel" : "serial",
+            static_cast<unsigned long long>(gr.submitted), static_cast<unsigned long long>(gr.completed));
+        // Diagnostic only: source states plus real DDS bytes, not GPU residency.
+        MaterialInventory inventory;
+        const auto resolve = [](const std::string& shader, ClassicMaterialSource& source)
+        {
+            return GameDx12ReadR4ClassicParticleSource(shader.c_str(), source.blendId,
+                source.priority, source.clamp, source.strictSorting);
+        };
+        if (!BuildMaterialInventory(snapshot, resolve, inventory))
+        {
+            Msg("ph_dx12_particles: state=rejected reason=material_inventory");
+            return std::nullopt;
+        }
+        RenderInput output;
+        if (render)
+        {
+            output.keys.resize(snapshot.emitters.size());
+            for (size_t i = 0; i < snapshot.emitters.size(); ++i)
+            {
+                const auto& binding = inventory.bindings[i];
+                if (binding.texture == UINT32_MAX)
+                    continue;
+                output.keys[i] = {snapshot.emitters[i].shader, inventory.names[binding.texture],
+                    binding.source.blendId, binding.source.priority, snapshot.emitters[i].cull,
+                    binding.source.clamp, binding.source.strictSorting};
+            }
+            output.counts = c;
+            using Milliseconds = std::chrono::duration<double, std::milli>;
+            output.captureMs = Milliseconds(prepareStart - captureStart).count();
+            output.prepareMs = Milliseconds(std::chrono::steady_clock::now() - prepareStart).count();
+        }
+        if (render)
+        {
+            output.geometry = std::move(prepared);
+            output.inventory = std::move(inventory);
+            return output;
+        }
+        // Probe each unique DDS independently: no arbitrary aggregate texture
+        // count/byte cutoff, and no accumulation of all decoded CPU payloads.
+        // The shared VFS reader still enforces its per-file safety limit.
+        // This is a sampled diagnostic, NOT the production texture cache.
+        GameDx12TextureReadStats12 textureStats{};
+        std::vector<uint8_t> decoded(inventory.names.size(), 0);
+        for (size_t i = 0; i < inventory.names.size(); ++i)
+        {
+            std::vector<GameDx12SceneTexture12> textures;
+            GameDx12TextureReadStats12 single{};
+            GameDx12J2ABatch_ReadTextureNames({inventory.names[i]}, textures, single,
+                (std::numeric_limits<uint64_t>::max)());
+            textureStats.missing += single.missing;
+            textureStats.unsupported += single.unsupported;
+            if (single.bytes > (std::numeric_limits<uint64_t>::max)() - textureStats.bytes)
+            {
+                Msg("ph_dx12_particles: state=rejected reason=texture_byte_overflow");
+                return std::nullopt;
+            }
+            textureStats.bytes += single.bytes;
+            if (textures.size() == 1 && textures[0].name == inventory.names[i] &&
+                !textures[0].dds.data.empty())
+                decoded[i] = 1;
+        }
+        DrawPlan drawPlan;
+        if (!BuildDecodedDrawPlan(prepared, inventory, decoded, drawPlan))
+        {
+            Msg("ph_dx12_particles: state=rejected reason=decoded_draw_plan");
+            return std::nullopt;
+        }
+        uint32_t eligibleQuads = 0;
+        for (const auto& batch : drawPlan.batches)
+            eligibleQuads += batch.indexCount / 6;
+        Msg("ph_dx12_particles: state=material_cpu_only session=%llu epoch=%llu frame=%llu "
+            "texture_names=%u decoded=%u missing=%u unsupported=%u bytes=%llu "
+            "eligible_quads=%u unresolved_quads=%u batches=%u gpu_draws=0",
+            static_cast<unsigned long long>(session), static_cast<unsigned long long>(epoch),
+            static_cast<unsigned long long>(snapshot.frame), static_cast<unsigned>(inventory.names.size()),
+            static_cast<unsigned>(std::count(decoded.begin(), decoded.end(), uint8_t{1})),
+            textureStats.missing, textureStats.unsupported, static_cast<unsigned long long>(textureStats.bytes),
+            eligibleQuads, drawPlan.unresolvedQuads, static_cast<unsigned>(drawPlan.batches.size()));
+        // Bounded diagnostic of original metadata; no promise of visual parity.
+        for (size_t i = 0; i < (std::min)(snapshot.emitters.size(), size_t{12}); ++i)
+        {
+            const auto& e = snapshot.emitters[i];
+            const auto& binding = inventory.bindings[i];
+            const bool ddsReady = binding.texture < decoded.size() && decoded[binding.texture];
+            Msg("ph_dx12_particles: material_source effect='%s' shader='%s' texture='%s' flags=0x%x cull=%u quads=%u "
+                "blend_id=%u priority=%u clamp=%u strict=%u dds_ready=%u",
+                e.effect.c_str(), e.shader.c_str(), e.texture.c_str(), e.flags, static_cast<unsigned>(e.cull), e.count,
+                binding.source.blendId, binding.source.priority, binding.source.clamp ? 1u : 0u,
+                binding.source.strictSorting ? 1u : 0u, ddsReady ? 1u : 0u);
+        }
+    }
+    catch (const std::exception& e)
+    {
+        Msg("ph_dx12_particles: state=rejected reason=exception detail='%s'", e.what());
+    }
+    catch (...)
+    {
+        Msg("ph_dx12_particles: state=rejected reason=unknown_exception");
+    }
+    return std::nullopt;
+}

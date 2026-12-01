@@ -1,0 +1,344 @@
+#include "GameDx12ParticleRenderer.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace gameparticle12
+{
+namespace
+{
+using Microsoft::WRL::ComPtr;
+
+constexpr char shaderSource[] = R"(
+cbuffer Frame : register(b0)
+{
+    row_major float4x4 viewProjection;
+    float threshold;
+    uint clampTexture;
+    uint encodeDisplay;
+};
+Texture2D atlas : register(t0);
+SamplerState wrapSampler : register(s0);
+SamplerState clampSampler : register(s1);
+
+struct Input
+{
+    float3 position : POSITION;
+    uint argb : COLOR;
+    float2 uv : TEXCOORD;
+};
+struct Varyings
+{
+    float4 position : SV_Position;
+    float4 color : COLOR;
+    float2 uv : TEXCOORD;
+};
+Varyings VS(Input v)
+{
+    Varyings o;
+    o.position = mul(float4(v.position, 1), viewProjection);
+    o.color = float4((v.argb >> 16) & 255, (v.argb >> 8) & 255, v.argb & 255, v.argb >> 24) / 255.0f;
+    o.uv = v.uv;
+    return o;
+}
+float4 SampleParticle(Varyings i)
+{
+    float4 texel = clampTexture ? atlas.Sample(clampSampler, i.uv) : atlas.Sample(wrapSampler, i.uv);
+    // Смешивание идёт с уже закодированным в display RGB цветом сцены.
+    if (encodeDisplay)
+        texel.rgb = lerp(12.92f * texel.rgb, 1.055f * pow(texel.rgb, 1.0f / 2.4f) - 0.055f,
+            step(0.0031308f, texel.rgb));
+    return i.color * texel;
+}
+float4 Cutout(Varyings i) : SV_Target
+{
+    float4 color = SampleParticle(i);
+    clip(color.a - threshold);
+    return color;
+}
+float4 Transparent(Varyings i) : SV_Target
+{
+    float4 color = SampleParticle(i);
+    clip(color.a - (0.01f / 255.0f));
+    return color;
+}
+)";
+
+D3D12_BLEND Factor(BlendFactor factor) noexcept
+{
+    switch (factor)
+    {
+    case BlendFactor::Zero: return D3D12_BLEND_ZERO;
+    case BlendFactor::One: return D3D12_BLEND_ONE;
+    case BlendFactor::SrcAlpha: return D3D12_BLEND_SRC_ALPHA;
+    case BlendFactor::InvSrcAlpha: return D3D12_BLEND_INV_SRC_ALPHA;
+    case BlendFactor::DestColor: return D3D12_BLEND_DEST_COLOR;
+    case BlendFactor::SrcColor: return D3D12_BLEND_SRC_COLOR;
+    case BlendFactor::DestAlpha: return D3D12_BLEND_DEST_ALPHA;
+    }
+    return D3D12_BLEND_ZERO;
+}
+
+bool Srgb(DXGI_FORMAT format) noexcept
+{
+    return format == DXGI_FORMAT_BC1_UNORM_SRGB || format == DXGI_FORMAT_BC2_UNORM_SRGB ||
+        format == DXGI_FORMAT_BC3_UNORM_SRGB || format == DXGI_FORMAT_BC7_UNORM_SRGB ||
+        format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+}
+}
+
+D3D12_RENDER_TARGET_BLEND_DESC Renderer::BlendDescription(uint32_t mode) noexcept
+{
+    const auto* state = FindClassicState(mode);
+    if (!state)
+        return {};
+    D3D12_RENDER_TARGET_BLEND_DESC desc{};
+    desc.BlendEnable = state->blend;
+    desc.SrcBlend = Factor(state->src);
+    desc.DestBlend = Factor(state->dst);
+    desc.SrcBlendAlpha = Factor(AlphaFactor(state->src));
+    desc.DestBlendAlpha = Factor(AlphaFactor(state->dst));
+    desc.BlendOp = desc.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+    desc.LogicOp = D3D12_LOGIC_OP_NOOP;
+    desc.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    return desc;
+}
+
+HRESULT Renderer::Initialize(ID3D12Device& device, DXGI_FORMAT color, DXGI_FORMAT depth)
+{
+    if (root_)
+        return color_ == color && depth_ == depth ? S_OK : E_INVALIDARG;
+
+    D3D12_DESCRIPTOR_RANGE atlasRange{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 0};
+    D3D12_ROOT_PARAMETER parameters[2]{};
+    parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    parameters[0].Constants.Num32BitValues = 19;
+    parameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    parameters[1].DescriptorTable = {1, &atlasRange};
+    parameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    D3D12_STATIC_SAMPLER_DESC samplers[2]{};
+    for (uint32_t i = 0; i < 2; ++i)
+    {
+        auto& sampler = samplers[i];
+        sampler.Filter = D3D12_FILTER_ANISOTROPIC;
+        sampler.AddressU = sampler.AddressV = sampler.AddressW =
+            i ? D3D12_TEXTURE_ADDRESS_MODE_CLAMP : D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+        sampler.MaxAnisotropy = 8;
+        sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+        sampler.MaxLOD = D3D12_FLOAT32_MAX;
+        sampler.ShaderRegister = i;
+        sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    }
+    const D3D12_ROOT_SIGNATURE_DESC signature{2, parameters, 2, samplers,
+        D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
+    ComPtr<ID3DBlob> signatureBytes, vertex, cutout, transparent;
+    auto hr = D3D12SerializeRootSignature(&signature, D3D_ROOT_SIGNATURE_VERSION_1,
+        signatureBytes.GetAddressOf(), nullptr);
+    if (FAILED(hr)) return hr;
+    ComPtr<ID3D12RootSignature> root;
+    hr = device.CreateRootSignature(0, signatureBytes->GetBufferPointer(),
+        signatureBytes->GetBufferSize(), IID_PPV_ARGS(root.GetAddressOf()));
+    if (FAILED(hr)) return hr;
+    const auto compile = [](const char* entry, const char* target, ID3DBlob** output)
+    {
+        return D3DCompile(shaderSource, sizeof(shaderSource) - 1, "native-particle", nullptr,
+            nullptr, entry, target, D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3,
+            0, output, nullptr);
+    };
+    if (FAILED(hr = compile("VS", "vs_5_0", vertex.GetAddressOf())) ||
+        FAILED(hr = compile("Cutout", "ps_5_0", cutout.GetAddressOf())) ||
+        FAILED(hr = compile("Transparent", "ps_5_0", transparent.GetAddressOf())))
+        return hr;
+
+    const D3D12_INPUT_ELEMENT_DESC input[] = {
+        {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(Vertex, x), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"COLOR", 0, DXGI_FORMAT_R32_UINT, 0, offsetof(Vertex, color), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(Vertex, u), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0}};
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
+    pso.pRootSignature = root.Get();
+    pso.VS = {vertex->GetBufferPointer(), vertex->GetBufferSize()};
+    pso.InputLayout = {input, static_cast<UINT>(std::size(input))};
+    pso.SampleMask = UINT_MAX;
+    pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    pso.RasterizerState.DepthClipEnable = TRUE;
+    pso.DepthStencilState.DepthEnable = TRUE;
+    pso.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+    pso.DepthStencilState.FrontFace = pso.DepthStencilState.BackFace =
+        {D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_COMPARISON_FUNC_ALWAYS};
+    pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    pso.NumRenderTargets = 1;
+    pso.RTVFormats[0] = color;
+    pso.DSVFormat = depth;
+    pso.SampleDesc.Count = 1;
+    constexpr D3D12_CULL_MODE culls[]{D3D12_CULL_MODE_NONE, D3D12_CULL_MODE_FRONT, D3D12_CULL_MODE_BACK};
+    decltype(states_) states;
+    for (uint32_t mode = 0; mode < ClassicStates.size(); ++mode)
+    {
+        const auto& pass = ClassicStates[mode];
+        auto* pixel = pass.depthWrite ? cutout.Get() : transparent.Get();
+        pso.PS = {pixel->GetBufferPointer(), pixel->GetBufferSize()};
+        pso.BlendState.RenderTarget[0] = BlendDescription(mode);
+        pso.DepthStencilState.DepthWriteMask = pass.depthWrite ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
+        for (uint32_t cull = 0; cull < std::size(culls); ++cull)
+        {
+            pso.RasterizerState.CullMode = culls[cull];
+            hr = device.CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(states[mode * 3 + cull].GetAddressOf()));
+            if (FAILED(hr)) return hr;
+        }
+    }
+    states_ = std::move(states);
+    root_ = std::move(root);
+    color_ = color;
+    depth_ = depth;
+    return S_OK;
+}
+
+HRESULT Renderer::Prepare(ID3D12Device& device, uint32_t slot, uint64_t registry,
+    const RenderInput& source, std::span<const TextureBinding> textures, RenderFrame& frame)
+{
+    frame = {};
+    const auto& inventory = source.inventory;
+    const auto& geometry = source.geometry;
+    if (slot >= slots_.size() || !registry || (registry_ && registry_ != registry) ||
+        !inventory.session || !inventory.epoch || source.keys.size() != inventory.bindings.size() ||
+        textures.size() != inventory.names.size() || geometry.vertices.size() > UINT_MAX / sizeof(Vertex) ||
+        geometry.indices.size() > UINT_MAX / sizeof(uint32_t))
+        return E_INVALIDARG;
+    registry_ = registry;
+    std::vector<uint8_t> ready(textures.size(), 0);
+    for (size_t i = 0; i < textures.size(); ++i)
+        ready[i] = textures[i].state == Residency::Ready && textures[i].descriptor && textures[i].version &&
+            textures[i].format != DXGI_FORMAT_UNKNOWN;
+    RenderFrame result;
+    if (!BuildDecodedDrawPlan(geometry, inventory, ready, result.plan))
+        return E_INVALIDARG;
+    if (result.plan.batches.empty())
+    {
+        frame = std::move(result);
+        return S_OK;
+    }
+    result.materials.resize(source.keys.size());
+    for (size_t i = 0; i < source.keys.size(); ++i)
+    {
+        const auto& sourceBinding = inventory.bindings[i];
+        if (sourceBinding.texture == UINT32_MAX || !ready[sourceBinding.texture])
+            continue;
+        const auto& key = source.keys[i];
+        if (key.image != inventory.names[sourceBinding.texture] || key.blend != sourceBinding.source.blendId ||
+            key.priority != sourceBinding.source.priority || key.clamp != sourceBinding.source.clamp ||
+            key.strict != sourceBinding.source.strictSorting || static_cast<uint32_t>(key.cull) > 2)
+            return E_INVALIDARG;
+        const auto texture = textures[sourceBinding.texture];
+        auto match = std::find_if(materials_.begin(), materials_.end(),
+            [&](const auto& record) { return record.key == key && record.texture == texture; });
+        const uint64_t material = 1 + static_cast<uint64_t>(match - materials_.begin());
+        if (match == materials_.end())
+            materials_.push_back({key, texture});
+        result.materials[i] = {{inventory.session, inventory.epoch, registry, material, texture.version},
+            texture, key.cull, key.clamp};
+    }
+    auto& storage = slots_[slot];
+    auto hr = storage.vertices.Write(device, std::span(geometry.vertices));
+    if (FAILED(hr)) return hr;
+    hr = storage.indices.Write(device, std::span(geometry.indices));
+    if (FAILED(hr)) return hr;
+    result.vertices = {storage.vertices.Address(),
+        static_cast<UINT>(geometry.vertices.size() * sizeof(Vertex)), sizeof(Vertex)};
+    result.indices = {storage.indices.Address(),
+        static_cast<UINT>(geometry.indices.size() * sizeof(uint32_t)), DXGI_FORMAT_R32_UINT};
+    result.slot = slot;
+    storage.frame = result.plan.frame;
+    frame = std::move(result);
+    return S_OK;
+}
+
+uint32_t Renderer::Record(ID3D12GraphicsCommandList& list, const RenderFrame& frame, bool cutout,
+    ID3D12DescriptorHeap& heap, uint32_t descriptorSize, const float* viewProjection,
+    float alphaTest) const noexcept
+{
+    if (!root_ || frame.plan.batches.empty() || !std::isfinite(alphaTest) ||
+        frame.slot >= slots_.size() || slots_[frame.slot].frame != frame.plan.frame ||
+        slots_[frame.slot].vertices.Address() != frame.vertices.BufferLocation ||
+        slots_[frame.slot].indices.Address() != frame.indices.BufferLocation)
+        return 0;
+    const auto start = heap.GetGPUDescriptorHandleForHeapStart();
+    const auto capacity = heap.GetDesc().NumDescriptors;
+    uint32_t draws = 0;
+    for (const auto& batch : frame.plan.batches)
+    {
+        const auto* state = FindClassicState(batch.blendId);
+        if (!state || state->depthWrite != cutout || batch.emitter >= frame.materials.size())
+            continue;
+        const auto& material = frame.materials[batch.emitter];
+        if (!material.stamp.material || material.stamp.material > materials_.size() ||
+            material.stamp.registry != registry_ ||
+            material.stamp.session != frame.plan.session || material.stamp.epoch != frame.plan.epoch ||
+            material.stamp.texture != material.texture.version || material.texture.descriptor >= capacity ||
+            batch.firstIndex > frame.indices.SizeInBytes / sizeof(uint32_t) ||
+            batch.indexCount > frame.indices.SizeInBytes / sizeof(uint32_t) - batch.firstIndex)
+            continue;
+        const auto& record = materials_[material.stamp.material - 1];
+        if (record.texture != material.texture || record.key.blend != batch.blendId ||
+            record.key.cull != material.cull || record.key.clamp != material.clamp)
+            continue;
+        const auto cull = static_cast<uint32_t>(material.cull);
+        if (cull > 2)
+            continue;
+        if (draws == 0)
+        {
+            list.SetGraphicsRootSignature(root_.Get());
+            ID3D12DescriptorHeap* heaps[]{&heap};
+            list.SetDescriptorHeaps(1, heaps);
+            list.SetGraphicsRoot32BitConstants(0, 16, viewProjection, 0);
+            list.SetGraphicsRoot32BitConstants(0, 1, &alphaTest, 16);
+            list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            list.IASetVertexBuffers(0, 1, &frame.vertices);
+            list.IASetIndexBuffer(&frame.indices);
+        }
+        list.SetPipelineState(states_[batch.blendId * 3 + cull].Get());
+        const uint32_t clamp = material.clamp;
+        list.SetGraphicsRoot32BitConstant(0, clamp, 17);
+        list.SetGraphicsRoot32BitConstant(0, color_ == DXGI_FORMAT_R8G8B8A8_UNORM &&
+            Srgb(material.texture.format), 18);
+        list.SetGraphicsRootDescriptorTable(1,
+            {start.ptr + static_cast<uint64_t>(material.texture.descriptor) * descriptorSize});
+        list.DrawIndexedInstanced(batch.indexCount, 1, batch.firstIndex, 0, 0);
+        ++draws;
+    }
+    return draws;
+}
+
+uint64_t Renderer::GeometryCapacity(uint32_t slot) const noexcept
+{
+    return slot < slots_.size() ? slots_[slot].vertices.Capacity() + slots_[slot].indices.Capacity() : 0;
+}
+
+void Renderer::Reset() noexcept
+{
+    for (auto& slot : slots_)
+    {
+        slot.vertices.Reset();
+        slot.indices.Reset();
+        slot.frame = UINT64_MAX;
+    }
+    root_.Reset();
+    for (auto& state : states_) state.Reset();
+    materials_.clear();
+    registry_ = 0;
+}
+
+void Renderer::Quarantine() noexcept
+{
+    for (auto& slot : slots_)
+    {
+        slot.vertices.Quarantine();
+        slot.indices.Quarantine();
+        slot.frame = UINT64_MAX;
+    }
+    root_.Detach();
+    for (auto& state : states_) state.Detach();
+    materials_.clear();
+    registry_ = 0;
+}
+}

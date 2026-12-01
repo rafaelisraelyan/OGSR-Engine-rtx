@@ -7,6 +7,7 @@
 #include "GameDx12Lighting.h"
 #include "GameDx12LocalShadowAllocator.h"
 #include "GameDx12NativeFrame.h"
+#include "GameDx12ParticleRenderer.h"
 #include "GameDx12ObjectDrawPackets.h"
 #include "GameDx12AdaptiveShadowRuntime.h"
 #include "GameDx12FrameStructuredUpload.h"
@@ -124,6 +125,7 @@ public:
 
     struct FrameStats12
     {
+        uint32_t particleDraws = 0, particleQuads = 0;
         uint32_t draws = 0;
         uint32_t culled = 0;
         uint32_t total = 0;
@@ -256,6 +258,7 @@ public:
         const SunFrame& sun;
         const gamelight12::FrameSnapshot& lighting;
         const gamewater12::Frame& water;
+        const gameparticle12::RenderInput* particles = nullptr;
     };
 
     game_shadow12::ShadowDescriptors* ShadowPageDescriptors() const noexcept
@@ -386,7 +389,23 @@ private:
         uint64_t footprintBytes = 0;
         DXGI_FORMAT srvFormat = DXGI_FORMAT_UNKNOWN;
         bool alphaTest = false;
+        uint64_t particleVersion = 0;
     };
+
+    struct ParticleTransfer
+    {
+        size_t first = 0, end = 0;
+        uint64_t resident = 0;
+    };
+    HRESULT PrepareParticles(const GameDx12NativeFrame12::Recording& recording, IDXGIAdapter3* adapter,
+        const gameparticle12::RenderInput& input, uint32_t capacity, uint64_t uploadBudget,
+        gameparticle12::RenderFrame& frame);
+    void CompleteParticleUploads(GameDx12NativeFrame12::ParticleUploadOutcome outcome) noexcept;
+    gameparticle12::Renderer m_particleRenderer;
+    std::array<ParticleTransfer, GameDx12NativeFrame12::kFrameCount> m_particleTransfers{};
+    uint32_t m_particleUploadSlot = 0;
+    uint64_t m_particleResidentBytes = 0;
+    uint64_t m_nextParticleTextureVersion = uint64_t{1} << 32;
 
     struct AuxMesh
     {

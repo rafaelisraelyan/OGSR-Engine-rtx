@@ -17,9 +17,7 @@
 #include "GameDx12Water.h"
 #include "EngineFrameTelemetry.h"
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
-#include "GameDx12ParticleCapture.h"
-#include "GameDx12ParticleMaterials.h"
-#include "PS_instance.h"
+#include "GameDx12ParticlePreparation.h"
 #endif
 
 #ifdef OGSR_J2B_M1_RUNTIME_PROBE
@@ -238,6 +236,7 @@ struct BridgeStateData
         float position[3]{};
         gamelight12::FrameSnapshot lighting{};
         gamewater12::Frame water{};
+        std::optional<gameparticle12::RenderInput> particles;
         GameDx12StaticScene12::SunFrame sun;
         double prepareMs = 0.0;
         double lightCaptureMs = 0.0;
@@ -2237,172 +2236,6 @@ void LogSolarState(uint64_t frame, uint64_t session, const gamesolar12::FrameSta
         solar.geometryValid, solar.directionValid, solar.weatherDirectionOverride);
 }
 
-// Diagnostic F4.4-A1 only. Do not advance simulation or submit GPU work.
-// Sample on the original camera before seqFrameMT; all live pointers die
-// before the shared GR pool sees the immutable quad snapshot.
-void CaptureNativeParticleDiagnostics(uint64_t session, uint64_t epoch)
-{
-    static const bool enabled = []
-    {
-        const char* flag = std::getenv("OGSR_DX12_GAME_PARTICLE_CAPTURE");
-        return flag && std::strcmp(flag, "1") == 0;
-    }();
-    if (!enabled || !g_pGamePersistent || Device.dwFrame % 120 != 0)
-        return;
-    try
-    {
-        using namespace gameparticle12;
-        Snapshot snapshot;
-        snapshot.session = session;
-        snapshot.epoch = epoch;
-        snapshot.frame = Device.dwFrame;
-        {
-            std::vector<IRenderVisual*> roots;
-            roots.reserve((std::min)(static_cast<size_t>(MaxVisuals), g_pGamePersistent->ps_active.size()));
-            for (auto* instance : g_pGamePersistent->ps_active)
-            {
-                if (roots.size() >= MaxVisuals) { ++snapshot.counts.budget; break; }
-                if (!instance || instance->Locked() || !instance->renderable.visual ||
-                    instance->renderable_Invisible() || instance->renderable_HUD() ||
-                    g_pGamePersistent->ps_destroy.find(instance) != g_pGamePersistent->ps_destroy.end())
-                    continue;
-                roots.push_back(instance->renderable.visual);
-            }
-            PS::CaptureNativeParticleRoots(roots, snapshot);
-        }
-        if (!ValidLayout(snapshot))
-        {
-            Msg("ph_dx12_particles: state=rejected reason=invalid_snapshot");
-            return;
-        }
-        std::vector<uint8_t> valid(snapshot.quads.size(), 255u);
-        const uint32_t count = static_cast<uint32_t>(valid.size());
-        const char* requested = std::getenv("OGSR_DX12_GAME_GR");
-        const bool verify = requested && std::strcmp(requested, "verify") == 0;
-        const bool parallel = verify || (requested && std::strcmp(requested, "parallel") == 0);
-        GameDx12GRRangeStats12 gr{};
-        std::string reason;
-        if (parallel && count)
-        {
-            const auto classify = [&](uint32_t first, uint32_t last, uint32_t)
-            {
-                ClassifyRange(snapshot.quads, valid, first, last);
-            };
-            if (!GameDx12GR_RunRanges(count, 256, classify, gr, reason))
-            {
-                Msg("ph_dx12_particles: state=rejected reason=gr_failure detail='%s'", reason.c_str());
-                return;
-            }
-        }
-        else
-            ClassifyRange(snapshot.quads, valid, 0, count);
-        Prepared prepared;
-        if (!BuildPackets(snapshot, session, epoch, valid, prepared))
-        {
-            Msg("ph_dx12_particles: state=rejected reason=packet_validation");
-            return;
-        }
-        if (verify)
-        {
-            std::vector<uint8_t> serial(count);
-            ClassifyRange(snapshot.quads, serial, 0, count);
-            Prepared reference;
-            if (serial != valid || !BuildPackets(snapshot, session, epoch, serial, reference) ||
-                !(reference == prepared))
-            {
-                Msg("ph_dx12_particles: state=rejected reason=gr_verify_mismatch");
-                return;
-            }
-        }
-        const auto& c = snapshot.counts;
-        Msg("ph_dx12_particles: state=captured_only session=%llu epoch=%llu frame=%llu active=%u "
-            "roots=%u visited=%u duplicate=%u hud=%u empty=%u unsupported=%u invalid=%u budget=%u "
-            "source_quads=%llu truncated_quads=%llu copied_quads=%u invalid_quads=%u emitters=%u "
-            "packets=%u vertices=%u indices=%u gr=%s gr_submitted=%llu gr_completed=%llu",
-            static_cast<unsigned long long>(session), static_cast<unsigned long long>(epoch),
-            static_cast<unsigned long long>(snapshot.frame), static_cast<unsigned>(g_pGamePersistent->ps_active.size()),
-            c.roots, c.visited, c.duplicate, c.hud, c.empty, c.unsupported, c.invalid, c.budget,
-            static_cast<unsigned long long>(c.sourceQuads), static_cast<unsigned long long>(c.truncatedQuads),
-            count, prepared.invalidQuads, static_cast<unsigned>(snapshot.emitters.size()),
-            static_cast<unsigned>(prepared.packets.size()), static_cast<unsigned>(prepared.vertices.size()),
-            static_cast<unsigned>(prepared.indices.size()), verify ? "verify" : parallel && count ? "parallel" : "serial",
-            static_cast<unsigned long long>(gr.submitted), static_cast<unsigned long long>(gr.completed));
-        // Diagnostic only: source states plus real DDS bytes, not GPU residency.
-        MaterialInventory inventory;
-        const auto resolve = [](const std::string& shader, ClassicMaterialSource& source)
-        {
-            return GameDx12ReadR4ClassicParticleSource(shader.c_str(), source.blendId,
-                source.priority, source.clamp, source.strictSorting);
-        };
-        if (!BuildMaterialInventory(snapshot, resolve, inventory))
-        {
-            Msg("ph_dx12_particles: state=rejected reason=material_inventory");
-            return;
-        }
-        // Probe each unique DDS independently: no arbitrary aggregate texture
-        // count/byte cutoff, and no accumulation of all decoded CPU payloads.
-        // The shared VFS reader still enforces its per-file safety limit.
-        // This is a sampled diagnostic, NOT the production texture cache.
-        GameDx12TextureReadStats12 textureStats{};
-        std::vector<uint8_t> decoded(inventory.names.size(), 0);
-        for (size_t i = 0; i < inventory.names.size(); ++i)
-        {
-            std::vector<GameDx12SceneTexture12> textures;
-            GameDx12TextureReadStats12 single{};
-            GameDx12J2ABatch_ReadTextureNames({inventory.names[i]}, textures, single,
-                (std::numeric_limits<uint64_t>::max)());
-            textureStats.missing += single.missing;
-            textureStats.unsupported += single.unsupported;
-            if (single.bytes > (std::numeric_limits<uint64_t>::max)() - textureStats.bytes)
-            {
-                Msg("ph_dx12_particles: state=rejected reason=texture_byte_overflow");
-                return;
-            }
-            textureStats.bytes += single.bytes;
-            if (textures.size() == 1 && textures[0].name == inventory.names[i] &&
-                !textures[0].dds.data.empty())
-                decoded[i] = 1;
-        }
-        DrawPlan drawPlan;
-        if (!BuildDecodedDrawPlan(prepared, inventory, decoded, drawPlan))
-        {
-            Msg("ph_dx12_particles: state=rejected reason=decoded_draw_plan");
-            return;
-        }
-        uint32_t eligibleQuads = 0;
-        for (const auto& batch : drawPlan.batches)
-            eligibleQuads += batch.indexCount / 6;
-        Msg("ph_dx12_particles: state=material_cpu_only session=%llu epoch=%llu frame=%llu "
-            "texture_names=%u decoded=%u missing=%u unsupported=%u bytes=%llu "
-            "eligible_quads=%u unresolved_quads=%u batches=%u gpu_draws=0",
-            static_cast<unsigned long long>(session), static_cast<unsigned long long>(epoch),
-            static_cast<unsigned long long>(snapshot.frame), static_cast<unsigned>(inventory.names.size()),
-            static_cast<unsigned>(std::count(decoded.begin(), decoded.end(), uint8_t{1})),
-            textureStats.missing, textureStats.unsupported, static_cast<unsigned long long>(textureStats.bytes),
-            eligibleQuads, drawPlan.unresolvedQuads, static_cast<unsigned>(drawPlan.batches.size()));
-        // Bounded diagnostic of original metadata; no promise of visual parity.
-        for (size_t i = 0; i < (std::min)(snapshot.emitters.size(), size_t{12}); ++i)
-        {
-            const auto& e = snapshot.emitters[i];
-            const auto& binding = inventory.bindings[i];
-            const bool ddsReady = binding.texture < decoded.size() && decoded[binding.texture];
-            Msg("ph_dx12_particles: material_source effect='%s' shader='%s' texture='%s' flags=0x%x cull=%u quads=%u "
-                "blend_id=%u priority=%u clamp=%u strict=%u dds_ready=%u",
-                e.effect.c_str(), e.shader.c_str(), e.texture.c_str(), e.flags, static_cast<unsigned>(e.cull), e.count,
-                binding.source.blendId, binding.source.priority, binding.source.clamp ? 1u : 0u,
-                binding.source.strictSorting ? 1u : 0u, ddsReady ? 1u : 0u);
-        }
-    }
-    catch (const std::exception& e)
-    {
-        Msg("ph_dx12_particles: state=rejected reason=exception detail='%s'", e.what());
-    }
-    catch (...)
-    {
-        Msg("ph_dx12_particles: state=rejected reason=unknown_exception");
-    }
-}
-
 gamewater12::Frame CaptureWater(const BridgeStateData& state, const gameenv12::FrameInput& source)
 {
     gamewater12::Frame snapshot{};
@@ -2554,7 +2387,12 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
                     static_cast<unsigned long long>(pending.lighting.frame));
             }
             if (!pending.flyCamera)
-                CaptureNativeParticleDiagnostics(state.levelSession, state.captureEpoch);
+            {
+                static const bool drawParticles = LightingFlag("OGSR_DX12_GAME_PARTICLES");
+                static const bool inspectParticles = LightingFlag("OGSR_DX12_GAME_PARTICLE_CAPTURE");
+                pending.particles = CaptureNativeParticles(pending.session, pending.epoch, pending.gameFrame,
+                    drawParticles, inspectParticles && pending.gameFrame % 120 == 0);
+            }
             pending.water = CaptureWater(state, environmentSource);
             pending.captureOk = state.gameVisuals.Prepare(*g_pGameLevel, pending.position, state.staticScene, upload, pending.reason);
             if (pending.captureOk)
@@ -2701,7 +2539,7 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
                 !state.staticScene.RecordNativeFrame(
                     recording, owner, state.nativeMemoryAdapter.Get(),
                     {pending.viewProjection, pending.position, state.gameVisuals.Snapshot(), pending.sun,
-                        lighting, pending.water}, sceneStats, auxDraws, reason))
+                        lighting, pending.water, pending.particles ? &*pending.particles : nullptr}, sceneStats, auxDraws, reason))
                 hr = E_FAIL;
             else
             {
@@ -2750,6 +2588,7 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
             state.native.Cancel();
     }
     const auto presentStart = FrameClock::now();
+    const auto fenceBeforePresent = state.fenceValue;
     if (SUCCEEDED(hr))
     {
         state.native.SetPresentationConfig(pending.presConfig);
@@ -2760,6 +2599,15 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
     const auto& present = state.native.LastPresentation();
     const auto& cpu = state.native.LastCpuTiming();
     const auto& completedGpu = state.native.LastGpuTiming();
+    if (sceneStats.particleDraws && state.fenceValue != fenceBeforePresent &&
+        (pending.gameFrame % 120 == 0 || FAILED(hr)))
+        Msg("ph_dx12_particles: frame=%llu fence=%llu submitted_quads=%u submitted_draws=%u present_hr=0x%08X",
+            static_cast<unsigned long long>(pending.gameFrame), static_cast<unsigned long long>(state.fenceValue),
+            sceneStats.particleQuads, sceneStats.particleDraws, static_cast<unsigned>(hr));
+    if (completedGpu.particleMask && pending.gameFrame % 120 == 0)
+        Msg("ph_dx12_particles: gpu_present=%llu pass_mask=0x%x set_gpu_ms=%.6f transparent_gpu_ms=%.6f",
+            static_cast<unsigned long long>(completedGpu.present), completedGpu.particleMask,
+            completedGpu.particleMilliseconds[0], completedGpu.particleMilliseconds[1]);
     const auto count = state.native.PresentCount();
     const bool accepted = present.attempt != 0 && present.result == S_OK;
     const bool gameplay = ogsr_telemetry::CountsScenePresent(accepted && hr == S_OK, sceneRecorded,
