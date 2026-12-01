@@ -46,6 +46,9 @@ private:
 
 class dxRender_Visual;
 struct light_ctx;
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+namespace gameparticle12 { struct Snapshot; }
+#endif
 
 // definition
 class CRender : public IRender_interface, public pureFrame
@@ -167,7 +170,10 @@ public:
 
 public:
     void main_pass_static(R_dsgraph_structure& dsgraph);
-    void main_pass_dynamic(R_dsgraph_structure& dsgraph, bool fill_lights);
+    void main_pass_dynamic(R_dsgraph_structure& dsgraph, bool ownerCapture = false);
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+    bool CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, u32 width, u32 height);
+#endif
 
     void render_forward();
 
@@ -315,10 +321,11 @@ public:
     //virtual BOOL occ_visible(Fbox& B);
     //virtual BOOL occ_visible(sPoly& P);
 
-    void calculate_particles_async();
+    void calculate_particles_async(bool owner = false);
     void calculate_particles_wait();
 
-    void calculate_bones_async();
+    void calculate_bones_async(bool owner = false);
+    void CalculateViewThresholds(u32 width, u32 height);
     void calculate_bones_wait();
 
     // Main

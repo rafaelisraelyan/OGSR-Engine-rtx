@@ -16,8 +16,11 @@ cbuffer Frame : register(b0)
     float threshold;
     uint clampTexture;
     uint encodeDisplay;
+    float4 projectionDepth;
+    float4 fogPlane;
 };
 Texture2D atlas : register(t0);
+Texture2D<float> worldDepth : register(t1);
 SamplerState wrapSampler : register(s0);
 SamplerState clampSampler : register(s1);
 
@@ -32,6 +35,8 @@ struct Varyings
     float4 position : SV_Position;
     float4 color : COLOR;
     float2 uv : TEXCOORD;
+    float fog : TEXCOORD1;
+    float clipZ : TEXCOORD2;
 };
 Varyings VS(Input v)
 {
@@ -39,6 +44,14 @@ Varyings VS(Input v)
     o.position = mul(float4(v.position, 1), viewProjection);
     o.color = float4((v.argb >> 16) & 255, (v.argb >> 8) & 255, v.argb & 255, v.argb >> 24) / 255.0f;
     o.uv = v.uv;
+    o.fog = 1;
+    o.clipZ = o.position.z;
+    return o;
+}
+Varyings SoftVS(Input v)
+{
+    Varyings o = VS(v);
+    o.fog = saturate(dot(float4(v.position, 1), fogPlane));
     return o;
 }
 float4 SampleParticle(Varyings i)
@@ -60,6 +73,26 @@ float4 Transparent(Varyings i) : SV_Target
 {
     float4 color = SampleParticle(i);
     clip(color.a - (0.01f / 255.0f));
+    return color;
+}
+float4 TransparentSoft(Varyings i) : SV_Target
+{
+    const float sceneDepth = worldDepth.Load(int3(int2(i.position.xy), 0));
+    float fade = 1;
+    if (sceneDepth != 1)
+    {
+        // $user$position.z исходного прохода хранит view z. Собственный
+        // tctexgen.z частицы в R4 сохраняет clip z до деления на w.
+        const float sceneViewZ = (projectionDepth.y - sceneDepth * projectionDepth.w) /
+            (sceneDepth * projectionDepth.z - projectionDepth.x);
+        const float x = saturate((sceneViewZ - i.clipZ - 0.1f) * 1.3f);
+        const float halfInput = x > 0.5f ? 1 - x : x;
+        const float contrast = 2 * halfInput * halfInput;
+        fade = x > 0.5f ? 1 - contrast : contrast;
+    }
+    float4 color = SampleParticle(i) * fade;
+    clip(color.a - (0.01f / 255.0f));
+    color.a *= i.fog * i.fog;
     return color;
 }
 )";
@@ -104,19 +137,23 @@ D3D12_RENDER_TARGET_BLEND_DESC Renderer::BlendDescription(uint32_t mode) noexcep
     return desc;
 }
 
-HRESULT Renderer::Initialize(ID3D12Device& device, DXGI_FORMAT color, DXGI_FORMAT depth)
+HRESULT Renderer::Initialize(ID3D12Device& device, DXGI_FORMAT color, DXGI_FORMAT depth, bool worldSoft)
 {
     if (root_)
-        return color_ == color && depth_ == depth ? S_OK : E_INVALIDARG;
+        return color_ == color && depth_ == depth && worldSoft_ == worldSoft ? S_OK : E_INVALIDARG;
 
     D3D12_DESCRIPTOR_RANGE atlasRange{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 0};
-    D3D12_ROOT_PARAMETER parameters[2]{};
+    D3D12_DESCRIPTOR_RANGE depthRange{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 1, 0, 0};
+    D3D12_ROOT_PARAMETER parameters[3]{};
     parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    parameters[0].Constants.Num32BitValues = 19;
+    parameters[0].Constants.Num32BitValues = worldSoft ? 28 : 19;
     parameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     parameters[1].DescriptorTable = {1, &atlasRange};
     parameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    parameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    parameters[2].DescriptorTable = {1, &depthRange};
+    parameters[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     D3D12_STATIC_SAMPLER_DESC samplers[2]{};
     for (uint32_t i = 0; i < 2; ++i)
     {
@@ -130,7 +167,7 @@ HRESULT Renderer::Initialize(ID3D12Device& device, DXGI_FORMAT color, DXGI_FORMA
         sampler.ShaderRegister = i;
         sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     }
-    const D3D12_ROOT_SIGNATURE_DESC signature{2, parameters, 2, samplers,
+    const D3D12_ROOT_SIGNATURE_DESC signature{worldSoft ? 3u : 2u, parameters, 2, samplers,
         D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
     ComPtr<ID3DBlob> signatureBytes, vertex, cutout, transparent;
     auto hr = D3D12SerializeRootSignature(&signature, D3D_ROOT_SIGNATURE_VERSION_1,
@@ -146,9 +183,9 @@ HRESULT Renderer::Initialize(ID3D12Device& device, DXGI_FORMAT color, DXGI_FORMA
             nullptr, entry, target, D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3,
             0, output, nullptr);
     };
-    if (FAILED(hr = compile("VS", "vs_5_0", vertex.GetAddressOf())) ||
+    if (FAILED(hr = compile(worldSoft ? "SoftVS" : "VS", "vs_5_0", vertex.GetAddressOf())) ||
         FAILED(hr = compile("Cutout", "ps_5_0", cutout.GetAddressOf())) ||
-        FAILED(hr = compile("Transparent", "ps_5_0", transparent.GetAddressOf())))
+        FAILED(hr = compile(worldSoft ? "TransparentSoft" : "Transparent", "ps_5_0", transparent.GetAddressOf())))
         return hr;
 
     const D3D12_INPUT_ELEMENT_DESC input[] = {
@@ -176,6 +213,8 @@ HRESULT Renderer::Initialize(ID3D12Device& device, DXGI_FORMAT color, DXGI_FORMA
     for (uint32_t mode = 0; mode < ClassicStates.size(); ++mode)
     {
         const auto& pass = ClassicStates[mode];
+        if (worldSoft && pass.depthWrite)
+            continue;
         auto* pixel = pass.depthWrite ? cutout.Get() : transparent.Get();
         pso.PS = {pixel->GetBufferPointer(), pixel->GetBufferSize()};
         pso.BlendState.RenderTarget[0] = BlendDescription(mode);
@@ -191,6 +230,7 @@ HRESULT Renderer::Initialize(ID3D12Device& device, DXGI_FORMAT color, DXGI_FORMA
     root_ = std::move(root);
     color_ = color;
     depth_ = depth;
+    worldSoft_ = worldSoft;
     return S_OK;
 }
 
@@ -255,15 +295,18 @@ HRESULT Renderer::Prepare(ID3D12Device& device, uint32_t slot, uint64_t registry
 
 RecordedParticles Renderer::Record(ID3D12GraphicsCommandList& list, const RenderFrame& frame, bool cutout,
     ID3D12DescriptorHeap& heap, uint32_t descriptorSize, LiveTextureBindings live, const float* viewProjection,
-    float alphaTest) const noexcept
+    float alphaTest, const WorldSoftSurface* worldSoft, uint32_t depthDescriptor) const noexcept
 {
     if (!root_ || frame.plan.batches.empty() || !std::isfinite(alphaTest) ||
+        (worldSoft_ && (cutout || !worldSoft || !depthDescriptor)) || (!worldSoft_ && worldSoft) ||
         frame.slot >= slots_.size() || slots_[frame.slot].frame != frame.plan.frame ||
         slots_[frame.slot].vertices.Address() != frame.vertices.BufferLocation ||
         slots_[frame.slot].indices.Address() != frame.indices.BufferLocation)
         return {};
     const auto start = heap.GetGPUDescriptorHandleForHeapStart();
     const auto capacity = heap.GetDesc().NumDescriptors;
+    if (worldSoft && depthDescriptor >= capacity)
+        return {};
     RecordedParticles recorded;
     for (const auto& batch : frame.plan.batches)
     {
@@ -294,6 +337,13 @@ RecordedParticles Renderer::Record(ID3D12GraphicsCommandList& list, const Render
             list.SetDescriptorHeaps(1, heaps);
             list.SetGraphicsRoot32BitConstants(0, 16, viewProjection, 0);
             list.SetGraphicsRoot32BitConstants(0, 1, &alphaTest, 16);
+            if (worldSoft)
+            {
+                list.SetGraphicsRoot32BitConstant(0, 0, 19);
+                list.SetGraphicsRoot32BitConstants(0, 4, worldSoft->projectionDepth.data(), 20);
+                list.SetGraphicsRoot32BitConstants(0, 4, worldSoft->fogPlane.data(), 24);
+                list.SetGraphicsRootDescriptorTable(2, {start.ptr + uint64_t(depthDescriptor) * descriptorSize});
+            }
             list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             list.IASetVertexBuffers(0, 1, &frame.vertices);
             list.IASetIndexBuffer(&frame.indices);
@@ -329,6 +379,7 @@ void Renderer::Reset() noexcept
     for (auto& state : states_) state.Reset();
     materials_.clear();
     registry_ = 0;
+    worldSoft_ = false;
 }
 
 void Renderer::Quarantine() noexcept
@@ -343,5 +394,6 @@ void Renderer::Quarantine() noexcept
     for (auto& state : states_) state.Detach();
     materials_.clear();
     registry_ = 0;
+    worldSoft_ = false;
 }
 }

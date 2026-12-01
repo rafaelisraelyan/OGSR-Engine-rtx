@@ -19,6 +19,7 @@
 #include "Render.h"
 #include "splash.h"
 #include "GameDx12BridgeCommandLine.h"
+#include "GameDx12Bridge.h"
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_CAMERA_CAPTURE
 #include "GameCameraCaptureAdapter.h"
 #endif
@@ -610,6 +611,8 @@ void CApplication::LoadDraw() const
 {
     if (g_appLoaded)
         return;
+    if (GameDx12Bridge_DrawLoadingUi())
+        return;
     Device.dwFrame += 1;
 
     if (!Device.Begin())
@@ -812,7 +815,13 @@ void CApplication::load_draw_internal() const
     if (use_reshade)
         render_reshade_effects();
 
-    loadingScreen->Update(load_stage, max_load_stage);
+    DrawLoadingUiOnly();
+}
+
+void CApplication::DrawLoadingUiOnly() const
+{
+    if (loadingScreen)
+        loadingScreen->Update(load_stage, max_load_stage);
 }
 
 bool CApplication::CheckCsCopMode()

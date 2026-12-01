@@ -1,4 +1,7 @@
 #include "stdafx.h"
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+#include "../../xr_3da/GameDx12ParticleCapture.h"
+#endif
 #include "r4.h"
 #include "../xrRender/fbasicvisual.h"
 #include "../../xr_3da/CustomHUD.h"
@@ -949,6 +952,10 @@ void CRender::OnCameraUpdated(bool from_actor)
 {
     ::Render->ViewBase.CreateFromMatrix(Device.mFullTransform, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
 
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+    if (Device.bNativeDx12Viewport && GameDx12UseR4ParticleSubmissions())
+        return; // Тот же обход выполнит поток владельца с готовой камерой кадра.
+#endif
     if (from_actor)
     {
         if (g_pGameLevel)

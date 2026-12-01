@@ -1,4 +1,7 @@
 #include "stdafx.h"
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+#include "../../xr_3da/GameDx12ParticleCapture.h"
+#endif
 
 #include "../../xr_3da/fmesh.h"
 #include "../../xr_3da/irenderable.h"
@@ -429,6 +432,19 @@ void R_dsgraph_structure::add_leafs_dynamic(IRenderable* root, dxRender_Visual* 
     case MT_PARTICLE_GROUP: {
         if (phase == CRender::PHASE_NORMAL)
         {
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+            if (captureWorldParticles)
+            {
+                struct Walk { R_dsgraph_structure& graph; IRenderable* root; Fmatrix& transform; };
+                Walk walk{*this, root, xform};
+                if (!PS::VisitNativeParticleGroup(pVisual, &walk, [](void* context, IRenderVisual* leaf) {
+                    auto& w = *static_cast<Walk*>(context);
+                    w.graph.add_leafs_dynamic(w.root, smart_cast<dxRender_Visual*>(leaf), w.transform);
+                }))
+                    malformedParticleGroup = true;
+                return;
+            }
+#endif
             // Add all children, doesn't perform any tests
             const PS::CParticleGroup* pG = smart_cast<PS::CParticleGroup*>(pVisual);
             for (auto& I : pG->items)
@@ -471,6 +487,9 @@ void R_dsgraph_structure::add_leafs_dynamic(IRenderable* root, dxRender_Visual* 
             if (phase == CRender::PHASE_NORMAL)
             {
                 pV->CalculateBones(TRUE);
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+                if (!captureWorldParticles)
+#endif
                 pV->CalculateWallmarks(root ? root->renderable_HUD() : false); //. bug?
             }
 
@@ -780,6 +799,10 @@ void R_dsgraph_structure::build_subspace(const IRender_Sector::sector_id_t& star
 void R_dsgraph_structure::reset()
 {
     context_id = CHW::INVALID_CONTEXT_ID;
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+    captureWorldParticles = false;
+    malformedParticleGroup = false;
+#endif
 
     val_feedback = nullptr;
 

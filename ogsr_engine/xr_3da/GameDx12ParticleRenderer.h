@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 
 #include "GameDx12FrameStructuredUpload.h"
 #include "GameDx12ParticleMaterials.h"
@@ -50,6 +51,13 @@ struct MaterialStamp
     bool operator==(const MaterialStamp&) const = default;
 };
 
+struct WorldSoftSurface
+{
+    // Coefficients of clip z and w from the actual row-vector projection.
+    std::array<float, 4> projectionDepth;
+    std::array<float, 4> fogPlane;
+};
+
 struct RenderInput
 {
     Prepared geometry;
@@ -57,6 +65,7 @@ struct RenderInput
     std::vector<MaterialKey> keys;
     CaptureCounts counts;
     double captureMs = 0, prepareMs = 0;
+    std::optional<WorldSoftSurface> worldSoft;
 };
 
 struct ResolvedMaterial
@@ -85,13 +94,13 @@ public:
         const RenderInput& source, std::span<const TextureBinding> textures, RenderFrame& frame);
     RecordedParticles Record(ID3D12GraphicsCommandList& list, const RenderFrame& frame, bool cutout,
         ID3D12DescriptorHeap& heap, uint32_t descriptorSize, LiveTextureBindings live, const float* viewProjection,
-        float alphaTest) const noexcept;
+        float alphaTest, const WorldSoftSurface* worldSoft = nullptr, uint32_t depthDescriptor = 0) const noexcept;
     void Reset() noexcept;
     void Quarantine() noexcept;
     uint64_t GeometryCapacity(uint32_t slot) const noexcept;
 
     static D3D12_RENDER_TARGET_BLEND_DESC BlendDescription(uint32_t mode) noexcept;
-    HRESULT Initialize(ID3D12Device& device, DXGI_FORMAT color, DXGI_FORMAT depth);
+    HRESULT Initialize(ID3D12Device& device, DXGI_FORMAT color, DXGI_FORMAT depth, bool worldSoft = false);
 
 private:
     struct Slot
@@ -107,6 +116,7 @@ private:
     std::array<Slot, SlotCount> slots_;
     std::vector<MaterialRecord> materials_;
     uint64_t registry_ = 0;
+    bool worldSoft_ = false;
     DXGI_FORMAT color_ = DXGI_FORMAT_UNKNOWN, depth_ = DXGI_FORMAT_UNKNOWN;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> root_;
     std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>, 18> states_;

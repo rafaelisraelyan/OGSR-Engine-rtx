@@ -52,6 +52,7 @@ public:
 
     virtual void OnFrame();
     void load_draw_internal() const;
+    void DrawLoadingUiOnly() const;
     void SetLoadingScreen(ILoadingScreen* newScreen);
     void DestroyLoadingScreen();
 

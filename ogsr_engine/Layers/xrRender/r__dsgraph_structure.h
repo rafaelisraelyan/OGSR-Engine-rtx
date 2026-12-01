@@ -33,6 +33,10 @@ public:
     bool pmask_wmark;
 
     bool main_pass{};
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+    bool captureWorldParticles{};
+    bool malformedParticleGroup{};
+#endif
 
     Fvector render_position{};
     float max_render_distance{-1.f};

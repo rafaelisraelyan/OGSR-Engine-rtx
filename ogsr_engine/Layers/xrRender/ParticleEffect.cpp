@@ -581,6 +581,77 @@ void CParticleEffect::Render(CBackend& cmd_list, float, bool)
 
 // Native DX12 capture boundary. The original R4 Render and simulation paths
 // above are unchanged; use exactly the same geometry producer on the owner.
+namespace
+{
+// Курсор выделяет память пропорционально глубине группы.
+struct GroupCursor
+{
+    const PS::CParticleGroup* group;
+    size_t item = 0;
+    size_t nextChild = 0;
+
+    bool Next(IRenderVisual*& visual)
+    {
+        while (item < group->items.size())
+        {
+            const auto& current = group->items[item];
+            if (nextChild == 0)
+            {
+                ++nextChild;
+                visual = current._effect;
+                return true;
+            }
+            const auto index = nextChild - 1;
+            if (index < current._children_related.size())
+            {
+                ++nextChild;
+                visual = current._children_related[index];
+                return true;
+            }
+            const auto freeIndex = index - current._children_related.size();
+            if (freeIndex < current._children_free.size())
+            {
+                ++nextChild;
+                visual = current._children_free[freeIndex];
+                return true;
+            }
+            ++item;
+            nextChild = 0;
+        }
+        return false;
+    }
+};
+}
+
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+bool PS::VisitNativeParticleGroup(IRenderVisual* root, void* context, void (*leaf)(void*, IRenderVisual*))
+{
+    std::vector<GroupCursor> stack;
+    std::unordered_set<const IRenderVisual*> active;
+    IRenderVisual* visual = root;
+    for (;;)
+    {
+        if (visual && visual->getType() == MT_PARTICLE_GROUP)
+        {
+            auto* group = dynamic_cast<CParticleGroup*>(visual);
+            if (!group || !active.insert(group).second)
+                return false;
+            stack.push_back({group});
+        }
+        else if (visual)
+            leaf(context, visual);
+
+        while (!stack.empty() && !stack.back().Next(visual))
+        {
+            active.erase(stack.back().group);
+            stack.pop_back();
+        }
+        if (stack.empty())
+            return true;
+    }
+}
+#endif
+
 void PS::CaptureNativeParticleRoots(std::span<IRenderVisual* const> roots, gameparticle12::Snapshot& snapshot)
 {
     using namespace gameparticle12;
@@ -668,45 +739,24 @@ void PS::CaptureNativeParticleRoots(std::span<IRenderVisual* const> roots, gamep
         snapshot.emitters.push_back(std::move(emitter));
     };
 
-    // Держим курсор на каждом уровне, чтобы обходить вложенные группы без
-    // рекурсии и не складывать всю группу в промежуточный список.
-    struct GroupCursor
+    if (snapshot.mode == CaptureMode::Submitted)
     {
-        const CParticleGroup* group;
-        size_t item = 0;
-        size_t nextChild = 0;
-
-        bool Next(IRenderVisual*& visual)
+        // Каждый вход уже прошёл admission одного R4 pass. Одинаковый
+        // указатель в другом pass является отдельным draw графа.
+        for (auto* visual : roots)
         {
-            while (item < group->items.size())
+            ++snapshot.counts.roots;
+            if (!visual)
             {
-                const auto& current = group->items[item];
-                if (nextChild == 0)
-                {
-                    ++nextChild;
-                    visual = current._effect;
-                    return true;
-                }
-                const auto index = nextChild - 1;
-                if (index < current._children_related.size())
-                {
-                    ++nextChild;
-                    visual = current._children_related[index];
-                    return true;
-                }
-                const auto freeIndex = index - current._children_related.size();
-                if (freeIndex < current._children_free.size())
-                {
-                    ++nextChild;
-                    visual = current._children_free[freeIndex];
-                    return true;
-                }
-                ++item;
-                nextChild = 0;
+                ++snapshot.counts.invalid;
+                continue;
             }
-            return false;
+            ++snapshot.counts.visited;
+            captureEffect(visual);
         }
-    };
+        return;
+    }
+
     std::vector<GroupCursor> groups;
     for (auto* root : roots)
     {

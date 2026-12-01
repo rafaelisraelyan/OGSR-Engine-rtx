@@ -14,9 +14,10 @@
 #include <limits>
 #include <new>
 #include <stdexcept>
+#include "Environment.h"
 
 std::optional<gameparticle12::RenderInput> CaptureNativeParticles(uint64_t session, uint64_t epoch,
-    uint64_t frame, bool render, bool diagnostics)
+    uint64_t frame, bool render, bool diagnostics, uint32_t width, uint32_t height)
 {
     if (!g_pGamePersistent || (!render && !diagnostics))
         return std::nullopt;
@@ -28,8 +29,19 @@ std::optional<gameparticle12::RenderInput> CaptureNativeParticles(uint64_t sessi
         snapshot.session = session;
         snapshot.epoch = epoch;
         snapshot.frame = frame;
-        snapshot.mode = render ? CaptureMode::Native : CaptureMode::Diagnostic;
-        // Пока список производителей берётся из ps_active, даже при включённой отрисовке.
+        const bool submitted = render && GameDx12UseR4ParticleSubmissions();
+        snapshot.mode = submitted ? CaptureMode::Submitted : render ? CaptureMode::Native : CaptureMode::Diagnostic;
+        if (submitted)
+        {
+            if (!GameDx12CaptureR4ParticleSubmissions(snapshot, width, height))
+            {
+                Msg("ph_dx12_particles: state=rejected source=r4_submissions reason=admission");
+                return std::nullopt;
+            }
+            if (diagnostics)
+                CaptureNativeParticles(session, epoch, frame, false, true, width, height);
+        }
+        else
         {
             std::vector<IRenderVisual*> roots;
             if (!render)
@@ -91,11 +103,11 @@ std::optional<gameparticle12::RenderInput> CaptureNativeParticles(uint64_t sessi
             }
         }
         const auto& c = snapshot.counts;
-        if (diagnostics) Msg("ph_dx12_particles: state=captured_only session=%llu epoch=%llu frame=%llu active=%u "
+        if (diagnostics) Msg("ph_dx12_particles: state=captured_only source=%s session=%llu epoch=%llu frame=%llu active=%u "
             "roots=%u visited=%u duplicate=%u hud=%u empty=%u unsupported=%u invalid=%u budget=%u "
             "source_quads=%llu truncated_quads=%llu copied_quads=%u invalid_quads=%u emitters=%u "
             "packets=%u vertices=%u indices=%u gr=%s gr_submitted=%llu gr_completed=%llu",
-            static_cast<unsigned long long>(session), static_cast<unsigned long long>(epoch),
+            submitted ? "r4_submissions" : "ps_active", static_cast<unsigned long long>(session), static_cast<unsigned long long>(epoch),
             static_cast<unsigned long long>(snapshot.frame), static_cast<unsigned>(g_pGamePersistent->ps_active.size()),
             c.roots, c.visited, c.duplicate, c.hud, c.empty, c.unsupported, c.invalid, c.budget,
             static_cast<unsigned long long>(c.sourceQuads), static_cast<unsigned long long>(c.truncatedQuads),
@@ -118,6 +130,30 @@ std::optional<gameparticle12::RenderInput> CaptureNativeParticles(uint64_t sessi
         RenderInput output;
         if (render)
         {
+            if (submitted)
+            {
+                const auto* mixed = g_pGamePersistent->Environment().CurrentEnv;
+                const auto& v = Device.mFullTransform;
+                const auto& p = Device.mProject;
+                const float x = v._14 + v._13, y = v._24 + v._23, z = v._34 + v._33;
+                const float norm = std::hypot(x, y, z);
+                const float fogRange = mixed ? mixed->fog_far - mixed->fog_near : 0.0f;
+                if (!mixed || norm <= 0 || fogRange <= 0 || p._34 == 0 ||
+                    !std::isfinite(fogRange) || !std::isfinite(norm))
+                {
+                    Msg("ph_dx12_particles: state=rejected source=r4_submissions reason=projection_or_fog");
+                    return std::nullopt;
+                }
+                const float scale = 1 / (norm * fogRange);
+                WorldSoftSurface surface{{p._33, p._43, p._34, p._44},
+                    {-x * scale, -y * scale, -z * scale,
+                        1 - (v._44 + v._43) * scale + mixed->fog_near / fogRange}};
+                const auto finite = [](float value) { return std::isfinite(value); };
+                if (!std::all_of(surface.projectionDepth.begin(), surface.projectionDepth.end(), finite) ||
+                    !std::all_of(surface.fogPlane.begin(), surface.fogPlane.end(), finite))
+                    return std::nullopt;
+                output.worldSoft = surface;
+            }
             output.keys.resize(snapshot.emitters.size());
             for (size_t i = 0; i < snapshot.emitters.size(); ++i)
             {

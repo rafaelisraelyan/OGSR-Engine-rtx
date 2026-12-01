@@ -2,6 +2,9 @@
 #include "dxFontRender.h"
 
 #include "../../xr_3da/GameFont.h"
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+#include "../../xr_3da/GameDx12Ui.h"
+#endif
 
 dxFontRender::dxFontRender() {}
 
@@ -22,6 +25,13 @@ extern ENGINE_API Fvector2 g_current_font_scale;
 
 void dxFontRender::OnRender(CGameFont& owner)
 {
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+    if (owner.strings.empty())
+        return;
+    if (gameui12::DrawFont(owner, pShader._get(), g_current_font_scale.x, g_current_font_scale.y,
+        ps_r2_ls_flags_ext.test(R2FLAGEXT_FONT_SHADOWS)))
+        return;
+#endif
     VERIFY(g_bRendering);
     if (owner.strings.empty())
         return;

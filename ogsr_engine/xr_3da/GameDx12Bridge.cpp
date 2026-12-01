@@ -18,6 +18,9 @@
 #include "EngineFrameTelemetry.h"
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 #include "GameDx12ParticlePreparation.h"
+#include "GameDx12Ui.h"
+#include "Render.h"
+#include "x_ray.h"
 #endif
 
 #ifdef OGSR_J2B_M1_RUNTIME_PROBE
@@ -68,6 +71,8 @@
 #include <utility>
 
 using Microsoft::WRL::ComPtr;
+
+extern ENGINE_API BOOL g_bRendering;
 
 BridgeQuarantineStorage g_bridgeQuarantine;
 
@@ -182,6 +187,8 @@ struct BridgeStateData
     uint64_t rejectedFrames = 0;
     uint64_t nativeScenePresents = 0;
     uint64_t nativeDiagnosticPresents = 0;
+    uint64_t screenSerial = 0;
+    bool screenActive = false;
     struct NativeSample
     {
         uint64_t present = 0, frame = 0;
@@ -2359,6 +2366,14 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
             const GameDx12StaticSceneOwner12 upload{
                 state.device.Get(), state.queue.Get(), state.fence.Get(), state.fenceEvent,
                 state.allocator.Get(), state.list.Get(), &state.fenceValue};
+            if (!pending.flyCamera)
+            {
+                static const bool drawParticles = LightingFlag("OGSR_DX12_GAME_PARTICLES");
+                static const bool inspectParticles = LightingFlag("OGSR_DX12_GAME_PARTICLE_CAPTURE");
+                const bool sample = inspectParticles && pending.gameFrame % 120 == 0;
+                pending.particles = CaptureNativeParticles(pending.session, pending.epoch, pending.gameFrame,
+                    drawParticles, sample, pending.recording.width, pending.recording.height);
+            }
             const auto captureStart = state.native.Measuring() ? FrameClock::now() : FrameClock::time_point{};
             gamesolar12::FrameState solarState;
             const CEnvironment* environmentOwner = g_pGamePersistent ? &g_pGamePersistent->Environment() : nullptr;
@@ -2385,13 +2400,6 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
                 control.direction = pending.lighting.sunDirection;
                 Msg("ph_dx12_solar_control: status=fixed_only frame=%llu",
                     static_cast<unsigned long long>(pending.lighting.frame));
-            }
-            if (!pending.flyCamera)
-            {
-                static const bool drawParticles = LightingFlag("OGSR_DX12_GAME_PARTICLES");
-                static const bool inspectParticles = LightingFlag("OGSR_DX12_GAME_PARTICLE_CAPTURE");
-                pending.particles = CaptureNativeParticles(pending.session, pending.epoch, pending.gameFrame,
-                    drawParticles, inspectParticles && pending.gameFrame % 120 == 0);
             }
             pending.water = CaptureWater(state, environmentSource);
             pending.captureOk = state.gameVisuals.Prepare(*g_pGameLevel, pending.position, state.staticScene, upload, pending.reason);
@@ -2494,6 +2502,81 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
     return true;
 }
 
+HRESULT RecordNativeScreen(BridgeStateData& state, GameDx12NativeFrame12::Recording recording,
+    gameui12::FrameMode mode)
+{
+    if (state.screenActive || g_bRendering || state.screenSerial == UINT64_MAX || state.captureEpoch == UINT64_MAX)
+        return E_UNEXPECTED;
+    HRESULT hr = state.native.BeginScreenOverlay(recording.list);
+    if (FAILED(hr))
+        return hr;
+    struct RenderScope
+    {
+        bool& active;
+        bool priorUI;
+        explicit RenderScope(bool& flag) : active(flag), priorUI(::Render->ui_is_rendering)
+        {
+            active = true;
+            g_bRendering = TRUE;
+        }
+        ~RenderScope()
+        {
+            ::Render->ui_is_rendering = priorUI;
+            g_bRendering = FALSE;
+            active = false;
+        }
+    } scope(state.screenActive);
+    return state.staticScene.ScreenRenderer().Render(state.staticScene, recording,
+        state.captureEpoch + 1, ++state.screenSerial, &mode, [](void* context)
+        {
+            const auto phase = *static_cast<gameui12::FrameMode*>(context);
+            if (phase == gameui12::FrameMode::Loading)
+            {
+                if (pApp)
+                    pApp->DrawLoadingUiOnly();
+                return;
+            }
+            GameDx12DrawGameScreenUi(IsMainMenuActive(),
+                phase == gameui12::FrameMode::Gameplay || phase == gameui12::FrameMode::PausedOverlay);
+            if (Console)
+                Console->OnRender();
+        });
+}
+
+void RenderNativeScreenOnly(BridgeStateData& state, gameui12::FrameMode mode)
+{
+    if (mode == gameui12::FrameMode::Inactive || state.state != BridgeState::Ready || state.nativeFailed ||
+        state.screenActive || state.pendingNative.valid || g_bRendering)
+        return;
+    const GameDx12NativeFrame12::Owner owner{
+        *state.device.Get(), *state.queue.Get(), *state.fence.Get(), state.fenceEvent, state.fenceValue};
+    GameDx12NativeFrame12::Recording recording{};
+    HRESULT hr = state.native.Begin(Device.m_hWnd, owner, recording);
+    if (hr == S_FALSE)
+        return;
+    if (SUCCEEDED(hr))
+    {
+        hr = RecordNativeScreen(state, recording, mode);
+        if (SUCCEEDED(hr))
+        {
+            state.native.SetPresentationConfig({psDeviceFlags.test(rsVSync) != 0, false, true, 60});
+            hr = state.native.Present(owner, 0);
+        }
+        else if (FAILED(state.native.Cancel()))
+            QuarantineForGeometryUnknown("native_screen_cancel");
+    }
+    if (FAILED(hr))
+    {
+        Msg("ph_dx12_ui: standalone frame failed mode=%u hr=0x%08x",
+            static_cast<unsigned>(mode), static_cast<unsigned>(hr));
+        if (state.native.CompletionUnknown() || state.staticScene.GpuCompletionUnknown())
+        {
+            state.nativeFailed = true;
+            QuarantineForGeometryUnknown("native_screen");
+        }
+    }
+}
+
 void RenderPreparedNativeFrame(BridgeStateData& state)
 {
     auto& pending = state.pendingNative;
@@ -2586,6 +2669,17 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
         }
         if (FAILED(hr))
             state.native.Cancel();
+    }
+    if (SUCCEEDED(hr) && gameui12::Enabled())
+    {
+        const auto mode = gameui12::SelectMode(true, false, true, IsMainMenuActive(), Device.Paused());
+        hr = RecordNativeScreen(state, recording, mode);
+        if (FAILED(hr))
+        {
+            reason = "native screen overlay";
+            if (FAILED(state.native.Cancel()))
+                QuarantineForGeometryUnknown("native_overlay_cancel");
+        }
     }
     const auto presentStart = FrameClock::now();
     const auto fenceBeforePresent = state.fenceValue;
@@ -4083,6 +4177,25 @@ static void GameDx12Bridge_RunLegacyOrCapture(bool splitNative, bool& nativePrep
     if (!EnsureOwnerThread("frame"))
         return;
     BridgeStateData& state = State();
+    if (state.nativeRequested && gameui12::Enabled())
+    {
+        const bool levelReady = state.levelActive && g_pGameLevel && g_pGameLevel->bReady;
+        const auto mode = gameui12::SelectMode(Device.b_is_Ready && Device.b_is_Active,
+            load_screen_renderer.b_registered, levelReady,
+            IsMainMenuActive(), Device.Paused());
+        if (mode == gameui12::FrameMode::Inactive)
+            return;
+        if (mode == gameui12::FrameMode::StartupMenu || mode == gameui12::FrameMode::Loading ||
+            (IsMainMenuActive() && (state.staticSceneRequested && !state.staticSceneBound)))
+        {
+            if (state.lastGameFrame != Device.dwFrame)
+            {
+                state.lastGameFrame = Device.dwFrame;
+                RenderNativeScreenOnly(state, mode);
+            }
+            return;
+        }
+    }
     auto& solar = state.solarControl;
     if (state.nativeRequested && !solar.announced)
     {
@@ -4114,7 +4227,7 @@ static void GameDx12Bridge_RunLegacyOrCapture(bool splitNative, bool& nativePrep
         ReportSolarWait(state, "viewport_unavailable");
         return;
     }
-    if (state.nativeRequested && !state.nativeGameplayStarted)
+    if (state.nativeRequested && !gameui12::Enabled() && !state.nativeGameplayStarted)
     {
         state.nativeGameplayStarted = true;
         // В этом preview меню R4 не выводится. Startup -start может
@@ -4573,6 +4686,21 @@ bool GameDx12Bridge_BeginFrameCapture()
     bool nativePrepared = false;
     GameDx12Bridge_RunLegacyOrCapture(true, nativePrepared);
     return nativePrepared;
+}
+
+bool GameDx12Bridge_DrawLoadingUi()
+{
+    if (!gameui12::Enabled() || !GameDx12Bridge_UsesNativeViewport())
+        return false;
+    if (!EnsureOwnerThread("loading_screen"))
+        return true;
+    auto& state = State();
+    if (state.screenActive || state.pendingNative.valid || g_bRendering)
+        return true;
+    ++Device.dwFrame;
+    const auto mode = gameui12::SelectMode(Device.b_is_Ready && Device.b_is_Active, true, false, false, false);
+    RenderNativeScreenOnly(state, mode);
+    return true;
 }
 
 void GameDx12Bridge_RenderPreparedFrame()

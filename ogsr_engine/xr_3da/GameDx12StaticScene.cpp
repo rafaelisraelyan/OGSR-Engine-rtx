@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "GameDx12StaticScene.h"
+#include "GameDx12ParticleCapture.h"
 #include "GameDx12SceneDetailBindings.h"
 #include "GameDx12TextureUpload.h"
 #include "GameDx12ColorGeometry.h"
@@ -160,6 +161,8 @@ constexpr uint32_t kMaxTerrainSets = 128;
 constexpr uint32_t kNullLocalShadowDescriptor = kTerrainDescriptor +
     kTerrainTextureCount * (1 + kMaxTerrainSets);
 constexpr uint32_t kSceneDescriptorCount = kNullLocalShadowDescriptor + 1;
+constexpr uint32_t kSoftParticleDepthFirst = kSceneDescriptorCount;
+constexpr uint32_t kScreenDescriptorCount = kMaxTextures;
 static_assert(kSunShadowDescriptor == kMaxTextures + 1);
 static_assert(kNullWaterDescriptor == kSunShadowDescriptor + 1);
 static_assert(kLocalShadowDescriptor == kNullWaterDescriptor +
@@ -2306,7 +2309,7 @@ StaticSceneQuarantine12 g_staticQuarantine;
 GameDx12StaticScene12::~GameDx12StaticScene12()
 {
     // Любой ещё удерживаемый объект может иметь неизвестное завершение.
-    if (m_loaded || m_gpuUnknown || m_uploadSubmitted || m_passSubmitted)
+    if (m_loaded || m_gpuUnknown || m_uploadSubmitted || m_passSubmitted || !m_screenTextures.empty())
         QuarantineGpu();
     else
         ReleaseGpu();
@@ -3225,6 +3228,54 @@ bool GameDx12StaticScene12::CreatePools(
     return true;
 }
 
+HRESULT GameDx12StaticScene12::EnsureSharedTextureHeap(ID3D12Device& device, bool pageSampling)
+{
+    if (m_gpuUnknown)
+        return E_UNEXPECTED;
+    if (m_textureHeap)
+        return S_OK;
+
+    const uint32_t screenCount = gameui12::Enabled() ? kScreenDescriptorCount : 0;
+    const uint32_t firstScreen = kSoftParticleDepthFirst +
+        (GameDx12UseR4ParticleSubmissions() ? GameDx12NativeFrame12::kFrameCount : 0);
+    const uint32_t necessary = firstScreen + screenCount;
+    D3D12_DESCRIPTOR_HEAP_DESC heap{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+        pageSampling ? D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_2 : necessary,
+        D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0};
+    auto result = device.CreateDescriptorHeap(&heap, IID_PPV_ARGS(m_textureHeap.GetAddressOf()));
+    if (FAILED(result) && pageSampling)
+    {
+        heap.NumDescriptors = necessary;
+        result = device.CreateDescriptorHeap(&heap, IID_PPV_ARGS(m_textureHeap.GetAddressOf()));
+    }
+    if (FAILED(result))
+        return result;
+
+    m_textureDescriptorSize = device.GetDescriptorHandleIncrementSize(heap.Type);
+    m_screenDescriptorFirst = firstScreen;
+    m_screenDescriptorCount = screenCount;
+    return m_textureDescriptorSize ? S_OK : E_UNEXPECTED;
+}
+
+HRESULT GameDx12StaticScene12::BeginScreenTextures(const GameDx12NativeFrame12::Recording& recording)
+{
+    if (!recording.device || !recording.list || recording.slot >= m_screenTransfers.size() || !gameui12::Enabled())
+        return E_INVALIDARG;
+    const auto result = EnsureSharedTextureHeap(*recording.device,
+        game_shadow12::ShadowDescriptors::Supported(*recording.device));
+    if (FAILED(result))
+        return result;
+    if (!recording.StageScreenUploads({this, [](void* owner, auto outcome) noexcept
+        { static_cast<GameDx12StaticScene12*>(owner)->CompleteScreenUploads(outcome); }}))
+        return E_UNEXPECTED;
+    m_screenUploadSlot = recording.slot;
+    auto& transfer = m_screenTransfers[recording.slot];
+    for (size_t i = transfer.first; i < transfer.end; ++i)
+        m_screenTextures[i].upload.Reset();
+    transfer = {m_screenTextures.size(), m_screenTextures.size(), 0};
+    return S_OK;
+}
+
 bool GameDx12StaticScene12::CreateTextures(
     const GameDx12StaticSceneOwner12& owner,
     const std::vector<GameDx12SceneTexture12>& textures, bool append,
@@ -3238,29 +3289,17 @@ bool GameDx12StaticScene12::CreateTextures(
     nullSrv.Texture2D.MipLevels = 1;
     if (!append)
     {
-        D3D12_DESCRIPTOR_HEAP_DESC heap{};
-        heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-        heap.NumDescriptors = kSceneDescriptorCount;
-        heap.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-        if (m_shadowPageSampling)
-            heap.NumDescriptors = D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_2;
-        HRESULT heapResult = device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(m_textureHeap.GetAddressOf()));
-        if (FAILED(heapResult) && m_shadowPageSampling)
-        {
-            // Таблица из одной legacy-страницы помещается и в исходную heap.
-            heap.NumDescriptors = kSceneDescriptorCount;
-            heapResult = device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(m_textureHeap.GetAddressOf()));
-        }
+        const HRESULT heapResult = EnsureSharedTextureHeap(*device, m_shadowPageSampling);
         if (FAILED(heapResult))
             return Fail(reason, "scene descriptor heap creation failed");
-        if (heap.NumDescriptors > kSceneDescriptorCount)
+        const uint32_t shadowFirst = m_screenDescriptorFirst + m_screenDescriptorCount;
+        if (m_shadowPageSampling && m_textureHeap->GetDesc().NumDescriptors > shadowFirst)
         {
             auto descriptors = std::make_unique<game_shadow12::ShadowDescriptors>();
-            if (FAILED(descriptors->Initialize(*device, *owner.fence, *m_textureHeap.Get(), kSceneDescriptorCount)))
+            if (FAILED(descriptors->Initialize(*device, *owner.fence, *m_textureHeap.Get(), shadowFirst)))
                 return Fail(reason, "shadow descriptor tail initialization failed");
             m_shadowDescriptors = std::move(descriptors);
         }
-        m_textureDescriptorSize = device->GetDescriptorHandleIncrementSize(heap.Type);
         if (m_textureDescriptorSize == 0 || (m_sunShadow &&
             (m_sunShadowSlices == 0 || m_sunShadowSlices > game_shadow12::MaxSunCascades ||
              m_sunShadow->GetDesc().DepthOrArraySize != m_sunShadowSlices)))
@@ -5958,6 +5997,10 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         list->SetGraphicsRoot32BitConstants(kSolarProbePixelRoot, 2, disabledSolarPixel, 0);
     }
     gameaux12::SortDeferredDraws(deferred, gameaux12::TransparencyEnabled());
+    const auto* worldSoft = particles && particles->worldSoft ? &*particles->worldSoft : nullptr;
+    const bool needsMixedTransparentOrder = worldSoft && (std::any_of(deferred.begin(), deferred.end(),
+        [](const auto& draw) { return draw.surface == SurfaceMode::Translucent; }) ||
+        (waterAvailable && m_pipelinePuddle && !m_puddles.empty() && water.wetness > 0.0f));
     const auto beginWater = [&]()
     {
         if (waterPass)
@@ -6068,9 +6111,34 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     if (particles)
     {
         const auto start = Clock::now();
-        recording.StampParticles(false, false);
-        const auto transparent = m_particleRenderer.Record(*list, particleFrame, false, *textureHeap,
-            m_textureDescriptorSize, LiveParticleTextures(), &logicalViewProjection._11, threshold);
+        gameparticle12::RecordedParticles transparent;
+        if (!particleFrame.plan.batches.empty() && !needsMixedTransparentOrder)
+        {
+            uint32_t depthDescriptor = 0;
+            if (worldSoft)
+            {
+                depthDescriptor = kSoftParticleDepthFirst + frameSlot;
+                if (depthDescriptor >= m_screenDescriptorFirst)
+                    return Fail(reason, "soft particle depth descriptor range");
+                auto cpu = textureHeap->GetCPUDescriptorHandleForHeapStart();
+                cpu.ptr += static_cast<SIZE_T>(depthDescriptor) * m_textureDescriptorSize;
+                D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+                view.Format = DXGI_FORMAT_R32_FLOAT;
+                view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+                view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+                view.Texture2D.MipLevels = 1;
+                recording.device->CreateShaderResourceView(recording.depth, &view, cpu);
+                recording.SetParticleDepthSampling(true);
+            }
+            recording.StampParticles(false, false);
+            transparent = m_particleRenderer.Record(*list, particleFrame, false, *textureHeap,
+                m_textureDescriptorSize, LiveParticleTextures(), &logicalViewProjection._11, threshold, worldSoft, depthDescriptor);
+            if (worldSoft)
+                recording.SetParticleDepthSampling(false);
+        }
+        else if (needsMixedTransparentOrder && !particleFrame.plan.batches.empty() && particleFrame.plan.frame % 120 == 0)
+            Msg("ph_dx12_particles: capture=ready draw=unavailable reason=mixed_transparency_order batches=%zu",
+                particleFrame.plan.batches.size());
         if (transparent.draws)
             recording.StampParticles(false, true);
         particleRecorded.draws += transparent.draws;
@@ -6188,7 +6256,7 @@ void GameDx12StaticScene12::ReleaseGpu()
         texture.upload.Reset();
     }
     m_textures.clear();
-    m_textureKeys.clear();
+    std::erase_if(m_textureKeys, [](const auto& entry) { return !entry.first.starts_with('\n'); });
     m_auxGeometry.clear();
     m_auxMeshes.clear();
     m_auxResources = {};
@@ -6217,7 +6285,8 @@ void GameDx12StaticScene12::ReleaseGpu()
     m_sunBiasPipelines = {};
     m_shadowDescriptors.reset();
     m_adaptiveShadows.reset();
-    m_textureHeap.Reset();
+    if (!m_screenDescriptorCount)
+        m_textureHeap.Reset();
     m_pipelineUv24.Reset();
     m_pipelineUv24Cutout.Reset();
     m_pipelineClassicCutout.Reset();
@@ -6322,6 +6391,14 @@ void GameDx12StaticScene12::QuarantineGpu() noexcept
         m_adaptiveShadows.reset();
     }
     park(g_staticQuarantine.heap, m_textureHeap.Detach());
+    for (auto& texture : m_screenTextures)
+    {
+        // Unknown completion, как у particle и shadow uploads.
+        texture.image.Detach();
+        texture.upload.Detach();
+    }
+    m_screenTextures.clear();
+    m_screenRenderer.Quarantine();
     park(g_staticQuarantine.pipelineState, m_pipelineState.Detach());
     if (g_staticQuarantine.pipelineState != nullptr)
         m_pipelineUv24.Detach();
@@ -6338,6 +6415,12 @@ void GameDx12StaticScene12::Shutdown(bool gpuCompletionConfirmed)
     if (gpuCompletionConfirmed && !m_gpuUnknown)
     {
         ReleaseGpu();
+        m_screenTextures.clear();
+        m_screenRenderer.Reset();
+        m_screenTransfers = {};
+        m_screenDescriptorFirst = m_screenDescriptorCount = 0;
+        m_textureKeys.clear();
+        m_textureHeap.Reset();
         return;
     }
     QuarantineGpu();

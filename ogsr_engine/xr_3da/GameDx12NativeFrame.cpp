@@ -1055,6 +1055,18 @@ void GameDx12NativeFrame12::Recording::EndWater() const noexcept
         list->EndQuery(frame->m_slots[slot].timingQueries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 6);
 }
 
+void GameDx12NativeFrame12::Recording::SetParticleDepthSampling(bool enabled) const noexcept
+{
+    constexpr auto sampled = D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    list->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+    const auto transition = ColorBarrier(depth,
+        enabled ? D3D12_RESOURCE_STATE_DEPTH_WRITE : sampled,
+        enabled ? sampled : D3D12_RESOURCE_STATE_DEPTH_WRITE);
+    list->ResourceBarrier(1, &transition);
+    const auto view = enabled ? readOnlyDsv : dsv;
+    list->OMSetRenderTargets(1, &rtv, FALSE, &view);
+}
+
 void GameDx12NativeFrame12::Recording::StampParticles(bool cutout, bool end) const noexcept
 {
     if (!frame || !list || slot != frame->m_slot || frame->m_activeList != list)
@@ -1077,17 +1089,29 @@ bool GameDx12NativeFrame12::Recording::StageParticleUploads(ParticleUploadBatch 
     return true;
 }
 
-void GameDx12NativeFrame12::CompleteParticleUploads(ParticleUploadOutcome outcome) noexcept
+bool GameDx12NativeFrame12::Recording::StageScreenUploads(ParticleUploadBatch uploads) const noexcept
+{
+    if (!frame || !frame->m_recording || frame->m_unknown || frame->m_slot != slot ||
+        frame->m_activeList != list || !uploads.owner || !uploads.finish || frame->m_pendingScreenUploads.finish)
+        return false;
+    frame->m_pendingScreenUploads = uploads;
+    return true;
+}
+
+void GameDx12NativeFrame12::CompleteTextureUploads(ParticleUploadOutcome outcome) noexcept
 {
     const auto uploads = std::exchange(m_pendingParticleUploads, {});
+    const auto screen = std::exchange(m_pendingScreenUploads, {});
     if (uploads.finish)
         uploads.finish(uploads.owner, outcome);
+    if (screen.finish)
+        screen.finish(screen.owner, outcome);
 }
 
 HRESULT GameDx12NativeFrame12::Cancel() noexcept
 {
     const auto close = CloseRecording();
-    CompleteParticleUploads(FAILED(close) ? ParticleUploadOutcome::Unknown : ParticleUploadOutcome::Cancelled);
+    CompleteTextureUploads(FAILED(close) ? ParticleUploadOutcome::Unknown : ParticleUploadOutcome::Cancelled);
     for (auto& entry : m_pendingShadowContent)
         if (auto* cache = std::exchange(entry, nullptr))
             cache->CancelUnsubmitted();
@@ -1214,7 +1238,9 @@ HRESULT GameDx12NativeFrame12::FinishCapture(const Owner& owner, uint64_t fence)
 HRESULT GameDx12NativeFrame12::BeginScreenOverlay(ID3D12GraphicsCommandList*& list) noexcept
 {
     list = nullptr;
-    if (!m_recording || m_unknown || m_submitted || !m_activeList ||
+    // m_submitted остаётся установленным до Drain. Begin уже дождался
+    // fence текущего слота и выдал активный список нового кадра.
+    if (!m_recording || m_unknown || !m_activeList ||
         !m_width || !m_height || m_slot >= kFrameCount)
         return E_UNEXPECTED;
     auto& slot = m_slots[m_slot];
@@ -1342,7 +1368,7 @@ HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame)
     m_cpuTiming.closeMs += ms(closing, now());
     if (FAILED(close))
     {
-        CompleteParticleUploads(ParticleUploadOutcome::Unknown);
+        CompleteTextureUploads(ParticleUploadOutcome::Unknown);
         Cancel();
         return close;
     }
@@ -1379,7 +1405,7 @@ HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame)
     const auto quarantineCaches = [&] { for (auto* cache : caches) if (cache) cache->Quarantine(); };
     if (FAILED(signal))
     {
-        CompleteParticleUploads(ParticleUploadOutcome::Unknown);
+        CompleteTextureUploads(ParticleUploadOutcome::Unknown);
         if (descriptors)
             descriptors->Quarantine();
         quarantineCaches();
@@ -1387,7 +1413,7 @@ HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame)
         return signal;
     }
     owner.fenceValue = slot.fence = value;
-    CompleteParticleUploads(ParticleUploadOutcome::Submitted);
+    CompleteTextureUploads(ParticleUploadOutcome::Submitted);
     if (descriptors)
     {
         const auto commit = descriptors->CommitSubmitted(owner.fence, value);
@@ -1516,7 +1542,7 @@ void GameDx12NativeFrame12::Release() noexcept
 
 void GameDx12NativeFrame12::Quarantine() noexcept
 {
-    CompleteParticleUploads(ParticleUploadOutcome::Unknown);
+    CompleteTextureUploads(ParticleUploadOutcome::Unknown);
     if (auto* descriptors = std::exchange(m_pendingShadowDescriptors, nullptr))
         descriptors->Quarantine();
     for (auto& entry : m_pendingShadowContent)

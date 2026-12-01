@@ -4,6 +4,11 @@
 #include "../xrRender/FBasicVisual.h"
 #include "../../xr_3da/XR_IOConsole.h"
 #include "../../xr_3da/xr_ioc_cmd.h"
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+#include "../../xr_3da/GameDx12ParticleCapture.h"
+#include <cstdlib>
+#include <cstring>
+#endif
 
 float g_fSCREEN;
 
@@ -60,7 +65,7 @@ void render_main::calculate_dynamic()
 
         auto& dsgraph_main = RImplementation.get_imm_context();
 
-        RImplementation.main_pass_dynamic(dsgraph_main, true);
+        RImplementation.main_pass_dynamic(dsgraph_main);
 
         Device.Statistic->RenderCALC.End();
     });
@@ -97,7 +102,7 @@ void render_main::sync() const
 
 constexpr u32 batch_size = 5;
 
-void CRender::calculate_particles_async()
+void CRender::calculate_particles_async(bool owner)
 {
     if (!ps_r2_ls_flags_ext.test(R2FLAGEXT_DISABLE_PARTICLES))
     {
@@ -105,6 +110,17 @@ void CRender::calculate_particles_async()
         v.CreateFromMatrix(Device.mFullTransform, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
 
         g_SpatialSpace->q_frustum(lstParticlesCalculation, 0, STYPE_RENDERABLE | STYPE_PARTICLE, v);
+
+        if (owner)
+        {
+            for (auto* spatial : lstParticlesCalculation)
+            {
+                if (auto* instance = smart_cast<CPS_Instance*>(spatial); instance && !instance->Locked())
+                    instance->PerformFrame();
+            }
+            lstParticlesCalculation.clear();
+            return;
+        }
 
         //Msg("Particles calculation: %d objects", lstParticlesCalculation.size());
 
@@ -198,7 +214,7 @@ void CRender::calculate_particles_wait()
 
 #include "../../Include/xrRender/Kinematics.h"
 
-void CRender::calculate_bones_async()
+void CRender::calculate_bones_async(bool owner)
 {
     if (ps_r2_ls_flags.test(R2FLAG_EXP_MT_BONES))
     {
@@ -250,7 +266,13 @@ void CRender::calculate_bones_async()
             }
         };
 
-        bones_async_awaiter = TTAPI->submit(calculate_bones);
+        if (owner)
+        {
+            calculate_bones();
+            lstBonesCalculation.clear();
+        }
+        else
+            bones_async_awaiter = TTAPI->submit(calculate_bones);
     }
 }
 
@@ -372,27 +394,10 @@ void CRender::UpdateSectors()
     }
 }
 
-void CRender::Calculate()
+void CRender::CalculateViewThresholds(u32 width, u32 height)
 {
-    if (!g_pGameLevel)
-        return;
-
-    ui_is_rendering = false;
-
-    ZoneScopedN("r2_calculate");
-
-    //IMainMenu* pMainMenu = g_pGamePersistent ? g_pGamePersistent->m_pMainMenu : 0;
-    //bool bMenu = pMainMenu ? pMainMenu->CanSkipSceneRendering() : false;
-
-    //if (!(g_pGameLevel && g_hud) || bMenu)
-    //{
-    //    return;
-    //}
-
-    // Transfer to global space to avoid deep pointer access
-    IRender_Target* T = getTarget();
     const float fov_factor = _sqr(90.f / Device.fFOV);
-    g_fSCREEN = float(T->get_width(RCache) * T->get_height(RCache)) * fov_factor * (EPS_S + ps_r__LOD);
+    g_fSCREEN = float(width * height) * fov_factor * (EPS_S + ps_r__LOD);
 
     r_ssaDISCARD = _sqr(ps_r__ssaDISCARD) / g_fSCREEN;
 
@@ -403,7 +408,131 @@ void CRender::Calculate()
     r_ssaGLOD_end = _sqr(ps_r__GLOD_ssa_end / 3) / g_fSCREEN;
 
     r_dtex_paralax_range = ps_r2_df_parallax_range * g_fSCREEN / (1024.f * 768.f);
+}
 
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+bool GameDx12UseR4ParticleSubmissions() noexcept
+{
+    static const bool enabled = [] {
+        const auto* draw = std::getenv("OGSR_DX12_GAME_PARTICLES");
+        const auto* source = std::getenv("OGSR_DX12_GAME_PARTICLE_SUBMISSIONS");
+        return draw && source && std::strcmp(draw, "1") == 0 && std::strcmp(source, "1") == 0;
+    }();
+    return enabled;
+}
+
+bool GameDx12CaptureR4ParticleSubmissions(gameparticle12::Snapshot& snapshot, uint32_t width, uint32_t height)
+{
+    return RImplementation.CaptureParticleSubmissions(snapshot, width, height);
+}
+
+bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, u32 width, u32 height)
+{
+    if (!Device.bNativeDx12Viewport || !g_SpatialSpace || !g_pGameLevel || !g_pGamePersistent ||
+        snapshot.frame != Device.dwFrame || !width || !height || ShouldSkipRender())
+        return false;
+    // Native меняет горизонтальную проекцию при несовпадении аспектов.
+    // До адаптации HOM/portals для этой камеры запрещаем смешивать два вида.
+    if (uint64_t(width) * Device.dwHeight != uint64_t(height) * Device.dwWidth)
+        return false;
+    if (ps_r2_ls_flags_ext.test(R2FLAGEXT_DISABLE_PARTICLES))
+        return true;
+    if (std::exchange(m_bFirstFrameAfterReset, false))
+        return true;
+
+    // Камера готова, TTAPI этого кадра ещё не запущен.
+    r_main.sync();
+    calculate_particles_wait();
+    calculate_bones_wait();
+    if (update_sectors_awaiter.valid())
+        update_sectors_awaiter.wait();
+    struct BorrowedSpatials
+    {
+        CRender& owner;
+        ~BorrowedSpatials()
+        {
+            owner.lstParticlesCalculation.clear();
+            owner.lstBonesCalculation.clear();
+            owner.lstRenderables.clear();
+            owner.lstUpdateSector.clear();
+        }
+    } borrowed{*this};
+    CalculateViewThresholds(width, height);
+    calculate_particles_async(true);
+    calculate_bones_async(true);
+    UpdateSectors();
+
+    auto& graph = get_imm_context();
+    struct ResetGraph
+    {
+        R_dsgraph_structure& graph;
+        ~ResetGraph() { graph.reset(); }
+    } reset{graph};
+    graph.r_pmask(true, true, true);
+    graph.phase = PHASE_NORMAL;
+    graph.main_pass = true;
+    graph.captureWorldParticles = true;
+    ++graph.marker;
+    HOM.DispatchRender();
+    main_pass_static(graph);
+    main_pass_dynamic(graph, true);
+    if (graph.malformedParticleGroup)
+        return false;
+
+    std::vector<IRenderVisual*> leaves;
+    const auto admit = [&](dxRender_Visual* visual, const SPass* pass)
+    {
+        if (!visual || visual->getType() != MT_PARTICLE_EFFECT)
+            return;
+        // Выход deffer_particle привязан к G-buffer. Переопределения
+        // принимаются только при совпадении реально выбранных VS и PS.
+        if (!pass || !pass->vs || !pass->ps ||
+            std::strcmp(pass->vs->cName.c_str(), "particle") ||
+            std::strcmp(pass->ps->cName.c_str(), "particle"))
+        {
+            ++snapshot.counts.unsupported;
+            return;
+        }
+        leaves.push_back(visual);
+    };
+    for (const auto& priority : graph.mapMatrixPasses)
+        for (const auto& passes : priority)
+            for (const auto& entry : passes)
+                for (const auto& item : *entry.second.items)
+                    admit(item.pVisual, entry.first);
+
+    // Right-node-left сохраняет порядок равных ключей исходного R4 графа.
+    using Node = R_dsgraph::mapSorted_T::value_type;
+    std::vector<const Node*> path;
+    const Node* node = graph.mapSorted.size() ? graph.mapSorted.begin() : nullptr;
+    while (node || !path.empty())
+    {
+        while (node)
+        {
+            path.push_back(node);
+            node = node->right;
+        }
+        node = path.back();
+        path.pop_back();
+        const auto& element = node->second.se;
+        if (element && !element->passes.empty())
+            admit(node->second.pVisual, element->passes[0]._get());
+        node = node->left;
+    }
+    PS::CaptureNativeParticleRoots(leaves, snapshot);
+    return true;
+}
+#endif
+
+void CRender::Calculate()
+{
+    if (!g_pGameLevel)
+        return;
+
+    ui_is_rendering = false;
+    ZoneScopedN("r2_calculate");
+    IRender_Target* T = getTarget();
+    CalculateViewThresholds(T->get_width(RCache), T->get_height(RCache));
     o.distortion = o.distortion_enabled;
 
     if (m_bFirstFrameAfterReset)

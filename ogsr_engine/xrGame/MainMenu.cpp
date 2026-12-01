@@ -15,6 +15,10 @@
 #include "GamePersistent.h"
 #include "../xr_3da/DiscordRPC.hpp"
 #include "object_broker.h"
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+#include "../xr_3da/GameDx12Ui.h"
+#include "HUDManager.h"
+#endif
 
 extern bool b_shniaganeed_pp;
 
@@ -354,6 +358,24 @@ void CMainMenu::RenderMenuUiOnly()
 
     ::Render->ui_is_rendering = false;
 }
+
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+void GameDx12DrawGameScreenUi(bool menu, bool readyLevel)
+{
+    if (!g_pGamePersistent)
+        return;
+    if (menu && MainMenu())
+        MainMenu()->RenderMenuUiOnly();
+    else if (readyLevel && g_hud)
+    {
+        ::Render->ui_is_rendering = true;
+        HUD().RenderUI();
+        ::Render->ui_is_rendering = false;
+    }
+    if (menu || readyLevel)
+        GetUICursor().OnRender();
+}
+#endif
 
 void CMainMenu::OnRenderPPUI_main()
 { /*

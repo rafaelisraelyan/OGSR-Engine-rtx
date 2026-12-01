@@ -1,4 +1,5 @@
 #pragma once
+#include "GameDx12Ui.h"
 
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 
@@ -90,6 +91,12 @@ public:
     static constexpr DWORD kFenceTimeoutMs = 30000;
     // Дескриптор 0 занят null-SRV (материал без текстуры).
     static constexpr uint32_t kNullDescriptor = 0;
+    HRESULT BeginScreenTextures(const GameDx12NativeFrame12::Recording& recording);
+    gameui12::Image ScreenTexture(const GameDx12NativeFrame12::Recording& recording, const char* name);
+    bool LiveScreenTexture(gameui12::Material handle) const noexcept;
+    ID3D12DescriptorHeap* SharedTextureHeap() const noexcept { return m_textureHeap.Get(); }
+    uint32_t TextureDescriptorSize() const noexcept { return m_textureDescriptorSize; }
+    gameui12::Renderer& ScreenRenderer() noexcept { return m_screenRenderer; }
 
     struct SurfaceStats
     {
@@ -471,11 +478,20 @@ private:
                         bool append, std::string& reason);
     bool SubmitAndWait(const GameDx12StaticSceneOwner12& owner, std::string& reason);
     void ReleaseGpu();
+    HRESULT EnsureSharedTextureHeap(ID3D12Device& device, bool pageSampling);
+    void CompleteScreenUploads(GameDx12NativeFrame12::ParticleUploadOutcome outcome) noexcept;
     void QuarantineGpu() noexcept;
 
     std::vector<Buffer12> m_vertexPools;
     std::vector<Buffer12> m_indexPools;
     std::vector<TextureGpu12> m_textures;
+    // Device-scope записи общего реестра. В m_textureKeys ключи разделены
+    // областью, а диапазоны heap не пересекаются с level/shadow slots.
+    std::vector<TextureGpu12> m_screenTextures;
+    gameui12::Renderer m_screenRenderer;
+    std::array<ParticleTransfer, GameDx12NativeFrame12::kFrameCount> m_screenTransfers{};
+    uint32_t m_screenUploadSlot = 0;
+    uint32_t m_screenDescriptorFirst = 0, m_screenDescriptorCount = 0;
     std::vector<DrawSource12> m_draws;
     std::array<ShadowCasterTree, 2> m_shadowCasters;
     std::unordered_map<std::string, uint32_t> m_textureKeys;

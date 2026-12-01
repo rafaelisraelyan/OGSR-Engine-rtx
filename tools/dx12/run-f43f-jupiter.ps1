@@ -7,6 +7,8 @@ param(
     [switch]$NoLitDecals,
     [switch]$ParticleCapture,
     [switch]$Particles,
+    [switch]$ProductionParticles,
+    [switch]$NativeScreenUi,
     [switch]$LegacyAlpha,
     [switch]$NoWater,
     [switch]$NoPuddles,
@@ -250,7 +252,9 @@ $features = @{
     STATIC_SCENE = '1'
     M23 = 0
     PARTICLE_CAPTURE = [int]$ParticleCapture.IsPresent
-    PARTICLES = [int]$Particles.IsPresent
+    PARTICLES = [int]($Particles.IsPresent -or $ProductionParticles.IsPresent)
+    PARTICLE_SUBMISSIONS = [int]$ProductionParticles.IsPresent
+    NATIVE_SCREEN_UI = [int]$NativeScreenUi.IsPresent
     GR = $GR.ToLowerInvariant()
     GR_WORKERS = $GRWorkers.ToLowerInvariant()
     GR_GRAIN = $GRGrain

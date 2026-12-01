@@ -155,7 +155,7 @@ void CRender::main_pass_static(R_dsgraph_structure& dsgraph)
     }
 }
 
-void CRender::main_pass_dynamic(R_dsgraph_structure& dsgraph, bool fill_lights)
+void CRender::main_pass_dynamic(R_dsgraph_structure& dsgraph, bool ownerCapture)
 {
     ZoneScoped;
 
@@ -195,7 +195,8 @@ void CRender::main_pass_dynamic(R_dsgraph_structure& dsgraph, bool fill_lights)
     }
 
     // ждем обновление сектора тут же
-    update_sectors_awaiter.wait();
+    if (!ownerCapture)
+        update_sectors_awaiter.wait();
 
     // Traverse frustums
     for (auto spatial : lstRenderables)
@@ -254,7 +255,7 @@ void CRender::main_pass_dynamic(R_dsgraph_structure& dsgraph, bool fill_lights)
         }
     }
 
-    if (g_pGameLevel && g_hud)
+    if (!ownerCapture && g_pGameLevel && g_hud)
     {
         if (dsgraph.phase == PHASE_NORMAL)
         {

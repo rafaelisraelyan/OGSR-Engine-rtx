@@ -34,6 +34,7 @@ void GameDx12Bridge_OnDeviceReset(uint32_t width, uint32_t height);
 void GameDx12Bridge_Shutdown();
 bool GameDx12Bridge_CreateNativeViewport();
 bool GameDx12Bridge_UsesNativeViewport();
+bool GameDx12Bridge_DrawLoadingUi();
 void GameDx12Bridge_ApplyNativeVideoMode(uint32_t width, uint32_t height);
 
 bool GameDx12Bridge_IsEnabled();
@@ -71,6 +72,7 @@ inline void GameDx12Bridge_OnDeviceReset(uint32_t, uint32_t) {}
 inline void GameDx12Bridge_Shutdown() {}
 inline bool GameDx12Bridge_CreateNativeViewport() { return true; }
 inline bool GameDx12Bridge_UsesNativeViewport() { return false; }
+inline bool GameDx12Bridge_DrawLoadingUi() { return false; }
 inline void GameDx12Bridge_ApplyNativeVideoMode(uint32_t, uint32_t) {}
 inline bool GameDx12Bridge_IsEnabled() { return false; }
 

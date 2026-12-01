@@ -14,6 +14,9 @@ public:
     virtual void Copy(IUIShader& _in);
     virtual void create(LPCSTR sh, LPCSTR tex = nullptr, bool no_cache = false);
     virtual bool inited() { return hShader; }
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+    const Shader* NativeShader() { return hShader._get(); }
+#endif
     //virtual void destroy();
 
 private:

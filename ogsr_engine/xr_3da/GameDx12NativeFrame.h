@@ -94,6 +94,7 @@ public:
             game_shadow12::ShadowDescriptors::Binding& binding) const;
         HRESULT StageShadowContentCache(game_shadow12::ShadowContentCache& cache, uint64_t submitFence) const noexcept;
         bool StageParticleUploads(ParticleUploadBatch uploads) const noexcept;
+        bool StageScreenUploads(ParticleUploadBatch uploads) const noexcept;
         bool UsesShadowLists() const noexcept;
         bool UsesParallelShadowLists() const noexcept;
         HRESULT OpenShadowList(uint32_t index, ID3D12GraphicsCommandList*& result) const noexcept;
@@ -112,6 +113,7 @@ public:
 
         void BeginWater() const noexcept;
         void EndWater() const noexcept;
+        void SetParticleDepthSampling(bool enabled) const noexcept;
         void TraceWaterGraph(uint64_t frameId) const noexcept;
     };
 
@@ -202,7 +204,8 @@ private:
     game_shadow12::ShadowDescriptors* m_pendingShadowDescriptors = nullptr;
     std::array<game_shadow12::ShadowContentCache*, 2> m_pendingShadowContent{};
     ParticleUploadBatch m_pendingParticleUploads{};
-    void CompleteParticleUploads(ParticleUploadOutcome outcome) noexcept;
+    ParticleUploadBatch m_pendingScreenUploads{};
+    void CompleteTextureUploads(ParticleUploadOutcome outcome) noexcept;
     ID3D12Fence* m_recordingFence = nullptr;
 
     template <typename T> using Ptr = Microsoft::WRL::ComPtr<T>;
