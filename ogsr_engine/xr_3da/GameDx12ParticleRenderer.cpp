@@ -253,18 +253,18 @@ HRESULT Renderer::Prepare(ID3D12Device& device, uint32_t slot, uint64_t registry
     return S_OK;
 }
 
-uint32_t Renderer::Record(ID3D12GraphicsCommandList& list, const RenderFrame& frame, bool cutout,
-    ID3D12DescriptorHeap& heap, uint32_t descriptorSize, const float* viewProjection,
+RecordedParticles Renderer::Record(ID3D12GraphicsCommandList& list, const RenderFrame& frame, bool cutout,
+    ID3D12DescriptorHeap& heap, uint32_t descriptorSize, LiveTextureBindings live, const float* viewProjection,
     float alphaTest) const noexcept
 {
     if (!root_ || frame.plan.batches.empty() || !std::isfinite(alphaTest) ||
         frame.slot >= slots_.size() || slots_[frame.slot].frame != frame.plan.frame ||
         slots_[frame.slot].vertices.Address() != frame.vertices.BufferLocation ||
         slots_[frame.slot].indices.Address() != frame.indices.BufferLocation)
-        return 0;
+        return {};
     const auto start = heap.GetGPUDescriptorHandleForHeapStart();
     const auto capacity = heap.GetDesc().NumDescriptors;
-    uint32_t draws = 0;
+    RecordedParticles recorded;
     for (const auto& batch : frame.plan.batches)
     {
         const auto* state = FindClassicState(batch.blendId);
@@ -275,6 +275,8 @@ uint32_t Renderer::Record(ID3D12GraphicsCommandList& list, const RenderFrame& fr
             material.stamp.registry != registry_ ||
             material.stamp.session != frame.plan.session || material.stamp.epoch != frame.plan.epoch ||
             material.stamp.texture != material.texture.version || material.texture.descriptor >= capacity ||
+            !live.Contains(material.texture) ||
+            batch.indexCount == 0 || batch.indexCount % 6 != 0 ||
             batch.firstIndex > frame.indices.SizeInBytes / sizeof(uint32_t) ||
             batch.indexCount > frame.indices.SizeInBytes / sizeof(uint32_t) - batch.firstIndex)
             continue;
@@ -285,7 +287,7 @@ uint32_t Renderer::Record(ID3D12GraphicsCommandList& list, const RenderFrame& fr
         const auto cull = static_cast<uint32_t>(material.cull);
         if (cull > 2)
             continue;
-        if (draws == 0)
+        if (recorded.draws == 0)
         {
             list.SetGraphicsRootSignature(root_.Get());
             ID3D12DescriptorHeap* heaps[]{&heap};
@@ -304,9 +306,10 @@ uint32_t Renderer::Record(ID3D12GraphicsCommandList& list, const RenderFrame& fr
         list.SetGraphicsRootDescriptorTable(1,
             {start.ptr + static_cast<uint64_t>(material.texture.descriptor) * descriptorSize});
         list.DrawIndexedInstanced(batch.indexCount, 1, batch.firstIndex, 0, 0);
-        ++draws;
+        ++recorded.draws;
+        recorded.quads += batch.indexCount / 6;
     }
-    return draws;
+    return recorded;
 }
 
 uint64_t Renderer::GeometryCapacity(uint32_t slot) const noexcept

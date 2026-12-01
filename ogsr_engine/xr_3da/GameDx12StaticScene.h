@@ -125,7 +125,7 @@ public:
 
     struct FrameStats12
     {
-        uint32_t particleDraws = 0, particleQuads = 0;
+        uint32_t particleDraws = 0, particleEligibleQuads = 0, particleRecordedQuads = 0;
         uint32_t draws = 0;
         uint32_t culled = 0;
         uint32_t total = 0;
@@ -401,6 +401,8 @@ private:
         const gameparticle12::RenderInput& input, uint32_t capacity, uint64_t uploadBudget,
         gameparticle12::RenderFrame& frame);
     void CompleteParticleUploads(GameDx12NativeFrame12::ParticleUploadOutcome outcome) noexcept;
+    gameparticle12::TextureBinding ParticleTextureBinding(uint32_t descriptor) const noexcept;
+    gameparticle12::LiveTextureBindings LiveParticleTextures() const noexcept;
     gameparticle12::Renderer m_particleRenderer;
     std::array<ParticleTransfer, GameDx12NativeFrame12::kFrameCount> m_particleTransfers{};
     uint32_t m_particleUploadSlot = 0;

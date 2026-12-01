@@ -140,12 +140,12 @@ bool ReadVfsFile(const char* label, const char* name, uint64_t maxBytes,
     }
     catch (const std::exception&)
     {
-        j2bbatch12::SetErrorInfo2(error, j2bbatch12::Error12::VfsOpen,
+        j2bbatch12::SetErrorInfo2(error, j2bbatch12::Error12::VfsRead,
                                   "VFS open exception: ", label);
     }
     catch (...)
     {
-        j2bbatch12::SetErrorInfo2(error, j2bbatch12::Error12::VfsOpen,
+        j2bbatch12::SetErrorInfo2(error, j2bbatch12::Error12::VfsRead,
                                   "VFS open unknown exception: ", label);
     }
     return false;
@@ -294,16 +294,24 @@ void GameDx12J2ABatch_ReadTextureNames(
             std::vector<uint8_t> bytes;
             const char* reason = "texture allocation failed";
             // Совпадаем с порядком поиска CRender::texture_load в R4.
-            if (!ReadVfsFile("DDS", ddsName.c_str(), limit, bytes, error, openMs, copyMs) &&
-                !ReadVfsFile("DDS", ddsName.c_str(), limit, bytes, error, openMs, copyMs,
-                             fsgame::game_saves) &&
-                !ReadVfsFile("DDS", ddsName.c_str(), limit, bytes, error, openMs, copyMs,
-                             fsgame::game_textures))
+            bool retryable = false, rejectedSize = false;
+            const auto readDds = [&](const char* alias)
+            {
+                if (ReadVfsFile("DDS", ddsName.c_str(), limit, bytes, error, openMs, copyMs, alias))
+                    return true;
+                retryable |= error.code == j2bbatch12::Error12::VfsAllocation ||
+                    error.code == j2bbatch12::Error12::VfsRead;
+                rejectedSize |= error.code == j2bbatch12::Error12::VfsSize;
+                return false;
+            };
+            if (!readDds(fsgame::level) && !readDds(fsgame::game_saves) && !readDds(fsgame::game_textures))
             {
                 --stats.decoded;
-                ++stats.missing;
-                Msg("ph_dx12_f41: texture missing name='%s' code=%u", entry.name.c_str(),
-                    static_cast<unsigned>(error.code));
+                stats.retryable += retryable;
+                stats.unsupported += !retryable && rejectedSize;
+                stats.missing += !retryable && !rejectedSize;
+                Msg("ph_dx12_f41: texture read rejected name='%s' retryable=%d size_rejected=%d",
+                    entry.name.c_str(), retryable, rejectedSize);
                 continue;
             }
             if (!DecodeXrayDds12(bytes, entry.dds, &reason, true))
@@ -327,6 +335,7 @@ void GameDx12J2ABatch_ReadTextureNames(
     {
         textures.clear();
         stats.decoded = 0;
+        stats.retryable = stats.requested;
     }
 }
 

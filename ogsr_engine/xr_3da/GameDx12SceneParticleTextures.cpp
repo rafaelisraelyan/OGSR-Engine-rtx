@@ -9,12 +9,10 @@ namespace
 using gameparticle12::Residency;
 constexpr uint32_t missingTexture = UINT32_MAX;
 constexpr uint32_t unsupportedTexture = UINT32_MAX - 1;
-constexpr uint32_t failedTexture = UINT32_MAX - 2;
 
 Residency Unavailable(uint32_t index) noexcept
 {
     if (index == missingTexture) return Residency::Missing;
-    if (index == failedTexture) return Residency::Failed;
     return Residency::Unsupported;
 }
 
@@ -30,6 +28,23 @@ D3D12_RESOURCE_DESC UploadBuffer(uint64_t bytes) noexcept
 }
 }
 
+gameparticle12::TextureBinding GameDx12StaticScene12::ParticleTextureBinding(uint32_t descriptor) const noexcept
+{
+    using namespace gameparticle12;
+    if (m_gpuUnknown || !descriptor || descriptor > m_textures.size())
+        return {};
+    const auto& entry = m_textures[descriptor - 1];
+    if (!entry.image)
+        return {};
+    return {Residency::Ready, descriptor, entry.particleVersion ? entry.particleVersion : descriptor, entry.srvFormat};
+}
+
+gameparticle12::LiveTextureBindings GameDx12StaticScene12::LiveParticleTextures() const noexcept
+{
+    return {this, [](const void* owner, uint32_t descriptor) noexcept
+        { return static_cast<const GameDx12StaticScene12*>(owner)->ParticleTextureBinding(descriptor); }};
+}
+
 HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Recording& recording,
     IDXGIAdapter3* adapter, const gameparticle12::RenderInput& input, uint32_t capacity,
     uint64_t uploadBudget, gameparticle12::RenderFrame& frame)
@@ -38,7 +53,7 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
     static_assert(Renderer::SlotCount == GameDx12NativeFrame12::kFrameCount);
     const auto& inventory = input.inventory;
     if (!recording.device || !recording.list || recording.slot >= m_particleTransfers.size() ||
-        !m_textureHeap || !m_textureDescriptorSize || inventory.session != LevelSession() ||
+        m_gpuUnknown || !m_textureHeap || !m_textureDescriptorSize || inventory.session != LevelSession() ||
         inventory.epoch != LevelEpoch())
         return E_INVALIDARG;
 
@@ -78,7 +93,8 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
     const D3D12_RANGE noRead{};
     const auto cpuStart = m_textureHeap->GetCPUDescriptorHandleForHeapStart();
     uint64_t uploadBytes = 0, requestedBytes = 0;
-    uint32_t hits = 0, misses = 0, uploads = 0, missing = 0, unsupported = 0, pending = 0, failed = 0;
+    uint32_t hits = 0, misses = 0, uploads = 0, missing = 0, unsupported = 0, pending = 0;
+    uint32_t allocationRetries = 0, readRetries = 0;
     // Квота чтений ограничивает работу владельца за кадр. Промахи за
     // её пределами остаются в очереди исходного порядка на следующий кадр.
     constexpr uint32_t readsPerFrame = 16;
@@ -93,11 +109,7 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
             ++hits;
             const auto index = existing->second;
             if (index < m_textures.size() && index < capacity && m_textures[index].image)
-            {
-                const auto& resource = m_textures[index];
-                binding = {Residency::Ready, index + 1,
-                    resource.particleVersion ? resource.particleVersion : index + 1ull, resource.srvFormat};
-            }
+                binding = ParticleTextureBinding(index + 1);
             else
                 binding.state = Unavailable(index);
             continue;
@@ -116,7 +128,13 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
         GameDx12J2ABatch_ReadTextureNames({name}, sources, read, UINT64_MAX);
         if (sources.size() != 1 || sources[0].dds.data.empty())
         {
-            const auto index = read.missing ? missingTexture : read.unsupported ? unsupportedTexture : failedTexture;
+            if (read.retryable || (!read.missing && !read.unsupported))
+            {
+                ++readRetries;
+                binding.state = Residency::Pending;
+                continue;
+            }
+            const auto index = read.unsupported ? unsupportedTexture : missingTexture;
             m_textureKeys.emplace(name, index);
             binding.state = Unavailable(index);
             continue;
@@ -149,17 +167,24 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
         if (m_nextParticleTextureVersion == UINT64_MAX ||
             allocation.SizeInBytes > UINT64_MAX - m_particleResidentBytes)
             return E_UNEXPECTED;
-        texture.particleVersion = m_nextParticleTextureVersion++;
         const auto uploadDesc = UploadBuffer(layout.bytes);
-        if (FAILED(device.CreateCommittedResource(&gpu, D3D12_HEAP_FLAG_NONE, &layout.image,
-                D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(texture.image.GetAddressOf()))) ||
-            FAILED(device.CreateCommittedResource(&cpu, D3D12_HEAP_FLAG_NONE, &uploadDesc,
-                D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(texture.upload.GetAddressOf()))))
+        void* mapped = nullptr;
+        hr = device.CreateCommittedResource(&gpu, D3D12_HEAP_FLAG_NONE, &layout.image,
+            D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(texture.image.GetAddressOf()));
+        if (SUCCEEDED(hr))
+            hr = device.CreateCommittedResource(&cpu, D3D12_HEAP_FLAG_NONE, &uploadDesc,
+                D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(texture.upload.GetAddressOf()));
+        if (SUCCEEDED(hr))
+            hr = texture.upload->Map(0, &noRead, &mapped);
+        if (hr == E_OUTOFMEMORY)
         {
-            binding.state = Residency::Failed;
-            m_textureKeys.emplace(name, failedTexture);
+            ++allocationRetries;
+            binding.state = Residency::Pending;
             continue;
         }
+        if (FAILED(hr))
+            return hr;
+        texture.particleVersion = m_nextParticleTextureVersion++;
         const auto index = static_cast<uint32_t>(m_textures.size());
         m_textures.push_back(std::move(texture));
         ++transfer.end;
@@ -167,9 +192,6 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
         m_particleResidentBytes += allocation.SizeInBytes;
         m_textureKeys.emplace(name, index);
         auto& resource = m_textures.back();
-        void* mapped = nullptr;
-        hr = resource.upload->Map(0, &noRead, &mapped);
-        if (FAILED(hr)) return hr;
         const bool recorded = gametexture12::RecordUpload(*recording.list, *resource.image.Get(),
             *resource.upload.Get(), mapped, 0, source.dds, layout);
         resource.upload->Unmap(0, nullptr);
@@ -183,22 +205,22 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
         requestedBytes += allocation.SizeInBytes;
         ++uploads;
         // Копия записана до первого потребителя на той же direct queue.
-        binding = {Residency::Ready, index + 1, resource.particleVersion, resource.srvFormat};
+        binding = ParticleTextureBinding(index + 1);
     }
     for (const auto& binding : bindings)
     {
         missing += binding.state == Residency::Missing;
         unsupported += binding.state == Residency::Unsupported;
-        failed += binding.state == Residency::Failed;
         pending += binding.state == Residency::Pending;
     }
     hr = m_particleRenderer.Prepare(device, recording.slot, Generation(), input, bindings, frame);
-    if (uploads || pending || failed || inventory.frame % 120 == 0)
-        Msg("ph_dx12_particles: frame=%llu slot=%u hit=%u miss=%u reads=%u uploads=%u missing=%u unsupported=%u failed=%u "
-            "pending=%u descriptors=%zu/%u upload_bytes=%llu allocated_bytes=%llu resident_bytes=%llu "
+    if (uploads || pending || inventory.frame % 120 == 0)
+        Msg("ph_dx12_particles: frame=%llu slot=%u hit=%u miss=%u reads=%u uploads=%u missing=%u unsupported=%u "
+            "pending=%u read_retry=%u alloc_retry=%u descriptors=%zu/%u upload_bytes=%llu allocated_bytes=%llu resident_bytes=%llu "
             "geometry_high_water=%llu slot_wait_ms=%.4f",
             static_cast<unsigned long long>(inventory.frame), recording.slot, hits, misses, reads, uploads, missing,
-            unsupported, failed, pending, m_textures.size(), capacity, static_cast<unsigned long long>(uploadBytes),
+            unsupported, pending, readRetries, allocationRetries, m_textures.size(), capacity,
+            static_cast<unsigned long long>(uploadBytes),
             static_cast<unsigned long long>(requestedBytes), static_cast<unsigned long long>(m_particleResidentBytes),
             static_cast<unsigned long long>(m_particleRenderer.GeometryCapacity(recording.slot)), recording.slotFenceWaitMs);
     return hr;

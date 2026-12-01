@@ -1,4 +1,5 @@
 #include "GameDx12ParticleRenderer.h"
+#include "GameDx12SceneDetailBindings.h"
 #include "GameDx12TextureUpload.h"
 
 #include <d3d12sdklayers.h>
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <stdexcept>
 
 namespace
@@ -138,6 +140,95 @@ void CheckColor(const char* name, Color actual, Color expected, float tolerance)
         Check(std::abs(actual[i] - expected[i]) <= tolerance, name);
 }
 
+enum class BindingCase { None, Reference, ParticleSwitch };
+
+struct SceneBindingProbe
+{
+    ComPtr<ID3D12RootSignature> root;
+    ComPtr<ID3D12PipelineState> pipeline;
+    gamescene12::DetailBindings bindings;
+
+    SceneBindingProbe(ID3D12Device& device, D3D12_GPU_DESCRIPTOR_HANDLE heap, uint32_t step)
+        : bindings(heap, {heap.ptr + 5 * step}, step)
+    {
+        using namespace gamescene12;
+        constexpr char shader[] = R"(
+Texture2D<float4> Hemi : register(t7);
+Texture2D<float4> Terrain : register(t8);
+cbuffer DetailScale : register(b7) { float Scale; };
+float4 VS(uint id : SV_VertexID) : SV_Position {
+    const float2 corners[] = {float2(-1, 1), float2(3, 1), float2(-1, -3)};
+    return float4(corners[id], 0.3f, 1.0f);
+}
+float4 PS() : SV_Target {
+    return float4(Hemi.Load(int3(0,0,0)).g, Terrain.Load(int3(6,0,0)).b, Scale, 1);
+}
+)";
+        std::array<D3D12_ROOT_PARAMETER, kTerrainScaleRoot + 1> params{};
+        for (uint32_t i = 0; i < kHemiSrvRoot; ++i)
+        {
+            params[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+            params[i].Constants = {i + 8, 0, 1};
+        }
+        D3D12_DESCRIPTOR_RANGE hemi{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 7, 0, 0};
+        D3D12_DESCRIPTOR_RANGE terrain{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, kTerrainTextureCount, 8, 0, 0};
+        params[kHemiSrvRoot] = {D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE};
+        params[kHemiSrvRoot].DescriptorTable = {1, &hemi};
+        params[kTerrainSrvRoot] = {D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE};
+        params[kTerrainSrvRoot].DescriptorTable = {1, &terrain};
+        params[kTerrainScaleRoot].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        params[kTerrainScaleRoot].Constants = {7, 0, 1};
+        D3D12_ROOT_SIGNATURE_DESC desc{static_cast<UINT>(params.size()), params.data(), 0, nullptr,
+            D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
+        ComPtr<ID3DBlob> bytes, vs, ps;
+        Hr(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, bytes.GetAddressOf(), nullptr), "scene probe signature");
+        Hr(device.CreateRootSignature(0, bytes->GetBufferPointer(), bytes->GetBufferSize(),
+            IID_PPV_ARGS(root.GetAddressOf())), "scene probe root");
+        Hr(D3DCompile(shader, sizeof(shader) - 1, nullptr, nullptr, nullptr, "VS", "vs_5_0", 0, 0,
+            vs.GetAddressOf(), nullptr), "scene probe VS");
+        Hr(D3DCompile(shader, sizeof(shader) - 1, nullptr, nullptr, nullptr, "PS", "ps_5_0", 0, 0,
+            ps.GetAddressOf(), nullptr), "scene probe PS");
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
+        pso.pRootSignature = root.Get();
+        pso.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
+        pso.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
+        pso.SampleMask = UINT_MAX;
+        pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+        pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        pso.RasterizerState.DepthClipEnable = TRUE;
+        pso.BlendState.RenderTarget[0] = Renderer::BlendDescription(0);
+        pso.DepthStencilState.DepthEnable = TRUE;
+        pso.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+        pso.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+        pso.DepthStencilState.FrontFace = pso.DepthStencilState.BackFace =
+            {D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_COMPARISON_FUNC_ALWAYS};
+        pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        pso.NumRenderTargets = 1;
+        pso.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+        pso.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+        pso.SampleDesc.Count = 1;
+        Hr(device.CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(pipeline.GetAddressOf())), "scene probe PSO");
+    }
+
+    void Bind(ID3D12GraphicsCommandList& list, ID3D12DescriptorHeap& heap)
+    {
+        list.SetGraphicsRootSignature(root.Get());
+        ID3D12DescriptorHeap* heaps[]{&heap};
+        list.SetDescriptorHeaps(1, heaps);
+        list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        bindings.Reset(list);
+    }
+
+    void Draw(ID3D12GraphicsCommandList& list, LONG left, LONG right)
+    {
+        const D3D12_RECT scissor{left, 0, right, size};
+        list.RSSetScissorRects(1, &scissor);
+        list.SetPipelineState(pipeline.Get());
+        bindings.Apply(list, 2, 1, .25f);
+        list.DrawInstanced(3, 1, 0, 0);
+    }
+};
+
 class Fixture
 {
     ID3D12Device& device_;
@@ -195,9 +286,12 @@ public:
             IID_PPV_ARGS(list_.GetAddressOf())), "list");
         Hr(device_.CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(fence_.GetAddressOf())), "fence");
         Hr(renderer_.Initialize(device_, format, DXGI_FORMAT_D32_FLOAT), "particle root/PSOs");
-        textures_ = Heap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 4, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE);
+        textures_ = Heap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 15, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE);
         step_ = device_.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         const auto textureStart = textures_->GetCPUDescriptorHandleForHeapStart();
+        const auto nullView = gametexture12::Srv(DXGI_FORMAT_R8G8B8A8_UNORM, 1);
+        for (uint32_t i = 0; i < 15; ++i)
+            device_.CreateShaderResourceView(nullptr, &nullView, {textureStart.ptr + i * step_});
         for (uint32_t i = 0; i < 2; ++i)
         {
             const auto file = Dds(i != 0);
@@ -221,6 +315,7 @@ public:
             {
                 const auto srgb = gametexture12::Srv(upload.srgb, dds.mipCount);
                 device_.CreateShaderResourceView(images_[i].Get(), &srgb, {textureStart.ptr + 3 * step_});
+                device_.CreateShaderResourceView(images_[i].Get(), &view, {textureStart.ptr + 10 * step_});
             }
         }
         const auto colorDesc = Image(format, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
@@ -237,7 +332,8 @@ public:
         for (auto& upload : staging_) upload.Reset();
     }
 
-    Color Render(std::initializer_list<Draw> draws, float depth = 1, bool stale = false, uint32_t quads = 1)
+    Color Render(std::initializer_list<Draw> draws, float depth = 1, bool stale = false, uint32_t quads = 1,
+        BindingCase bindingCase = BindingCase::None)
     {
         Begin();
         const auto target = rtv_->GetCPUDescriptorHandleForHeapStart();
@@ -257,10 +353,16 @@ public:
         auto& inventory = input.inventory;
         inventory.session = snapshot.session; inventory.epoch = snapshot.epoch; inventory.frame = snapshot.frame;
         std::vector<TextureBinding> bindings;
-        const std::array<TextureBinding, 3> textures{{
+        using FixtureTextures = std::array<TextureBinding, 3>;
+        const FixtureTextures textures{{
             {Residency::Ready, 1, 1, DXGI_FORMAT_BC3_UNORM},
             {Residency::Ready, 2, 2, DXGI_FORMAT_BC3_UNORM},
             {Residency::Ready, 3, 2, DXGI_FORMAT_BC3_UNORM_SRGB}}};
+        const LiveTextureBindings live{&textures, [](const void* context, uint32_t descriptor) noexcept
+        {
+            const auto& entries = *static_cast<const FixtureTextures*>(context);
+            return descriptor && descriptor <= entries.size() ? entries[descriptor - 1] : TextureBinding{};
+        }};
         const std::array<const char*, 3> names{"white", "stripe", "stripe_srgb"};
         for (const auto& draw : draws)
         {
@@ -288,8 +390,24 @@ public:
         Check(prepared.plan.batches.size() == draws.size(), "draw count");
         if (stale) ++prepared.materials[0].stamp.registry;
         list_->EndQuery(timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0);
-        const auto recorded = renderer_.Record(*list_.Get(), prepared, true, *textures_.Get(), step_, identity, threshold) +
-            renderer_.Record(*list_.Get(), prepared, false, *textures_.Get(), step_, identity, threshold);
+        std::optional<SceneBindingProbe> sceneProbe;
+        if (bindingCase != BindingCase::None)
+        {
+            sceneProbe.emplace(device_, textures_->GetGPUDescriptorHandleForHeapStart(), step_);
+            sceneProbe->Bind(*list_.Get(), *textures_.Get());
+            sceneProbe->Draw(*list_.Get(), 0, 4);
+            const D3D12_RECT particleScissor{4, 0, 8, size};
+            list_->RSSetScissorRects(1, &particleScissor);
+        }
+        const auto set = renderer_.Record(*list_.Get(), prepared, true, *textures_.Get(), step_, live, identity, threshold);
+        const auto transparent = renderer_.Record(*list_.Get(), prepared, false, *textures_.Get(), step_, live, identity, threshold);
+        const auto recorded = set.draws + transparent.draws;
+        if (sceneProbe)
+        {
+            if (bindingCase == BindingCase::ParticleSwitch)
+                sceneProbe->Bind(*list_.Get(), *textures_.Get());
+            sceneProbe->Draw(*list_.Get(), 8, size);
+        }
         list_->EndQuery(timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 1);
         list_->ResolveQueryData(timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, timing_.Get(), 0);
         Check(recorded == draws.size() - static_cast<unsigned>(stale), "production record count");
@@ -321,7 +439,20 @@ public:
         Color result{};
         if (pixelBytes == 16) std::memcpy(result.data(), pixel, 16);
         else for (uint32_t i = 0; i < 4; ++i) result[i] = pixel[i] / 255.0f;
+        Color before{}, middle{};
+        if (sceneProbe)
+            for (uint32_t i = 0; i < 4; ++i)
+            {
+                before[i] = (pixel - 6 * pixelBytes)[i] / 255.0f;
+                middle[i] = (pixel - 2 * pixelBytes)[i] / 255.0f;
+            }
         readback_->Unmap(0, &written);
+        if (sceneProbe)
+        {
+            CheckColor("opaque-before", before, {125 / 255.0f, 123 / 255.0f, .25f, 1}, nativeTolerance);
+            if (bindingCase == BindingCase::ParticleSwitch)
+                CheckColor("SET-between-scene-draws", middle, Source(0xff554422), nativeTolerance);
+        }
         return result;
     }
 };
@@ -365,7 +496,8 @@ int wmain(int argc, wchar_t** argv)
 {
     try
     {
-        Check(argc == 2, "adapter warp or RTX");
+        const bool bindingsOnly = argc == 3 && std::wcscmp(argv[2], L"bindings") == 0;
+        Check(argc == 2 || bindingsOnly, "adapter warp or RTX, optional bindings");
         ComPtr<ID3D12Debug1> debug;
         Hr(D3D12GetDebugInterface(IID_PPV_ARGS(debug.GetAddressOf())), "Debug Layer");
         debug->EnableDebugLayer();
@@ -392,8 +524,19 @@ int wmain(int argc, wchar_t** argv)
         Hr(device.As(&info), "info queue");
         try
         {
-            Run(*device.Get(), true);
-            Run(*device.Get(), false);
+            if (bindingsOnly)
+            {
+                Fixture fixture(*device.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);
+                const auto reference = fixture.Render({}, 1, false, 1, BindingCase::Reference);
+                CheckColor("scene-without-switch", reference, {125 / 255.0f, 123 / 255.0f, .25f, 1}, nativeTolerance);
+                const auto restored = fixture.Render({{0, 0xff554422}}, 1, false, 1, BindingCase::ParticleSwitch);
+                CheckColor("scene-restored-bindings", restored, reference, nativeTolerance);
+            }
+            else
+            {
+                Run(*device.Get(), true);
+                Run(*device.Get(), false);
+            }
         }
         catch (const std::exception& e)
         {
@@ -412,7 +555,8 @@ int wmain(int argc, wchar_t** argv)
             errors += message->Severity <= D3D12_MESSAGE_SEVERITY_ERROR;
         }
         Check(errors == 0, "Debug Layer errors");
-        std::puts("PASS particle production PSOs, renderer and generated DDS upload");
+        std::puts(bindingsOnly ? "PASS scene root binding restoration" :
+            "PASS particle production PSOs, renderer and generated DDS upload");
         return 0;
     }
     catch (const std::exception& e)

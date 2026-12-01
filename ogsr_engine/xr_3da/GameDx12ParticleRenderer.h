@@ -18,6 +18,23 @@ struct TextureBinding
     bool operator==(const TextureBinding&) const = default;
 };
 
+// Заимствованный доступ к текущей записи владельца дескриптора.
+struct LiveTextureBindings
+{
+    const void* context;
+    TextureBinding (*lookup)(const void*, uint32_t descriptor) noexcept;
+
+    bool Contains(const TextureBinding& texture) const noexcept
+    {
+        return lookup && texture == lookup(context, texture.descriptor);
+    }
+};
+
+struct RecordedParticles
+{
+    uint32_t draws = 0, quads = 0;
+};
+
 struct MaterialKey
 {
     std::string shader, image;
@@ -66,8 +83,8 @@ public:
     static constexpr uint32_t SlotCount = 2;
     HRESULT Prepare(ID3D12Device& device, uint32_t slot, uint64_t registry,
         const RenderInput& source, std::span<const TextureBinding> textures, RenderFrame& frame);
-    uint32_t Record(ID3D12GraphicsCommandList& list, const RenderFrame& frame, bool cutout,
-        ID3D12DescriptorHeap& heap, uint32_t descriptorSize, const float* viewProjection,
+    RecordedParticles Record(ID3D12GraphicsCommandList& list, const RenderFrame& frame, bool cutout,
+        ID3D12DescriptorHeap& heap, uint32_t descriptorSize, LiveTextureBindings live, const float* viewProjection,
         float alphaTest) const noexcept;
     void Reset() noexcept;
     void Quarantine() noexcept;

@@ -2601,9 +2601,10 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
     const auto& completedGpu = state.native.LastGpuTiming();
     if (sceneStats.particleDraws && state.fenceValue != fenceBeforePresent &&
         (pending.gameFrame % 120 == 0 || FAILED(hr)))
-        Msg("ph_dx12_particles: frame=%llu fence=%llu submitted_quads=%u submitted_draws=%u present_hr=0x%08X",
+        Msg("ph_dx12_particles: frame=%llu fence=%llu eligible_quads=%u recorded_quads=%u submitted_quads=%u submitted_draws=%u present_hr=0x%08X",
             static_cast<unsigned long long>(pending.gameFrame), static_cast<unsigned long long>(state.fenceValue),
-            sceneStats.particleQuads, sceneStats.particleDraws, static_cast<unsigned>(hr));
+            sceneStats.particleEligibleQuads, sceneStats.particleRecordedQuads, sceneStats.particleRecordedQuads,
+            sceneStats.particleDraws, static_cast<unsigned>(hr));
     if (completedGpu.particleMask && pending.gameFrame % 120 == 0)
         Msg("ph_dx12_particles: gpu_present=%llu pass_mask=0x%x set_gpu_ms=%.6f transparent_gpu_ms=%.6f",
             static_cast<unsigned long long>(completedGpu.present), completedGpu.particleMask,

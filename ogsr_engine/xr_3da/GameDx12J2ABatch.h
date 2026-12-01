@@ -26,6 +26,7 @@ struct GameDx12TextureReadStats12
     uint32_t decoded = 0;
     uint32_t missing = 0;
     uint32_t unsupported = 0;
+    uint32_t retryable = 0;
     uint64_t bytes = 0;
 };
 

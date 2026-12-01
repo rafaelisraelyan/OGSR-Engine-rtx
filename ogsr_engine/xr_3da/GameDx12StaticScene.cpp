@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "GameDx12StaticScene.h"
+#include "GameDx12SceneDetailBindings.h"
 #include "GameDx12TextureUpload.h"
 #include "GameDx12ColorGeometry.h"
 #include "GameDx12DeferredPass.h"
@@ -145,16 +146,16 @@ constexpr uint32_t kWaterSrvCount = 3;
 constexpr uint32_t kWaterDescriptorEnd = kNullWaterDescriptor +
     kWaterSrvCount * (1 + GameDx12NativeFrame12::kFrameCount);
 constexpr uint32_t kLocalShadowDescriptor = kWaterDescriptorEnd;
-constexpr uint32_t kHemiSrvRoot = 10;
-constexpr uint32_t kTerrainSrvRoot = 11;
-constexpr uint32_t kTerrainScaleRoot = 12;
+using gamescene12::kHemiSrvRoot;
+using gamescene12::kTerrainSrvRoot;
+using gamescene12::kTerrainScaleRoot;
 constexpr uint32_t kLocalLightBufferRoot = 13;
 constexpr uint32_t kLocalProjectionBufferRoot = 14;
 constexpr uint32_t kLocalPageShapesRoot = 15;
 constexpr uint32_t kClusterGridRoot = 16;
 constexpr uint32_t kClusterIndicesRoot = 17;
 constexpr uint32_t kTerrainDescriptor = kLocalShadowDescriptor + 1;
-constexpr uint32_t kTerrainTextureCount = 5;
+using gamescene12::kTerrainTextureCount;
 constexpr uint32_t kMaxTerrainSets = 128;
 constexpr uint32_t kNullLocalShadowDescriptor = kTerrainDescriptor +
     kTerrainTextureCount * (1 + kMaxTerrainSets);
@@ -4936,17 +4937,13 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     nullTerrainSrv.ptr += static_cast<UINT64>(kTerrainDescriptor) * m_textureDescriptorSize;
     auto nullWaterSrv = heapGpu;
     nullWaterSrv.ptr += static_cast<UINT64>(kNullWaterDescriptor) * m_textureDescriptorSize;
+    gamescene12::DetailBindings detailBindings(heapGpu, nullTerrainSrv, m_textureDescriptorSize);
     const auto bindColorFrame = [&](ID3D12GraphicsCommandList* target)
     {
         bindFrame(target);
         target->SetGraphicsRootDescriptorTable(7, nullWaterSrv);
-        target->SetGraphicsRootDescriptorTable(kHemiSrvRoot, heapGpu);
-        target->SetGraphicsRootDescriptorTable(kTerrainSrvRoot, nullTerrainSrv);
-        target->SetGraphicsRoot32BitConstant(kTerrainScaleRoot, 0u, 0);
+        detailBindings.Reset(*target);
     };
-    uint32_t boundHemi = 0;
-    uint32_t boundTerrainSet = 0;
-    float boundTerrainScale = 0.0f;
     const bool limitMaterialView = (viewMode == 1 || (viewMode >= 7 && viewMode <= 10) || viewMode >= 13) &&
         R1VisualSelection()[0] != UINT32_MAX;
     const auto bindMaterial = [&](uint32_t descriptor, uint32_t id, SurfaceMode surface,
@@ -4996,25 +4993,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                                      draw.layout == 3 ? std::bit_cast<uint32_t>(draw.treeHemiScale) : (waves ? 1u : 0u),
                                      std::bit_cast<uint32_t>(draw.treeHemiBias)};
         list->SetGraphicsRoot32BitConstants(5, 4, geometry, 0);
-        if (draw.hemiDescriptor != kNullDescriptor && boundHemi != draw.hemiDescriptor)
-        {
-            auto hemiSrv = heapGpu;
-            hemiSrv.ptr += static_cast<UINT64>(draw.hemiDescriptor) * m_textureDescriptorSize;
-            list->SetGraphicsRootDescriptorTable(kHemiSrvRoot, hemiSrv);
-            boundHemi = draw.hemiDescriptor;
-        }
-        if (draw.terrainSet != 0 && boundTerrainSet != draw.terrainSet)
-        {
-            auto terrainSrv = nullTerrainSrv;
-            terrainSrv.ptr += static_cast<UINT64>(draw.terrainSet) * kTerrainTextureCount * m_textureDescriptorSize;
-            list->SetGraphicsRootDescriptorTable(kTerrainSrvRoot, terrainSrv);
-            boundTerrainSet = draw.terrainSet;
-        }
-        if (draw.terrainSet != 0 && boundTerrainScale != draw.terrainScale)
-        {
-            list->SetGraphicsRoot32BitConstant(kTerrainScaleRoot, std::bit_cast<uint32_t>(draw.terrainScale), 0);
-            boundTerrainScale = draw.terrainScale;
-        }
+        detailBindings.Apply(*list, draw.hemiDescriptor, draw.terrainSet, draw.terrainScale);
         const uint32_t materialFlags = (draw.hemiDescriptor == kNullDescriptor ? 0u : kLightmapHemi) |
             (draw.terrainSet == 0 ? 0u : kTerrainDetail) |
             (draw.terrainBaseHemi ? kTerrainBaseHemi : 0u) |
@@ -5950,13 +5929,13 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         });
 
     const auto particleRecordStart = particles ? Clock::now() : Clock::time_point{};
-    uint32_t particleDraws = 0;
+    gameparticle12::RecordedParticles particleRecorded;
     if (particles)
     {
         recording.StampParticles(true, false);
-        particleDraws = m_particleRenderer.Record(*list, particleFrame, true, *textureHeap,
-            m_textureDescriptorSize, &logicalViewProjection._11, threshold);
-        if (particleDraws)
+        particleRecorded = m_particleRenderer.Record(*list, particleFrame, true, *textureHeap,
+            m_textureDescriptorSize, LiveParticleTextures(), &logicalViewProjection._11, threshold);
+        if (particleRecorded.draws)
         {
             recording.StampParticles(true, true);
             bindColorFrame(list);
@@ -6046,7 +6025,8 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             }
             const auto puddleStart = Clock::now();
             list->SetGraphicsRoot32BitConstants(3, 16, &puddle.world, 0);
-            list->SetGraphicsRoot32BitConstant(5, std::bit_cast<uint32_t>(water.wetness * puddle.height), 3);
+            const uint32_t geometry[] = {0, 0, 0, std::bit_cast<uint32_t>(water.wetness * puddle.height)};
+            list->SetGraphicsRoot32BitConstants(5, 4, geometry, 0);
             list->DrawInstanced(6, 1, 0, 0);
             ++stats.puddleDraws;
             stats.waterCpuMs += Ms(puddleStart);
@@ -6089,26 +6069,28 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     {
         const auto start = Clock::now();
         recording.StampParticles(false, false);
-        const auto transparentDraws = m_particleRenderer.Record(*list, particleFrame, false, *textureHeap,
-            m_textureDescriptorSize, &logicalViewProjection._11, threshold);
-        if (transparentDraws)
+        const auto transparent = m_particleRenderer.Record(*list, particleFrame, false, *textureHeap,
+            m_textureDescriptorSize, LiveParticleTextures(), &logicalViewProjection._11, threshold);
+        if (transparent.draws)
             recording.StampParticles(false, true);
-        particleDraws += transparentDraws;
+        particleRecorded.draws += transparent.draws;
+        particleRecorded.quads += transparent.quads;
         particleRecordMs += Ms(start);
         uint32_t eligible = 0;
         for (const auto& batch : particleFrame.plan.batches)
             eligible += batch.indexCount / 6;
-        stats.draws += particleDraws;
-        stats.particleDraws = particleDraws;
-        stats.particleQuads = eligible;
+        stats.draws += particleRecorded.draws;
+        stats.particleDraws = particleRecorded.draws;
+        stats.particleEligibleQuads = eligible;
+        stats.particleRecordedQuads = particleRecorded.quads;
         if (lighting.frame % 120 == 0 || particles->counts.budget || particles->counts.truncatedQuads)
             Msg("ph_dx12_particles: frame=%llu source_quads=%llu truncated=%llu budget=%u captured=%zu "
-                "eligible=%u unresolved=%u emitters=%zu batches=%zu recorded_draws=%u capture_ms=%.4f prepare_ms=%.4f record_ms=%.4f",
+                "eligible=%u unresolved=%u emitters=%zu batches=%zu recorded_quads=%u recorded_draws=%u capture_ms=%.4f prepare_ms=%.4f record_ms=%.4f",
                 static_cast<unsigned long long>(lighting.frame),
                 static_cast<unsigned long long>(particles->counts.sourceQuads),
                 static_cast<unsigned long long>(particles->counts.truncatedQuads), particles->counts.budget,
                 particles->geometry.indices.size() / 6, eligible, particleFrame.plan.unresolvedQuads,
-                particles->keys.size(), particleFrame.plan.batches.size(), particleDraws,
+                particles->keys.size(), particleFrame.plan.batches.size(), particleRecorded.quads, particleRecorded.draws,
                 particles->captureMs, particles->prepareMs, particleRecordMs);
     }
     stats.record_ms = Ms(recordStart);

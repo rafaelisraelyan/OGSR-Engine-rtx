@@ -27,6 +27,7 @@ using namespace gameparticle12;
 using Frame = GameDx12NativeFrame12;
 std::wstring ddsPath;
 uint32_t reads = 0;
+bool retryRead = false;
 
 void Check(bool ok, const char* reason)
 {
@@ -81,6 +82,7 @@ void GameDx12J2ABatch_ReadTextureNames(const std::vector<std::string>& names,
             entry.name = names[i];
             if (entry.name == "missing") ++stats.missing;
             else if (entry.name == "unsupported") ++stats.unsupported;
+            else if (std::exchange(retryRead, false)) ++stats.retryable;
             else if (LoadXrayDds12(ddsPath, entry.dds, nullptr))
             {
                 ++stats.decoded;
@@ -122,12 +124,13 @@ struct GameDx12ProductionPsoProbe
             Check(SUCCEEDED(scene.PrepareParticles(recording, nullptr, Input(++id, failures),
                 capacity, budget, resolved)), "prepare production material/cache");
         };
-        const auto draws = [&] {
+        const auto record = [&](const RenderFrame& input, bool cutout) {
             constexpr float identity[16]{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
-            return scene.m_particleRenderer.Record(*recording.list, resolved, true,
-                *scene.m_textureHeap.Get(), scene.m_textureDescriptorSize, identity, .7f) +
-                scene.m_particleRenderer.Record(*recording.list, resolved, false,
-                *scene.m_textureHeap.Get(), scene.m_textureDescriptorSize, identity, .7f);
+            return scene.m_particleRenderer.Record(*recording.list, input, cutout,
+                *scene.m_textureHeap.Get(), scene.m_textureDescriptorSize, scene.LiveParticleTextures(), identity, .7f);
+        };
+        const auto draws = [&] {
+            return record(resolved, true).draws + record(resolved, false).draws;
         };
         const auto present = [&] {
             const auto before = owner.fenceValue;
@@ -144,6 +147,53 @@ struct GameDx12ProductionPsoProbe
             scene.m_textures[0].image.Detach();
             scene.m_textures[0].upload.Detach();
         };
+        if (fault == L"delta" || fault == L"allocation")
+        {
+            retryRead = fault == L"delta";
+            begin();
+            prepare(3, true);
+            Check(reads == 3 && resolved.plan.unresolvedQuads == 5 && scene.m_textures.empty() &&
+                !scene.m_textureKeys.contains("fx\\rain_splash") && scene.m_textureKeys.size() == 2,
+                "temporary pressure remains retryable while permanent failures are cached");
+            Check(frame.Cancel() == S_OK, "cancel pressure before retry");
+            begin();
+            prepare(3, true);
+            Check(reads == 4 && scene.m_textures.size() == 1 && resolved.plan.unresolvedQuads == 2,
+                "retry succeeds without rereading missing or unsupported DDS");
+            std::puts("PASS transient pressure retried, permanent DDS failures cached");
+
+            const auto cancelled = resolved;
+            Check(frame.Cancel() == S_OK && scene.m_textures.empty(), "cancel renderer binding");
+            begin();
+            --id; // Повтор того же кадра и слота проверяет именно версию SRV.
+            prepare(3, true);
+            Check(reads == 5 && cancelled.slot == resolved.slot && cancelled.plan.frame == resolved.plan.frame &&
+                cancelled.vertices.BufferLocation == resolved.vertices.BufferLocation &&
+                cancelled.indices.BufferLocation == resolved.indices.BufferLocation &&
+                cancelled.materials[0].texture.descriptor == resolved.materials[0].texture.descriptor &&
+                cancelled.materials[0].texture.version != resolved.materials[0].texture.version,
+                "reuse the same slot, frame, buffer addresses and descriptor with a new version");
+            std::printf("descriptor reused=%u old_version=%llu new_version=%llu\n", resolved.materials[0].texture.descriptor,
+                static_cast<unsigned long long>(cancelled.materials[0].texture.version),
+                static_cast<unsigned long long>(resolved.materials[0].texture.version));
+            const auto rejected = record(cancelled, true);
+            Check(!rejected.draws && !rejected.quads, "cancelled version rejected");
+            resolved.materials[0] = cancelled.materials[0];
+            const auto set = record(resolved, true);
+            const auto transparent = record(resolved, false);
+            uint32_t eligible = 0;
+            for (const auto& batch : resolved.plan.batches)
+                eligible += batch.indexCount / 6;
+            Check(eligible == 3 && set.draws == 1 && set.quads == 1 &&
+                transparent.draws == 1 && transparent.quads == 1, "eligible and recorded counts differ");
+            present();
+            const auto recorded = set.quads + transparent.quads;
+            std::printf("PASS cancelled version rejected eligible=%u recorded=%u submitted=%u\n",
+                eligible, recorded, recorded);
+            Check(SUCCEEDED(frame.Drain(owner)), "drain delta fixture");
+            frame.Release();
+            return;
+        }
         if (!fault.empty())
         {
             begin();
@@ -273,7 +323,7 @@ int wmain(int argc, wchar_t** argv)
         Check(argc == 3 || argc == 4, "adapter and real DDS path");
         const std::wstring_view fault = argc == 4 ? argv[3] : L"";
         Check(fault.empty() || fault == L"fault" || fault == L"close" ||
-            fault == L"signal" || fault == L"present", "known fault");
+            fault == L"signal" || fault == L"present" || fault == L"delta" || fault == L"allocation", "known scenario");
         ddsPath = argv[2];
         ComPtr<ID3D12Debug1> debug;
         Check(SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(debug.GetAddressOf()))), "Debug Layer");
