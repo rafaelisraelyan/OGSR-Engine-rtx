@@ -3,7 +3,9 @@
 #include "GameDx12UiCommands.h"
 #include "GameDx12FrameStructuredUpload.h"
 #include "GameDx12NativeFrame.h"
+#include "GameDx12SelectedPass.h"
 #include <d3d12.h>
+#include <string_view>
 
 class CGameFont;
 class GameDx12StaticScene12;
@@ -25,9 +27,13 @@ struct Pass
     D3D12_BLEND dstAlpha = D3D12_BLEND_ZERO;
     uint8_t alphaRef = 0;
     uint8_t colorMask = D3D12_COLOR_WRITE_ENABLE_ALL;
-    bool blend = false, clamp = false;
-    uint8_t filter = 0x15;
+    Cull cull = Cull::None;
+    bool blend = false;
+    gamepass12::Sampler sampler;
 };
+enum class PassStatus { Ready, Shader, Binding, DepthStencil, Raster, Blend, Sampler };
+PassStatus ConvertScreenPass(std::string_view vs, std::string_view ps, const gamepass12::State& state,
+    const char* texture, Pass& result) noexcept;
 struct Image
 {
     Material handle;
@@ -35,8 +41,8 @@ struct Image
 };
 
 bool Enabled() noexcept;
-bool ReadPass(const Shader* shader, Pass& result);
-bool ReadPass(IUIShader& shader, Pass& result);
+PassStatus ReadPass(const Shader* shader, Pass& result);
+PassStatus ReadPass(IUIShader& shader, Pass& result);
 bool DrawFont(CGameFont& font, const Shader* shader, float sx, float sy, bool shadows);
 
 // Один сборщик и один upload на активный frame slot NativeFrame.
@@ -54,11 +60,17 @@ private:
         uint64_t key;
         Microsoft::WRL::ComPtr<ID3D12PipelineState> state;
     };
-    HRESULT Initialize(ID3D12Device& device);
-    ID3D12PipelineState* PipelineFor(ID3D12Device& device, Primitive primitive, Cull cull, const Pass& pass);
-    Microsoft::WRL::ComPtr<ID3D12RootSignature> m_root;
+    struct Root
+    {
+        gamepass12::Sampler sampler;
+        Microsoft::WRL::ComPtr<ID3D12RootSignature> signature;
+        std::vector<Pipeline> pipelines;
+    };
+    HRESULT Initialize();
+    Root* RootFor(ID3D12Device& device, const gamepass12::Sampler& sampler);
+    ID3D12PipelineState* PipelineFor(ID3D12Device& device, Root& root, Primitive primitive, Cull cull, const Pass& pass);
     Microsoft::WRL::ComPtr<ID3DBlob> m_vs, m_ps;
-    std::vector<Pipeline> m_pipeline;
+    std::vector<Root> m_roots;
     std::array<game_shadow12::FrameStructuredUpload, GameDx12NativeFrame12::kFrameCount> m_slots;
 };
 
@@ -71,3 +83,4 @@ constexpr FrameMode SelectMode(bool active, bool loading, bool readyLevel, bool 
     return menu || paused ? FrameMode::PausedOverlay : FrameMode::Gameplay;
 }
 }
+#include "GameDx12UiMaterial.inl"

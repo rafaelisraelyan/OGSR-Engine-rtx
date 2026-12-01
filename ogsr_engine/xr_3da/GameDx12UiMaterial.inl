@@ -1,0 +1,74 @@
+#pragma once
+
+namespace gameui12
+{
+inline PassStatus ConvertScreenPass(std::string_view vs, std::string_view ps, const gamepass12::State& state,
+    const char* texture, Pass& result) noexcept
+{
+    Pass pass;
+    if (vs == "stub_notransform_t" && ps == "hud_font")
+        pass.pixel = Pixel::Font;
+    else if (vs == "stub_notransform_t" && ps == "font2")
+        pass.pixel = Pixel::InvertedAlpha;
+    else if (vs == "stub_notransform_t" && ps == "stub_default_ma")
+        pass.pixel = Pixel::MaskAlpha;
+    else if (ps == "stub_default" && vs == "stub_notransform_t_m2")
+        pass.pixel = Pixel::Multiply2;
+    else if (ps == "stub_default" && vs == "stub_notransform_t_m4")
+        pass.pixel = Pixel::Multiply4;
+    else if (ps != "stub_default" || vs != "stub_notransform_t")
+        return PassStatus::Shader;
+    if (!texture || !*texture)
+        return PassStatus::Binding;
+    pass.texture = texture;
+
+    const auto& depth = state.depth;
+    const auto harmlessStencil = [](const D3D11_DEPTH_STENCILOP_DESC& face)
+    {
+        return face.StencilFunc == D3D11_COMPARISON_ALWAYS && face.StencilFailOp == D3D11_STENCIL_OP_KEEP &&
+            face.StencilPassOp == D3D11_STENCIL_OP_KEEP && face.StencilDepthFailOp == D3D11_STENCIL_OP_KEEP;
+    };
+    if ((depth.DepthEnable && (depth.DepthFunc != D3D11_COMPARISON_ALWAYS || depth.DepthWriteMask != D3D11_DEPTH_WRITE_MASK_ZERO)) ||
+        (depth.StencilEnable && (!harmlessStencil(depth.FrontFace) || !harmlessStencil(depth.BackFace))))
+        return PassStatus::DepthStencil;
+    const auto& raster = state.raster;
+    if (raster.FillMode != D3D11_FILL_SOLID || raster.DepthBias || raster.DepthBiasClamp ||
+        raster.SlopeScaledDepthBias || raster.MultisampleEnable || raster.AntialiasedLineEnable ||
+        raster.ScissorEnable || raster.CullMode < D3D11_CULL_NONE || raster.CullMode > D3D11_CULL_BACK)
+        return PassStatus::Raster;
+    if (raster.CullMode != D3D11_CULL_NONE)
+        pass.cull = (raster.CullMode == D3D11_CULL_FRONT) != (raster.FrontCounterClockwise != FALSE)
+            ? Cull::CW : Cull::CCW;
+
+    if (state.alphaReference > UINT8_MAX)
+        return PassStatus::Blend;
+    // Эти pixel shaders не читают alpha_ref. Порог MaskAlpha находится в HLSL.
+    pass.alphaRef = static_cast<uint8_t>(state.alphaReference);
+    const auto& rt = state.blend.RenderTarget[0];
+    if (state.blend.AlphaToCoverageEnable || rt.RenderTargetWriteMask > D3D11_COLOR_WRITE_ENABLE_ALL)
+        return PassStatus::Blend;
+    if (rt.BlendEnable)
+    {
+        const auto colorFactor = [](D3D11_BLEND b) { return b >= D3D11_BLEND_ZERO && b <= D3D11_BLEND_SRC_ALPHA_SAT; };
+        const auto alphaFactor = [](D3D11_BLEND b)
+        {
+            return b == D3D11_BLEND_ZERO || b == D3D11_BLEND_ONE || b == D3D11_BLEND_SRC_ALPHA ||
+                b == D3D11_BLEND_INV_SRC_ALPHA || b == D3D11_BLEND_DEST_ALPHA || b == D3D11_BLEND_INV_DEST_ALPHA;
+        };
+        if (rt.BlendOp != D3D11_BLEND_OP_ADD || rt.BlendOpAlpha != D3D11_BLEND_OP_ADD ||
+            !colorFactor(rt.SrcBlend) || !colorFactor(rt.DestBlend) ||
+            !alphaFactor(rt.SrcBlendAlpha) || !alphaFactor(rt.DestBlendAlpha))
+            return PassStatus::Blend;
+        pass.blend = true;
+        pass.src = static_cast<D3D12_BLEND>(rt.SrcBlend);
+        pass.dst = static_cast<D3D12_BLEND>(rt.DestBlend);
+        pass.srcAlpha = static_cast<D3D12_BLEND>(rt.SrcBlendAlpha);
+        pass.dstAlpha = static_cast<D3D12_BLEND>(rt.DestBlendAlpha);
+    }
+    pass.colorMask = rt.RenderTargetWriteMask;
+    if (!gamepass12::ConvertSampler(state.sampler, pass.sampler))
+        return PassStatus::Sampler;
+    result = pass;
+    return PassStatus::Ready;
+}
+}
