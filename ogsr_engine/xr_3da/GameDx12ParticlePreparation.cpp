@@ -7,10 +7,13 @@
 #include "PS_instance.h"
 #include "../Include/xrRender/RenderVisual.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <new>
+#include <stdexcept>
 
 std::optional<gameparticle12::RenderInput> CaptureNativeParticles(uint64_t session, uint64_t epoch,
     uint64_t frame, bool render, bool diagnostics)
@@ -25,12 +28,15 @@ std::optional<gameparticle12::RenderInput> CaptureNativeParticles(uint64_t sessi
         snapshot.session = session;
         snapshot.epoch = epoch;
         snapshot.frame = frame;
+        snapshot.mode = render ? CaptureMode::Native : CaptureMode::Diagnostic;
+        // Пока список производителей берётся из ps_active, даже при включённой отрисовке.
         {
             std::vector<IRenderVisual*> roots;
-            roots.reserve((std::min)(static_cast<size_t>(MaxVisuals), g_pGamePersistent->ps_active.size()));
+            if (!render)
+                roots.reserve((std::min)(static_cast<size_t>(DiagnosticMaxVisuals), g_pGamePersistent->ps_active.size()));
             for (auto* instance : g_pGamePersistent->ps_active)
             {
-                if (roots.size() >= MaxVisuals) { ++snapshot.counts.budget; break; }
+                if (!render && roots.size() >= DiagnosticMaxVisuals) { ++snapshot.counts.budget; break; }
                 if (!instance || instance->Locked() || !instance->renderable.visual ||
                     instance->renderable_Invisible() || instance->renderable_HUD() ||
                     g_pGamePersistent->ps_destroy.find(instance) != g_pGamePersistent->ps_destroy.end())
@@ -186,6 +192,14 @@ std::optional<gameparticle12::RenderInput> CaptureNativeParticles(uint64_t sessi
                 binding.source.blendId, binding.source.priority, binding.source.clamp ? 1u : 0u,
                 binding.source.strictSorting ? 1u : 0u, ddsReady ? 1u : 0u);
         }
+    }
+    catch (const std::bad_alloc&)
+    {
+        Msg("ph_dx12_particles: state=rejected reason=cpu_memory_pressure");
+    }
+    catch (const std::length_error& e)
+    {
+        Msg("ph_dx12_particles: state=rejected reason=address_limit detail='%s'", e.what());
     }
     catch (const std::exception& e)
     {

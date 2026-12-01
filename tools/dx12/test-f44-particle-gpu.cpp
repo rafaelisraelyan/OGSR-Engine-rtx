@@ -349,6 +349,7 @@ public:
 
         Snapshot snapshot;
         snapshot.session = 4; snapshot.epoch = 7; snapshot.frame = ++frame_;
+        snapshot.mode = CaptureMode::Native;
         RenderInput input;
         auto& inventory = input.inventory;
         inventory.session = snapshot.session; inventory.epoch = snapshot.epoch; inventory.frame = snapshot.frame;
@@ -378,7 +379,11 @@ public:
             const auto v = [&](float x, float y, float u, float v) { return Vertex{x, y, draw.depth, draw.argb, u, v}; };
             const Quad quad{v(-1,1,draw.u,0), v(1,1,draw.u+draw.uvScale,0),
                 v(-1,-1,draw.u,draw.uvScale), v(1,-1,draw.u+draw.uvScale,draw.uvScale)};
-            for (uint32_t i = 0; i < quads; ++i) snapshot.quads.push_back(quad);
+            // Только последний quad виден в проверке роста. Потеря хвоста
+            // даёт цвет фона, даже если первые batches отрисованы.
+            const Quad offscreen{v(2,1,0,0), v(3,1,1,0), v(2,-1,0,1), v(3,-1,1,1)};
+            for (uint32_t i = 0; i < quads; ++i)
+                snapshot.quads.push_back(i + 1 == quads ? quad : offscreen);
             inventory.bindings.push_back({{draw.mode, 1, draw.clamp, false}, texture});
             input.keys.push_back({"particle_shader", names[draw.texture], draw.mode, 1, Cull::None, draw.clamp, false});
         }
@@ -387,7 +392,8 @@ public:
         Check(BuildPackets(snapshot, snapshot.session, snapshot.epoch, valid, input.geometry), "A1 packets");
         RenderFrame prepared;
         Hr(renderer_.Prepare(device_, static_cast<uint32_t>(frame_ % 2), 3, input, bindings, prepared), "geometry and bindings");
-        Check(prepared.plan.batches.size() == draws.size(), "draw count");
+        const auto expectedBatches = draws.size() * ((quads + 4095u) / 4096u);
+        Check(prepared.plan.batches.size() == expectedBatches, "draw count");
         if (stale) ++prepared.materials[0].stamp.registry;
         list_->EndQuery(timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0);
         std::optional<SceneBindingProbe> sceneProbe;
@@ -410,7 +416,8 @@ public:
         }
         list_->EndQuery(timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 1);
         list_->ResolveQueryData(timestamps_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, timing_.Get(), 0);
-        Check(recorded == draws.size() - static_cast<unsigned>(stale), "production record count");
+        Check(recorded == (stale ? 0u : expectedBatches), "production record count");
+        Check(set.quads + transparent.quads == (stale ? 0u : draws.size() * quads), "production quad count");
         Barrier(*list_.Get(), *color_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
         D3D12_TEXTURE_COPY_LOCATION output{};
         output.pResource = readback_.Get();
@@ -486,7 +493,8 @@ void Run(ID3D12Device& device, bool unorm)
     CheckColor("clamp", fixture.Render({{0, 0xffffffff, .5f, -.25f, 1, true}}), red, tolerance);
     CheckColor("srgb", fixture.Render({{0, 0xffffffff, .5f, .25f, 2}}), {1, unorm ? red[1] : linear(red[1]), 0, 1}, tolerance);
     CheckColor("mip-1", fixture.Render({{0, 0xffffffff, .5f, 0, 1, false, 64}}), {0,0,1,1}, tolerance);
-    CheckColor("slot-grow", fixture.Render({{0, opaque}}, 1, false, 128), Source(opaque), tolerance);
+    CheckColor("slot-grow-tail-40001", fixture.Render({{0, opaque}}, 1, false, 40001), Source(opaque), tolerance);
+    CheckColor("slot-grow-peer-tail-42003", fixture.Render({{0, opaque}}, 1, false, 42003), Source(opaque), tolerance);
     CheckColor("slot-reuse-peer", fixture.Render({{0, opaque}}), Source(opaque), tolerance);
     CheckColor("slot-reuse-grown", fixture.Render({{0, opaque}}), Source(opaque), tolerance);
 }

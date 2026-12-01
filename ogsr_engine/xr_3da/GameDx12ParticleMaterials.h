@@ -1,6 +1,6 @@
 #pragma once
 #include "GameDx12ParticleDrawPlan.h"
-#include <algorithm>
+#include <unordered_map>
 
 namespace gameparticle12
 {
@@ -50,6 +50,7 @@ inline bool BuildMaterialInventory(const Snapshot& s, Resolve&& resolve, Materia
     MaterialInventory inv;
     inv.session = s.session; inv.epoch = s.epoch; inv.frame = s.frame;
     inv.bindings.resize(s.emitters.size());
+    std::unordered_map<std::string, uint32_t> textureIndices;
     for (size_t i = 0; i < s.emitters.size(); ++i)
     {
         const auto& e = s.emitters[i];
@@ -57,13 +58,10 @@ inline bool BuildMaterialInventory(const Snapshot& s, Resolve&& resolve, Materia
         auto name = ParticleTextureName(e.texture);
         if (name.empty() || !resolve(e.shader, source) ||
             !FindClassicState(source.blendId) || source.priority > 3) continue;
-        auto found = std::find(inv.names.begin(), inv.names.end(), name);
-        uint32_t index = static_cast<uint32_t>(found - inv.names.begin());
-        if (found == inv.names.end())
-        {
+        const auto [entry, inserted] = textureIndices.try_emplace(name, static_cast<uint32_t>(inv.names.size()));
+        if (inserted)
             inv.names.push_back(std::move(name));
-        }
-        inv.bindings[i] = {source, index};
+        inv.bindings[i] = {source, entry->second};
     }
     out = std::move(inv);
     return true;
@@ -74,7 +72,7 @@ inline bool BuildDecodedDrawPlan(const Prepared& p, const MaterialInventory& inv
     std::span<const uint8_t> decoded, DrawPlan& out)
 {
     out = {};
-    if (inv.names.size() > inv.bindings.size() || inv.bindings.size() > MaxEmitters ||
+    if (inv.names.size() > inv.bindings.size() || inv.bindings.size() > FrameMaxQuads ||
         decoded.size() != inv.names.size()) return false;
     for (auto d : decoded) if (d > 1) return false;
     std::vector<DrawMaterial> materials(inv.bindings.size());

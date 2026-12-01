@@ -48,10 +48,12 @@ int main()
     assert(!BuildDrawPlan(bad, 1, 2, 3, materials, plan));
     bad = f; bad.packets[1].indexCount = UINT32_MAX;
     assert(!BuildDrawPlan(bad, 1, 2, 3, materials, plan));
-    Fixture full; full.add(1, DrawPlanMaxQuads);
+    Fixture full; full.add(1, 32768);
     assert(BuildDrawPlan(full, 1, 2, 3, materials, plan) && plan.batches.size() == 8);
     full.add(2, 1);
-    assert(!BuildDrawPlan(full, 1, 2, 3, materials, plan));
+    assert(BuildDrawPlan(full, 1, 2, 3, materials, plan) && plan.batches.size() == 9);
+    assert(plan.batches.back().emitter == 2 && plan.batches.back().firstIndex == 196608 &&
+        plan.batches.back().indexCount == 6 && plan.batches.back().blendId == 2);
     Snapshot snapshot;
     snapshot.session = 1; snapshot.epoch = 2; snapshot.frame = 3;
     snapshot.emitters.push_back({"effect", "shader", "texture", 0, Cull::None, 0, 2});

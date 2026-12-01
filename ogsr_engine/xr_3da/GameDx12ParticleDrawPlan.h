@@ -44,8 +44,6 @@ inline constexpr std::array<uint8_t, 4> DecodeParticleColor(uint32_t color) noex
     return {uint8_t(color >> 16), uint8_t(color >> 8), uint8_t(color), uint8_t(color >> 24)};
 }
 inline constexpr uint32_t DrawBatchMaxQuads = 4096;
-inline constexpr uint32_t DrawPlanMaxQuads = MaxQuads;
-inline constexpr uint32_t DrawPlanMaxEmitters = MaxEmitters;
 // One entry per emitter, resolved by the owner from actual material metadata.
 // A missing/unknown blend ID must remain unresolved (UINT32_MAX); never guess.
 struct DrawMaterial
@@ -70,8 +68,8 @@ inline bool BuildDrawPlan(const Prepared& p, uint64_t session, uint64_t epoch,
 {
     output = {};
     if (p.session != session || p.epoch != epoch || p.frame != frame ||
-        materials.size() > DrawPlanMaxEmitters || p.packets.size() > materials.size() ||
-        p.vertices.size() > DrawPlanMaxQuads * 4u || p.indices.size() > DrawPlanMaxQuads * 6u ||
+        materials.size() > FrameMaxQuads || p.packets.size() > materials.size() ||
+        p.vertices.size() > FrameMaxQuads * 4u || p.indices.size() > FrameMaxQuads * 6u ||
         p.vertices.size() % 4u || p.indices.size() % 6u ||
         p.vertices.size() / 4u != p.indices.size() / 6u)
         return false;

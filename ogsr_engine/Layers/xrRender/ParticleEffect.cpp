@@ -5,6 +5,7 @@
 #include "../../xr_3da/GameDx12ParticleCapture.h"
 #include "../../xr_3da/fmesh.h"
 #include <unordered_set>
+#include <stdexcept>
 #include <xmmintrin.h>
 
 #include "HUDInitializer.h"
@@ -588,57 +589,14 @@ void PS::CaptureNativeParticleRoots(std::span<IRenderVisual* const> roots, gamep
 
     std::unordered_set<const IRenderVisual*> visited;
     std::vector<FVF::LIT> scratch;
-    const auto visit = [&](auto&& self, IRenderVisual* visual, uint32_t depth) -> void
+    const bool diagnostic = snapshot.mode == CaptureMode::Diagnostic;
+    const auto diagnosticFull = [&]
     {
-        if (!visual) return;
-        if (depth >= 16 || visited.size() >= MaxVisuals ||
-            snapshot.emitters.size() >= MaxEmitters || snapshot.quads.size() >= MaxQuads)
-        {
-            ++snapshot.counts.budget;
-            return;
-        }
-        if (!visited.insert(visual).second)
-        {
-            ++snapshot.counts.duplicate;
-            return;
-        }
-        ++snapshot.counts.visited;
-        if (visual->getType() == MT_PARTICLE_GROUP)
-        {
-            auto* group = dynamic_cast<CParticleGroup*>(visual);
-            if (!group) { ++snapshot.counts.invalid; return; }
-            for (const auto& item : group->items)
-            {
-                if (visited.size() >= MaxVisuals || snapshot.emitters.size() >= MaxEmitters ||
-                    snapshot.quads.size() >= MaxQuads)
-                {
-                    ++snapshot.counts.budget;
-                    break;
-                }
-                self(self, item._effect, depth + 1);
-                for (auto* child : item._children_related)
-                {
-                    if (visited.size() >= MaxVisuals || snapshot.emitters.size() >= MaxEmitters ||
-                        snapshot.quads.size() >= MaxQuads)
-                    {
-                        ++snapshot.counts.budget;
-                        break;
-                    }
-                    self(self, child, depth + 1);
-                }
-                for (auto* child : item._children_free)
-                {
-                    if (visited.size() >= MaxVisuals || snapshot.emitters.size() >= MaxEmitters ||
-                        snapshot.quads.size() >= MaxQuads)
-                    {
-                        ++snapshot.counts.budget;
-                        break;
-                    }
-                    self(self, child, depth + 1);
-                }
-            }
-            return;
-        }
+        return diagnostic && (visited.size() >= DiagnosticMaxVisuals ||
+            snapshot.emitters.size() >= DiagnosticMaxEmitters || snapshot.quads.size() >= DiagnosticMaxQuads);
+    };
+    const auto captureEffect = [&](IRenderVisual* visual)
+    {
         if (visual->getType() != MT_PARTICLE_EFFECT)
         {
             ++snapshot.counts.unsupported;
@@ -676,8 +634,14 @@ void PS::CaptureNativeParticleRoots(std::span<IRenderVisual* const> roots, gamep
         emitter.cull = !def.m_Flags.is(CPEDef::dfCulling) ? Cull::None :
             def.m_Flags.is(CPEDef::dfCullCCW) ? Cull::CCW : Cull::CW;
         if (!ValidEmitter(emitter)) { ++snapshot.counts.invalid; return; }
+        const auto limit = QuadLimit(snapshot.mode);
+        if (snapshot.quads.size() > limit)
+            throw std::length_error("particle quads already exceed buffer view");
         emitter.first = static_cast<uint32_t>(snapshot.quads.size());
-        emitter.count = (std::min)(count, MaxQuads - emitter.first);
+        const auto available = limit - emitter.first;
+        if (!diagnostic && count > available)
+            throw std::length_error("particle frame cannot fit in vertex buffer view");
+        emitter.count = (std::min)(count, available);
         snapshot.counts.truncatedQuads += count - emitter.count;
         if (!emitter.count) { ++snapshot.counts.budget; return; }
 
@@ -703,15 +667,89 @@ void PS::CaptureNativeParticleRoots(std::span<IRenderVisual* const> roots, gamep
         }
         snapshot.emitters.push_back(std::move(emitter));
     };
+
+    // Держим курсор на каждом уровне, чтобы обходить вложенные группы без
+    // рекурсии и не складывать всю группу в промежуточный список.
+    struct GroupCursor
+    {
+        const CParticleGroup* group;
+        size_t item = 0;
+        size_t nextChild = 0;
+
+        bool Next(IRenderVisual*& visual)
+        {
+            while (item < group->items.size())
+            {
+                const auto& current = group->items[item];
+                if (nextChild == 0)
+                {
+                    ++nextChild;
+                    visual = current._effect;
+                    return true;
+                }
+                const auto index = nextChild - 1;
+                if (index < current._children_related.size())
+                {
+                    ++nextChild;
+                    visual = current._children_related[index];
+                    return true;
+                }
+                const auto freeIndex = index - current._children_related.size();
+                if (freeIndex < current._children_free.size())
+                {
+                    ++nextChild;
+                    visual = current._children_free[freeIndex];
+                    return true;
+                }
+                ++item;
+                nextChild = 0;
+            }
+            return false;
+        }
+    };
+    std::vector<GroupCursor> groups;
     for (auto* root : roots)
     {
-        if (visited.size() >= MaxVisuals || snapshot.emitters.size() >= MaxEmitters ||
-            snapshot.quads.size() >= MaxQuads)
+        if (diagnosticFull())
         {
             ++snapshot.counts.budget;
             break;
         }
         ++snapshot.counts.roots;
-        visit(visit, root, 0);
+        IRenderVisual* visual = root;
+        for (;;)
+        {
+            if (visual)
+            {
+                if (diagnostic && groups.size() >= 16)
+                    ++snapshot.counts.budget;
+                else if (!visited.insert(visual).second)
+                    ++snapshot.counts.duplicate;
+                else
+                {
+                    ++snapshot.counts.visited;
+                    if (visual->getType() == MT_PARTICLE_GROUP)
+                    {
+                        if (auto* group = dynamic_cast<CParticleGroup*>(visual))
+                            groups.push_back({group});
+                        else
+                            ++snapshot.counts.invalid;
+                    }
+                    else
+                        captureEffect(visual);
+                }
+            }
+            if (diagnosticFull())
+            {
+                if (!groups.empty())
+                    ++snapshot.counts.budget;
+                groups.clear();
+                break;
+            }
+            while (!groups.empty() && !groups.back().Next(visual))
+                groups.pop_back();
+            if (groups.empty())
+                break;
+        }
     }
 }

@@ -23,9 +23,19 @@ struct Vertex
 static_assert(sizeof(Vertex) == 24);
 static_assert(offsetof(Vertex, color) == 12 && offsetof(Vertex, u) == 16);
 using Quad = std::array<Vertex, 4>;
-inline constexpr uint32_t MaxQuads = 32768;
-inline constexpr uint32_t MaxEmitters = 1024;
-inline constexpr uint32_t MaxVisuals = 4096;
+inline constexpr uint32_t DiagnosticMaxQuads = 32768;
+inline constexpr uint32_t DiagnosticMaxEmitters = 1024;
+inline constexpr uint32_t DiagnosticMaxVisuals = 4096;
+// Виды VBV/IBV содержат 32-битный размер в байтах. Один кадр использует
+// по одному виду на каждый буфер, даже если разбит на несколько draws.
+inline constexpr uint32_t FrameMaxQuads = UINT32_MAX / sizeof(Quad);
+static_assert(FrameMaxQuads <= UINT32_MAX / (6 * sizeof(uint32_t)));
+enum class CaptureMode : uint8_t { Diagnostic, Native };
+
+inline constexpr uint32_t QuadLimit(CaptureMode mode) noexcept
+{
+    return mode == CaptureMode::Diagnostic ? DiagnosticMaxQuads : FrameMaxQuads;
+}
 inline constexpr size_t MaxName = 255;
 inline constexpr std::array<uint32_t, 6> QuadIndices{0, 1, 2, 3, 2, 1};
 
@@ -49,6 +59,7 @@ struct Snapshot
     CaptureCounts counts;
     std::vector<Emitter> emitters;
     std::vector<Quad> quads;
+    CaptureMode mode = CaptureMode::Diagnostic;
 };
 
 inline bool ValidName(const std::string& value)
@@ -70,7 +81,9 @@ inline bool ValidQuad(const Quad& q)
 }
 inline bool ValidLayout(const Snapshot& s)
 {
-    if (s.quads.size() > MaxQuads || s.emitters.size() > MaxEmitters)
+    if ((s.mode != CaptureMode::Diagnostic && s.mode != CaptureMode::Native) ||
+        s.quads.size() > QuadLimit(s.mode) || s.emitters.size() > s.quads.size() ||
+        (s.mode == CaptureMode::Diagnostic && s.emitters.size() > DiagnosticMaxEmitters))
         return false;
     size_t cursor = 0;
     for (const auto& e : s.emitters)

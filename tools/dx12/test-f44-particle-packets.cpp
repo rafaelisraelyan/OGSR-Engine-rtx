@@ -73,7 +73,7 @@ int main()
 {
     Verify(Make(0,0),4);
     Verify(Make(1,1),2);
-    Verify(Make(MaxQuads,MaxEmitters),8);
+    Verify(Make(DiagnosticMaxQuads,DiagnosticMaxEmitters),8);
     std::mt19937 rng(44);
     for (unsigned i=0;i<200;++i)
     {
@@ -97,7 +97,14 @@ int main()
     s=Make(4,2); s.emitters[0].cull=static_cast<Cull>(255); Check(!BuildPackets(s,7,3,valid,p));
     s=Make(4,2); s.quads[0][0].x=std::numeric_limits<float>::infinity();
     Check(!ValidQuad(s.quads[0]));
-    s=Make(MaxQuads+1,1); Check(!ValidLayout(s));
-    s=Make(MaxEmitters+1,MaxEmitters+1); Check(!ValidLayout(s));
-    std::printf("PASS: %llu assertions; 200 randomized snapshots, bounded capacity and threaded parity\n",static_cast<unsigned long long>(checks));
+    s=Make(DiagnosticMaxQuads+1,1); Check(!ValidLayout(s));
+    s=Make(DiagnosticMaxEmitters+1,DiagnosticMaxEmitters+1); Check(!ValidLayout(s));
+    s=Make(40001,5003);
+    s.mode=CaptureMode::Native;
+    s.quads.back()[3].v=std::numeric_limits<float>::quiet_NaN();
+    Verify(s,8);
+    s.mode=static_cast<CaptureMode>(255); Check(!ValidLayout(s));
+    Check(uint64_t(QuadLimit(CaptureMode::Native))*96 <= UINT32_MAX);
+    Check(uint64_t(QuadLimit(CaptureMode::Native)+1)*96 > UINT32_MAX);
+    std::printf("PASS: %llu assertions; 200 randomized snapshots, diagnostic caps and 40001-quad native growth\n",static_cast<unsigned long long>(checks));
 }
