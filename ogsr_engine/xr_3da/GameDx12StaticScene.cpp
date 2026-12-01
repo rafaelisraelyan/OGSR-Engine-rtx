@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "GameDx12StaticScene.h"
+#include "GameDx12TextureUpload.h"
 #include "GameDx12ColorGeometry.h"
 #include "GameDx12DeferredPass.h"
 #include "GameDx12ObjectGeometry.h"
@@ -3365,70 +3366,16 @@ bool GameDx12StaticScene12::CreateTextures(
             ++failed;
             continue;
         }
-        const bool blockCompressed =
-            dds.format == DXGI_FORMAT_BC1_UNORM ||
-            dds.format == DXGI_FORMAT_BC2_UNORM ||
-            dds.format == DXGI_FORMAT_BC3_UNORM ||
-            dds.format == DXGI_FORMAT_BC4_UNORM ||
-            dds.format == DXGI_FORMAT_BC5_UNORM ||
-            dds.format == DXGI_FORMAT_BC7_UNORM;
-        DXGI_FORMAT typeless = DXGI_FORMAT_UNKNOWN;
-        DXGI_FORMAT srvFormat = DXGI_FORMAT_UNKNOWN;
-        switch (dds.format)
+        gametexture12::UploadLayout layout;
+        if (!gametexture12::Layout(*device, dds, layout))
         {
-        case DXGI_FORMAT_BC1_UNORM:
-            typeless = DXGI_FORMAT_BC1_TYPELESS;
-            srvFormat = DXGI_FORMAT_BC1_UNORM_SRGB;
-            break;
-        case DXGI_FORMAT_BC2_UNORM:
-            typeless = DXGI_FORMAT_BC2_TYPELESS;
-            srvFormat = DXGI_FORMAT_BC2_UNORM_SRGB;
-            break;
-        case DXGI_FORMAT_BC3_UNORM:
-            typeless = DXGI_FORMAT_BC3_TYPELESS;
-            srvFormat = DXGI_FORMAT_BC3_UNORM_SRGB;
-            break;
-        case DXGI_FORMAT_BC4_UNORM:
-            typeless = DXGI_FORMAT_BC4_TYPELESS;
-            srvFormat = DXGI_FORMAT_BC4_UNORM;
-            break;
-        case DXGI_FORMAT_BC5_UNORM:
-            typeless = DXGI_FORMAT_BC5_TYPELESS;
-            srvFormat = DXGI_FORMAT_BC5_UNORM;
-            break;
-        case DXGI_FORMAT_BC7_UNORM:
-            typeless = DXGI_FORMAT_BC7_TYPELESS;
-            srvFormat = DXGI_FORMAT_BC7_UNORM_SRGB;
-            break;
-        case DXGI_FORMAT_R8G8B8A8_UNORM:
-            typeless = DXGI_FORMAT_R8G8B8A8_TYPELESS;
-            srvFormat = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
-            break;
-        default:
             ++failed;
             Msg("ph_dx12_f41: texture unsupported name='%s' format=%u",
                 source.name.c_str(), static_cast<unsigned>(dds.format));
             continue;
         }
-        (void)blockCompressed;
-        if (source.name == gamewater12::WaterNormal)
-            srvFormat = dds.format; // Карта нормалей хранит линейные компоненты.
-
-        D3D12_RESOURCE_DESC desc = {};
-        desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-        desc.Width = dds.width;
-        desc.Height = dds.height;
-        desc.DepthOrArraySize = 1;
-        desc.MipLevels = static_cast<UINT16>(dds.mipCount);
-        desc.Format = typeless;
-        desc.SampleDesc.Count = 1;
-
-        std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> layouts(dds.mipCount);
-        std::vector<UINT> rows(dds.mipCount);
-        std::vector<UINT64> rowBytes(dds.mipCount);
-        UINT64 total = 0;
-        device->GetCopyableFootprints(&desc, 0, dds.mipCount, 0, layouts.data(),
-                                      rows.data(), rowBytes.data(), &total);
+        const auto total = layout.bytes;
+        const auto srvFormat = source.name == gamewater12::WaterNormal ? dds.format : layout.srgb;
         if (total > kStagingBytes || total > budget - textureBytes)
         {
             ++failed;
@@ -3441,7 +3388,7 @@ bool GameDx12StaticScene12::CreateTextures(
         texture.alphaTest = source.alphaTest;
         texture.footprintBytes = total;
         if (FAILED(device->CreateCommittedResource(
-                &defaultHeap, D3D12_HEAP_FLAG_NONE, &desc,
+                &defaultHeap, D3D12_HEAP_FLAG_NONE, &layout.image,
                 D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
                 IID_PPV_ARGS(texture.image.GetAddressOf()))))
             return Fail(reason, "static scene texture allocation failed");
@@ -3452,55 +3399,13 @@ bool GameDx12StaticScene12::CreateTextures(
                 return false;
             cursor = 0;
         }
-        const uint64_t base = cursor;
-        for (uint32_t mip = 0; mip < dds.mipCount; ++mip)
-        {
-            const auto& level = dds.mips[mip];
-            if (level.dataOffset > dds.data.size() ||
-                level.dataSize > dds.data.size() - level.dataOffset)
-                return Fail(reason, "static scene texture source is truncated");
-            const UINT rowCount = rows[mip];
-            for (UINT row = 0; row < rowCount; ++row)
-            {
-                const uint64_t destination =
-                    base + layouts[mip].Offset +
-                    static_cast<uint64_t>(row) * layouts[mip].Footprint.RowPitch;
-                const uint64_t sourceRow =
-                    level.dataOffset + static_cast<uint64_t>(row) * level.rowPitch;
-                std::memcpy(static_cast<uint8_t*>(mapped) + destination,
-                            dds.data.data() + sourceRow, level.rowPitch);
-            }
-            D3D12_TEXTURE_COPY_LOCATION from = {};
-            from.pResource = staging.Get();
-            from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-            from.PlacedFootprint = layouts[mip];
-            from.PlacedFootprint.Offset += base;
-            D3D12_TEXTURE_COPY_LOCATION into = {};
-            into.pResource = texture.image.Get();
-            into.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-            into.SubresourceIndex = mip;
-            owner.list->CopyTextureRegion(&into, 0, 0, 0, &from, nullptr);
-        }
+        if (!gametexture12::RecordUpload(*owner.list, *texture.image.Get(), *staging.Get(),
+                mapped, cursor, dds, layout))
+            return Fail(reason, "static scene texture copy exceeds staging");
         cursor += (total + D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1) /
                   D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT *
                   D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
-        {
-            D3D12_RESOURCE_BARRIER barrier = {};
-            barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-            barrier.Transition.pResource = texture.image.Get();
-            barrier.Transition.Subresource =
-                D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-            barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
-            barrier.Transition.StateAfter =
-                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-            owner.list->ResourceBarrier(1, &barrier);
-        }
-
-        D3D12_SHADER_RESOURCE_VIEW_DESC srv = {};
-        srv.Format = srvFormat;
-        srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-        srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-        srv.Texture2D.MipLevels = dds.mipCount;
+        const auto srv = gametexture12::Srv(srvFormat, dds.mipCount);
         device->CreateShaderResourceView(texture.image.Get(), &srv, cpu);
         texture.srvFormat = srvFormat;
 
