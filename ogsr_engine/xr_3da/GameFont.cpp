@@ -248,6 +248,103 @@ void CGameFont::OnRender()
     strings.clear();
 }
 
+void CGameFont::SetGlyphAtlasSize(int width, int height)
+{
+    vTS.set(width, height);
+    fTCHeight = fHeight / float(vTS.y);
+    uFlags |= fsValid;
+}
+
+void CGameFont::VisitGlyphFragments(bool shadows, void* context,
+    void (*visit)(void*, CGameFont&, const GlyphFragment&))
+{
+    for (u32 first = 0; first < strings.size();)
+    {
+        u32 last = first + 1;
+        u32 length = SmartLength(strings[first].string);
+        while (last < strings.size())
+        {
+            const u32 additional = SmartLength(strings[last].string);
+            if (additional + length >= MAX_MB_CHARS)
+                break;
+            length += additional;
+            ++last;
+        }
+
+        if (shadows)
+            visit(context, *this, {first, last, length, true});
+        visit(context, *this, {first, last, length, false});
+        first = last;
+    }
+}
+
+void CGameFont::EmitGlyphQuads(const GlyphFragment& fragment, const Fvector2& scale, void* context,
+    void (*emit)(void*, const GlyphQuad&))
+{
+    const float offset = fragment.shadow ? 2.0f : 0.0f;
+    for (u32 i = fragment.first; i < fragment.last; ++i)
+    {
+        const String& text = strings[i];
+        wide_char wide[MAX_MB_CHARS];
+        const u32 length = IsMultibyte() ? mbhMulti2Wide(wide, nullptr, MAX_MB_CHARS, text.string) : xr_strlen(text.string);
+        if (!length)
+            continue;
+
+        float x = float(iFloor(text.x)) + offset;
+        float y = float(iFloor(text.y)) + offset;
+        const float height = text.height * scale.y * GetHeightScale();
+        float bottom = y + height;
+
+        if (text.align)
+        {
+            const float width = IsMultibyte() ? SizeOf_(wide) : SizeOf_(text.string);
+            if (text.align == alCenter)
+                x -= iFloor(width * 0.5f) * scale.x;
+            else if (text.align == alRight)
+                x -= iFloor(width) * scale.x;
+        }
+
+        u32 topColor = text.color;
+        u32 bottomColor = topColor;
+        if (uFlags & fsGradient)
+            bottomColor = color_rgba(color_get_R(topColor) / 2, color_get_G(topColor) / 2,
+                color_get_B(topColor) / 2, color_get_A(topColor));
+
+        if (fragment.shadow)
+        {
+            const float luminance = 0.299f * color_get_R(topColor) + 0.587f * color_get_G(topColor) +
+                0.114f * color_get_B(topColor);
+            if (luminance < 40.f)
+                break;
+            const u32 alpha = _min(color_get_A(topColor), 220u);
+            bottomColor = topColor = color_argb(alpha, 20u, 20u, 20u);
+        }
+
+        x -= 0.5f;
+        y -= 0.5f;
+        bottom -= 0.5f;
+        for (u32 j = 0; j < length; ++j)
+        {
+            const Fvector glyph = IsMultibyte() ? GetCharTC(wide[1 + j]) : GetCharTC((u8)text.string[j]);
+            const float width = glyph.z * scale.x * GetWidthScale();
+            const float uvWidth = glyph.z / vTS.x;
+            if (!fis_zero(glyph.z))
+            {
+                const float u = glyph.x / vTS.x;
+                const float v = glyph.y / vTS.y;
+                emit(context, {{{x, bottom, bottomColor, u, v + fTCHeight},
+                    {x, y, topColor, u, v},
+                    {x + width, bottom, bottomColor, u + uvWidth, v + fTCHeight},
+                    {x + width, y, topColor, u + uvWidth, v}}});
+            }
+
+            x += width * GetInterval().x;
+            if (IsMultibyte() && IsSpaceCharacter(wide[1 + j]))
+                x += GetfXStep() * GetInterval().x * GetWidthScale();
+        }
+    }
+}
+
 u16 CGameFont::GetCutLengthPos(float fTargetWidth, const char* pszText)
 {
     VERIFY(pszText);

@@ -4,6 +4,8 @@
 
 #include "../Include/xrRender/FontRender.h"
 
+#include <array>
+
 class ENGINE_API CGameFont
 {
     friend class dxFontRender;
@@ -117,6 +119,26 @@ public:
     void OutSkip(float val = 1.f);
 
     void OnRender();
+
+    struct GlyphVertex
+    {
+        float x, y;
+        u32 color;
+        float u, v;
+    };
+    using GlyphQuad = std::array<GlyphVertex, 4>;
+    struct GlyphFragment
+    {
+        u32 first, last, maxGlyphs;
+        bool shadow;
+    };
+
+    // Вызываются синхронно из IFontRender::OnRender. Очередь очищает CGameFont.
+    void SetGlyphAtlasSize(int width, int height);
+    void VisitGlyphFragments(bool shadows, void* context,
+        void (*visit)(void*, CGameFont&, const GlyphFragment&));
+    void EmitGlyphQuads(const GlyphFragment& fragment, const Fvector2& scale, void* context,
+        void (*emit)(void*, const GlyphQuad&));
 
     IC void Clear() { strings.clear(); };
 
