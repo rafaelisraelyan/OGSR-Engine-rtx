@@ -2372,7 +2372,7 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
                 static const bool inspectParticles = LightingFlag("OGSR_DX12_GAME_PARTICLE_CAPTURE");
                 const bool sample = inspectParticles && pending.gameFrame % 120 == 0;
                 pending.particles = CaptureNativeParticles(pending.session, pending.epoch, pending.gameFrame,
-                    drawParticles, sample, pending.recording.width, pending.recording.height);
+                    state.staticScene.Generation(), drawParticles, sample, pending.recording.width, pending.recording.height);
             }
             const auto captureStart = state.native.Measuring() ? FrameClock::now() : FrameClock::time_point{};
             gamesolar12::FrameState solarState;

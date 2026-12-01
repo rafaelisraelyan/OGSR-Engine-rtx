@@ -353,6 +353,8 @@
       <ExceptionHandling>Sync</ExceptionHandling>
     </ClCompile>
     <ClInclude Include="GameDx12Ui.h" />
+    <ClInclude Include="GameDx12SelectedPass.h" />
+    <ClInclude Include="GameDx12SubmissionOrder.h" />
     <ClCompile Include="GameDx12GameVisuals.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <ExceptionHandling>Sync</ExceptionHandling>

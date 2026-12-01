@@ -4186,6 +4186,8 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     if (particles)
     {
         if (particles->inventory.frame != lighting.frame ||
+            (particles->submitted && std::memcmp(particles->submitted->frame.viewProjection.data(),
+                &logicalViewProjection, sizeof(logicalViewProjection)) != 0) ||
             FAILED(PrepareParticles(recording, adapter, *particles, kMaxTextures, kStagingBytes, particleFrame)))
             return Fail(reason, "particle frame preparation failed");
     }
@@ -5969,6 +5971,19 @@ bool GameDx12StaticScene12::RecordNativeFrame(
 
     const auto particleRecordStart = particles ? Clock::now() : Clock::time_point{};
     gameparticle12::RecordedParticles particleRecorded;
+    const auto restoreSceneColor = [&]()
+    {
+        bindColorFrame(list);
+        list->SetGraphicsRootDescriptorTable(6, shadowSrv);
+        list->SetGraphicsRootDescriptorTable(kLocalShadowSrvRoot, adaptiveBinding.pageCount ? adaptiveBinding.table : localShadowSrv);
+        boundPipeline = nullptr;
+        worldIdentity = false;
+        if (m_solarProbePipeline)
+        {
+            list->SetGraphicsRootUnorderedAccessView(kSolarProbeBufferRoot, probeAddress);
+            list->SetGraphicsRoot32BitConstants(kSolarProbePixelRoot, 2, disabledSolarPixel, 0);
+        }
+    };
     if (particles)
     {
         recording.StampParticles(true, false);
@@ -5977,16 +5992,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         if (particleRecorded.draws)
         {
             recording.StampParticles(true, true);
-            bindColorFrame(list);
-            list->SetGraphicsRootDescriptorTable(6, shadowSrv);
-            list->SetGraphicsRootDescriptorTable(kLocalShadowSrvRoot, adaptiveBinding.pageCount ? adaptiveBinding.table : localShadowSrv);
-            boundPipeline = nullptr;
-            worldIdentity = false;
-            if (m_solarProbePipeline)
-            {
-                list->SetGraphicsRootUnorderedAccessView(kSolarProbeBufferRoot, probeAddress);
-                list->SetGraphicsRoot32BitConstants(kSolarProbePixelRoot, 2, disabledSolarPixel, 0);
-            }
+            restoreSceneColor();
         }
     }
     double particleRecordMs = particles ? Ms(particleRecordStart) : 0.0;
@@ -5998,9 +6004,57 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     }
     gameaux12::SortDeferredDraws(deferred, gameaux12::TransparencyEnabled());
     const auto* worldSoft = particles && particles->worldSoft ? &*particles->worldSoft : nullptr;
-    const bool needsMixedTransparentOrder = worldSoft && (std::any_of(deferred.begin(), deferred.end(),
-        [](const auto& draw) { return draw.surface == SurfaceMode::Translucent; }) ||
-        (waterAvailable && m_pipelinePuddle && !m_puddles.empty() && water.wetness > 0.0f));
+    std::vector<gameorder12::Step> mixedOrder;
+    bool hasVerifiedOrder = false;
+    if (worldSoft && particles->submitted && !particleFrame.plan.batches.empty())
+    {
+        const auto& selected = *particles->submitted;
+        bool supported = !selected.unmatchedTransparency &&
+            !(waterAvailable && m_pipelinePuddle && !m_puddles.empty() && water.wetness > 0.0f);
+        std::vector<gameorder12::NativeSurface> native;
+        for (size_t i = 0; supported && i < deferred.size(); ++i)
+        {
+            const auto& entry = deferred[i];
+            if (entry.surface != SurfaceMode::Translucent)
+                continue;
+            if (!entry.draw || entry.transparency == gameaux12::TransparentMaterial::None)
+            {
+                supported = false;
+                break;
+            }
+            const auto kind = entry.transparency == gameaux12::TransparentMaterial::Water ?
+                gameorder12::Surface::Water : gameorder12::Surface::Glass;
+            // m_textureKeys владеет именами, заимствуем их до конца записи.
+            const auto match = std::find_if(selected.surfaces.begin(), selected.surfaces.end(),
+                [&](const auto& surface) { return surface.draw.levelVisualId == entry.draw->visualId; });
+            if (match == selected.surfaces.end() || entry.draw->layout == 3 ||
+                std::memcmp(match->draw.placement.data(), entry.draw->world, sizeof(entry.draw->world)) != 0)
+            {
+                supported = false;
+                break;
+            }
+            const auto texture = m_textureKeys.find(match->image);
+            if (texture == m_textureKeys.end() || texture->second >= m_textures.size() ||
+                entry.draw->descriptor != texture->second + 1)
+            {
+                supported = false;
+                break;
+            }
+            native.push_back({entry.draw->visualId, kind, texture->first, i});
+        }
+        std::vector<gameorder12::ParticleRange> ranges;
+        const auto& batches = particleFrame.plan.batches;
+        for (size_t i = 0; supported && i < batches.size();)
+        {
+            const auto emitter = batches[i].emitter;
+            size_t end = i + 1;
+            while (end < batches.size() && batches[end].emitter == emitter)
+                ++end;
+            ranges.push_back({selected.particles[emitter].order, i, end - i});
+            i = end;
+        }
+        hasVerifiedOrder = supported && gameorder12::Build(selected.surfaces, native, ranges, mixedOrder);
+    }
     const auto beginWater = [&]()
     {
         if (waterPass)
@@ -6081,7 +6135,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         }
     };
     bool drewPuddlePass = false;
-    for (const auto& entry : deferred)
+    const auto recordDeferred = [&](const DeferredDraw& entry)
     {
         if (!drewPuddlePass && entry.surface == SurfaceMode::Translucent)
         {
@@ -6104,46 +6158,69 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             drawObjectPart(*entry.mesh, *entry.object);
         if (waterPass)
             stats.waterCpuMs += Ms(transparentDrawStart);
+    };
+    const auto recordTransparentParticles = [&](size_t first, size_t count, bool timed, bool restore)
+    {
+        endWater();
+        uint32_t depthDescriptor = 0;
+        if (worldSoft)
+        {
+            depthDescriptor = kSoftParticleDepthFirst + frameSlot;
+            auto cpu = textureHeap->GetCPUDescriptorHandleForHeapStart();
+            cpu.ptr += static_cast<SIZE_T>(depthDescriptor) * m_textureDescriptorSize;
+            D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+            view.Format = DXGI_FORMAT_R32_FLOAT;
+            view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            view.Texture2D.MipLevels = 1;
+            recording.device->CreateShaderResourceView(recording.depth, &view, cpu);
+            recording.SetParticleDepthSampling(true);
+        }
+        const auto start = Clock::now();
+        if (timed)
+            recording.StampParticles(false, false);
+        const auto result = m_particleRenderer.Record(*list, particleFrame, false, *textureHeap,
+            m_textureDescriptorSize, LiveParticleTextures(), &logicalViewProjection._11, threshold, worldSoft, depthDescriptor,
+            first, count);
+        if (worldSoft)
+            recording.SetParticleDepthSampling(false);
+        if (result.draws && timed)
+            recording.StampParticles(false, true);
+        if (result.draws && restore)
+            restoreSceneColor();
+        particleRecordMs += Ms(start);
+        particleRecorded.draws += result.draws;
+        particleRecorded.quads += result.quads;
+    };
+    if (hasVerifiedOrder)
+    {
+        if (kSoftParticleDepthFirst + frameSlot >= m_screenDescriptorFirst)
+            return Fail(reason, "soft particle depth descriptor range");
+        for (const auto& entry : deferred)
+            if (entry.surface != SurfaceMode::Translucent)
+                recordDeferred(entry);
+        drewPuddlePass = true;
+        for (const auto& step : mixedOrder)
+        {
+            if (step.particles)
+                recordTransparentParticles(step.first, step.count, false, true);
+            else
+                recordDeferred(deferred[step.first]);
+        }
     }
+    else
+        for (const auto& entry : deferred)
+            recordDeferred(entry);
     if (!drewPuddlePass)
         drawPuddles();
     endWater();
     if (particles)
     {
-        const auto start = Clock::now();
-        gameparticle12::RecordedParticles transparent;
-        if (!particleFrame.plan.batches.empty() && !needsMixedTransparentOrder)
-        {
-            uint32_t depthDescriptor = 0;
-            if (worldSoft)
-            {
-                depthDescriptor = kSoftParticleDepthFirst + frameSlot;
-                if (depthDescriptor >= m_screenDescriptorFirst)
-                    return Fail(reason, "soft particle depth descriptor range");
-                auto cpu = textureHeap->GetCPUDescriptorHandleForHeapStart();
-                cpu.ptr += static_cast<SIZE_T>(depthDescriptor) * m_textureDescriptorSize;
-                D3D12_SHADER_RESOURCE_VIEW_DESC view{};
-                view.Format = DXGI_FORMAT_R32_FLOAT;
-                view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-                view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-                view.Texture2D.MipLevels = 1;
-                recording.device->CreateShaderResourceView(recording.depth, &view, cpu);
-                recording.SetParticleDepthSampling(true);
-            }
-            recording.StampParticles(false, false);
-            transparent = m_particleRenderer.Record(*list, particleFrame, false, *textureHeap,
-                m_textureDescriptorSize, LiveParticleTextures(), &logicalViewProjection._11, threshold, worldSoft, depthDescriptor);
-            if (worldSoft)
-                recording.SetParticleDepthSampling(false);
-        }
-        else if (needsMixedTransparentOrder && !particleFrame.plan.batches.empty() && particleFrame.plan.frame % 120 == 0)
+        if (!worldSoft && !particleFrame.plan.batches.empty())
+            recordTransparentParticles(0, SIZE_MAX, true, false);
+        else if (!hasVerifiedOrder && !particleFrame.plan.batches.empty() && particleFrame.plan.frame % 120 == 0)
             Msg("ph_dx12_particles: capture=ready draw=unavailable reason=mixed_transparency_order batches=%zu",
                 particleFrame.plan.batches.size());
-        if (transparent.draws)
-            recording.StampParticles(false, true);
-        particleRecorded.draws += transparent.draws;
-        particleRecorded.quads += transparent.quads;
-        particleRecordMs += Ms(start);
         uint32_t eligible = 0;
         for (const auto& batch : particleFrame.plan.batches)
             eligible += batch.indexCount / 6;

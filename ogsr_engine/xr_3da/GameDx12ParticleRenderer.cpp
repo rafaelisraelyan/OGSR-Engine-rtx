@@ -137,11 +137,53 @@ D3D12_RENDER_TARGET_BLEND_DESC Renderer::BlendDescription(uint32_t mode) noexcep
     return desc;
 }
 
+bool ReadSelectedSoftBlend(const gamepass12::State& state, uint32_t& blend) noexcept
+{
+    const auto& depth = state.depth;
+    const auto& rt = state.blend.RenderTarget[0];
+    const auto harmlessStencil = [](const D3D11_DEPTH_STENCILOP_DESC& face)
+    {
+        return face.StencilFunc == D3D11_COMPARISON_ALWAYS && face.StencilFailOp == D3D11_STENCIL_OP_KEEP &&
+            face.StencilPassOp == D3D11_STENCIL_OP_KEEP && face.StencilDepthFailOp == D3D11_STENCIL_OP_KEEP;
+    };
+    if (!depth.DepthEnable || depth.DepthWriteMask != D3D11_DEPTH_WRITE_MASK_ZERO ||
+        depth.DepthFunc != D3D11_COMPARISON_LESS_EQUAL ||
+        (depth.StencilEnable && (!harmlessStencil(depth.FrontFace) || !harmlessStencil(depth.BackFace))) ||
+        state.blend.AlphaToCoverageEnable || !rt.BlendEnable || rt.RenderTargetWriteMask != D3D11_COLOR_WRITE_ENABLE_ALL ||
+        rt.BlendOp != D3D11_BLEND_OP_ADD || rt.BlendOpAlpha != D3D11_BLEND_OP_ADD)
+        return false;
+    for (uint32_t i = 1; i < ClassicStates.size(); ++i)
+    {
+        const auto desc = Renderer::BlendDescription(i);
+        if (static_cast<unsigned>(rt.SrcBlend) == static_cast<unsigned>(desc.SrcBlend) &&
+            static_cast<unsigned>(rt.DestBlend) == static_cast<unsigned>(desc.DestBlend) &&
+            static_cast<unsigned>(rt.SrcBlendAlpha) == static_cast<unsigned>(desc.SrcBlendAlpha) &&
+            static_cast<unsigned>(rt.DestBlendAlpha) == static_cast<unsigned>(desc.DestBlendAlpha))
+        {
+            blend = i;
+            return true;
+        }
+    }
+    return false;
+}
+
 HRESULT Renderer::Initialize(ID3D12Device& device, DXGI_FORMAT color, DXGI_FORMAT depth, bool worldSoft)
 {
-    if (root_)
+    if (!pipelines_.empty())
         return color_ == color && depth_ == depth && worldSoft_ == worldSoft ? S_OK : E_INVALIDARG;
+    PipelineSet initial{};
+    const auto hr = BuildPipelines(device, color, depth, worldSoft, initial);
+    if (FAILED(hr))
+        return hr;
+    pipelines_.push_back(std::move(initial));
+    color_ = color;
+    depth_ = depth;
+    worldSoft_ = worldSoft;
+    return S_OK;
+}
 
+HRESULT Renderer::BuildPipelines(ID3D12Device& device, DXGI_FORMAT color, DXGI_FORMAT depth, bool worldSoft, PipelineSet& out)
+{
     D3D12_DESCRIPTOR_RANGE atlasRange{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 0};
     D3D12_DESCRIPTOR_RANGE depthRange{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 1, 0, 0};
     D3D12_ROOT_PARAMETER parameters[3]{};
@@ -164,6 +206,8 @@ HRESULT Renderer::Initialize(ID3D12Device& device, DXGI_FORMAT color, DXGI_FORMA
         sampler.MaxAnisotropy = 8;
         sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
         sampler.MaxLOD = D3D12_FLOAT32_MAX;
+        if (out.sampler)
+            sampler = out.sampler->Static();
         sampler.ShaderRegister = i;
         sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     }
@@ -209,7 +253,7 @@ HRESULT Renderer::Initialize(ID3D12Device& device, DXGI_FORMAT color, DXGI_FORMA
     pso.DSVFormat = depth;
     pso.SampleDesc.Count = 1;
     constexpr D3D12_CULL_MODE culls[]{D3D12_CULL_MODE_NONE, D3D12_CULL_MODE_FRONT, D3D12_CULL_MODE_BACK};
-    decltype(states_) states;
+    decltype(PipelineSet::states) states;
     for (uint32_t mode = 0; mode < ClassicStates.size(); ++mode)
     {
         const auto& pass = ClassicStates[mode];
@@ -226,11 +270,8 @@ HRESULT Renderer::Initialize(ID3D12Device& device, DXGI_FORMAT color, DXGI_FORMA
             if (FAILED(hr)) return hr;
         }
     }
-    states_ = std::move(states);
-    root_ = std::move(root);
-    color_ = color;
-    depth_ = depth;
-    worldSoft_ = worldSoft;
+    out.states = std::move(states);
+    out.root = std::move(root);
     return S_OK;
 }
 
@@ -245,6 +286,21 @@ HRESULT Renderer::Prepare(ID3D12Device& device, uint32_t slot, uint64_t registry
         textures.size() != inventory.names.size() || geometry.vertices.size() > UINT_MAX / sizeof(Vertex) ||
         geometry.indices.size() > UINT_MAX / sizeof(uint32_t))
         return E_INVALIDARG;
+    if (source.submitted)
+    {
+        const auto& submitted = *source.submitted;
+        if (submitted.frame.scene != registry || submitted.frame.session != inventory.session ||
+            submitted.frame.epoch != inventory.epoch || submitted.frame.frame != inventory.frame ||
+            submitted.frame.domain != gameorder12::Domain::World || submitted.particles.size() != source.keys.size())
+            return E_INVALIDARG;
+        for (size_t i = 0; i < submitted.particles.size(); ++i)
+        {
+            const auto& current = submitted.particles[i];
+            if (!gameorder12::Valid(current.order) || (i && !gameorder12::Precedes(submitted.particles[i - 1].order, current.order)) ||
+                (inventory.bindings[i].texture != UINT32_MAX && source.keys[i].selectedSampler != current.sampler))
+                return E_INVALIDARG;
+        }
+    }
     registry_ = registry;
     std::vector<uint8_t> ready(textures.size(), 0);
     for (size_t i = 0; i < textures.size(); ++i)
@@ -275,8 +331,21 @@ HRESULT Renderer::Prepare(ID3D12Device& device, uint32_t slot, uint64_t registry
         const uint64_t material = 1 + static_cast<uint64_t>(match - materials_.begin());
         if (match == materials_.end())
             materials_.push_back({key, texture});
+        const auto pipeline = std::find_if(pipelines_.begin(), pipelines_.end(),
+            [&](const auto& candidate) { return candidate.sampler == key.selectedSampler; });
+        const auto pipelineIndex = static_cast<uint32_t>(pipeline - pipelines_.begin());
+        if (pipeline == pipelines_.end())
+        {
+            if (!key.selectedSampler || !worldSoft_ || pipelines_.size() >= UINT32_MAX)
+                return E_INVALIDARG;
+            PipelineSet selected{key.selectedSampler, {}, {}};
+            const auto hr = BuildPipelines(device, color_, depth_, worldSoft_, selected);
+            if (FAILED(hr))
+                return hr;
+            pipelines_.push_back(std::move(selected));
+        }
         result.materials[i] = {{inventory.session, inventory.epoch, registry, material, texture.version},
-            texture, key.cull, key.clamp};
+            texture, key.cull, key.clamp, pipelineIndex};
     }
     auto& storage = slots_[slot];
     auto hr = storage.vertices.Write(device, std::span(geometry.vertices));
@@ -295,9 +364,9 @@ HRESULT Renderer::Prepare(ID3D12Device& device, uint32_t slot, uint64_t registry
 
 RecordedParticles Renderer::Record(ID3D12GraphicsCommandList& list, const RenderFrame& frame, bool cutout,
     ID3D12DescriptorHeap& heap, uint32_t descriptorSize, LiveTextureBindings live, const float* viewProjection,
-    float alphaTest, const WorldSoftSurface* worldSoft, uint32_t depthDescriptor) const noexcept
+    float alphaTest, const WorldSoftSurface* worldSoft, uint32_t depthDescriptor, size_t firstBatch, size_t batchCount) const noexcept
 {
-    if (!root_ || frame.plan.batches.empty() || !std::isfinite(alphaTest) ||
+    if (pipelines_.empty() || firstBatch >= frame.plan.batches.size() || !batchCount || !std::isfinite(alphaTest) ||
         (worldSoft_ && (cutout || !worldSoft || !depthDescriptor)) || (!worldSoft_ && worldSoft) ||
         frame.slot >= slots_.size() || slots_[frame.slot].frame != frame.plan.frame ||
         slots_[frame.slot].vertices.Address() != frame.vertices.BufferLocation ||
@@ -308,7 +377,9 @@ RecordedParticles Renderer::Record(ID3D12GraphicsCommandList& list, const Render
     if (worldSoft && depthDescriptor >= capacity)
         return {};
     RecordedParticles recorded;
-    for (const auto& batch : frame.plan.batches)
+    ID3D12RootSignature* boundRoot = nullptr;
+    for (const auto& batch : std::span(frame.plan.batches).subspan(firstBatch,
+        (std::min)(batchCount, frame.plan.batches.size() - firstBatch)))
     {
         const auto* state = FindClassicState(batch.blendId);
         if (!state || state->depthWrite != cutout || batch.emitter >= frame.materials.size())
@@ -318,23 +389,32 @@ RecordedParticles Renderer::Record(ID3D12GraphicsCommandList& list, const Render
             material.stamp.registry != registry_ ||
             material.stamp.session != frame.plan.session || material.stamp.epoch != frame.plan.epoch ||
             material.stamp.texture != material.texture.version || material.texture.descriptor >= capacity ||
-            !live.Contains(material.texture) ||
+            material.pipeline >= pipelines_.size() || !live.Contains(material.texture) ||
             batch.indexCount == 0 || batch.indexCount % 6 != 0 ||
             batch.firstIndex > frame.indices.SizeInBytes / sizeof(uint32_t) ||
             batch.indexCount > frame.indices.SizeInBytes / sizeof(uint32_t) - batch.firstIndex)
             continue;
         const auto& record = materials_[material.stamp.material - 1];
+        const auto& selected = pipelines_[material.pipeline];
         if (record.texture != material.texture || record.key.blend != batch.blendId ||
-            record.key.cull != material.cull || record.key.clamp != material.clamp)
+            record.key.cull != material.cull || record.key.clamp != material.clamp ||
+            record.key.selectedSampler != selected.sampler)
             continue;
         const auto cull = static_cast<uint32_t>(material.cull);
         if (cull > 2)
             continue;
         if (recorded.draws == 0)
         {
-            list.SetGraphicsRootSignature(root_.Get());
             ID3D12DescriptorHeap* heaps[]{&heap};
             list.SetDescriptorHeaps(1, heaps);
+            list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            list.IASetVertexBuffers(0, 1, &frame.vertices);
+            list.IASetIndexBuffer(&frame.indices);
+        }
+        if (boundRoot != selected.root.Get())
+        {
+            boundRoot = selected.root.Get();
+            list.SetGraphicsRootSignature(boundRoot);
             list.SetGraphicsRoot32BitConstants(0, 16, viewProjection, 0);
             list.SetGraphicsRoot32BitConstants(0, 1, &alphaTest, 16);
             if (worldSoft)
@@ -344,11 +424,8 @@ RecordedParticles Renderer::Record(ID3D12GraphicsCommandList& list, const Render
                 list.SetGraphicsRoot32BitConstants(0, 4, worldSoft->fogPlane.data(), 24);
                 list.SetGraphicsRootDescriptorTable(2, {start.ptr + uint64_t(depthDescriptor) * descriptorSize});
             }
-            list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            list.IASetVertexBuffers(0, 1, &frame.vertices);
-            list.IASetIndexBuffer(&frame.indices);
         }
-        list.SetPipelineState(states_[batch.blendId * 3 + cull].Get());
+        list.SetPipelineState(selected.states[batch.blendId * 3 + cull].Get());
         const uint32_t clamp = material.clamp;
         list.SetGraphicsRoot32BitConstant(0, clamp, 17);
         list.SetGraphicsRoot32BitConstant(0, color_ == DXGI_FORMAT_R8G8B8A8_UNORM &&
@@ -375,8 +452,7 @@ void Renderer::Reset() noexcept
         slot.indices.Reset();
         slot.frame = UINT64_MAX;
     }
-    root_.Reset();
-    for (auto& state : states_) state.Reset();
+    pipelines_.clear();
     materials_.clear();
     registry_ = 0;
     worldSoft_ = false;
@@ -390,8 +466,12 @@ void Renderer::Quarantine() noexcept
         slot.indices.Quarantine();
         slot.frame = UINT64_MAX;
     }
-    root_.Detach();
-    for (auto& state : states_) state.Detach();
+    for (auto& set : pipelines_)
+    {
+        set.root.Detach();
+        for (auto& state : set.states) state.Detach();
+    }
+    pipelines_.clear();
     materials_.clear();
     registry_ = 0;
     worldSoft_ = false;

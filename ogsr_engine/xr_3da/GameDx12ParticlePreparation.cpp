@@ -17,7 +17,7 @@
 #include "Environment.h"
 
 std::optional<gameparticle12::RenderInput> CaptureNativeParticles(uint64_t session, uint64_t epoch,
-    uint64_t frame, bool render, bool diagnostics, uint32_t width, uint32_t height)
+    uint64_t frame, uint64_t sceneGeneration, bool render, bool diagnostics, uint32_t width, uint32_t height)
 {
     if (!g_pGamePersistent || (!render && !diagnostics))
         return std::nullopt;
@@ -31,15 +31,18 @@ std::optional<gameparticle12::RenderInput> CaptureNativeParticles(uint64_t sessi
         snapshot.frame = frame;
         const bool submitted = render && GameDx12UseR4ParticleSubmissions();
         snapshot.mode = submitted ? CaptureMode::Submitted : render ? CaptureMode::Native : CaptureMode::Diagnostic;
+        std::optional<WorldSubmissions> captured;
         if (submitted)
         {
-            if (!GameDx12CaptureR4ParticleSubmissions(snapshot, width, height))
+            captured.emplace().frame = {session, epoch, frame, sceneGeneration};
+            if (!GameDx12CaptureR4ParticleSubmissions(snapshot, *captured, width, height) ||
+                captured->particles.size() != snapshot.emitters.size())
             {
                 Msg("ph_dx12_particles: state=rejected source=r4_submissions reason=admission");
                 return std::nullopt;
             }
             if (diagnostics)
-                CaptureNativeParticles(session, epoch, frame, false, true, width, height);
+                CaptureNativeParticles(session, epoch, frame, sceneGeneration, false, true, width, height);
         }
         else
         {
@@ -117,12 +120,17 @@ std::optional<gameparticle12::RenderInput> CaptureNativeParticles(uint64_t sessi
             static_cast<unsigned long long>(gr.submitted), static_cast<unsigned long long>(gr.completed));
         // Diagnostic only: source states plus real DDS bytes, not GPU residency.
         MaterialInventory inventory;
-        const auto resolve = [](const std::string& shader, ClassicMaterialSource& source)
+        const auto resolve = [&](size_t index, const std::string& shader, ClassicMaterialSource& source)
         {
+            if (captured)
+            {
+                source = captured->particles[index].material;
+                return true;
+            }
             return GameDx12ReadR4ClassicParticleSource(shader.c_str(), source.blendId,
                 source.priority, source.clamp, source.strictSorting);
         };
-        if (!BuildMaterialInventory(snapshot, resolve, inventory))
+        if (!BuildIndexedMaterialInventory(snapshot, resolve, inventory))
         {
             Msg("ph_dx12_particles: state=rejected reason=material_inventory");
             return std::nullopt;
@@ -163,6 +171,8 @@ std::optional<gameparticle12::RenderInput> CaptureNativeParticles(uint64_t sessi
                 output.keys[i] = {snapshot.emitters[i].shader, inventory.names[binding.texture],
                     binding.source.blendId, binding.source.priority, snapshot.emitters[i].cull,
                     binding.source.clamp, binding.source.strictSorting};
+                if (captured)
+                    output.keys[i].selectedSampler = captured->particles[i].sampler;
             }
             output.counts = c;
             using Milliseconds = std::chrono::duration<double, std::milli>;
@@ -173,6 +183,7 @@ std::optional<gameparticle12::RenderInput> CaptureNativeParticles(uint64_t sessi
         {
             output.geometry = std::move(prepared);
             output.inventory = std::move(inventory);
+            output.submitted = std::move(captured);
             return output;
         }
         // Probe each unique DDS independently: no arbitrary aggregate texture

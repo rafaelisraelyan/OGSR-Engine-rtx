@@ -31,6 +31,9 @@ public:
     //void SetMipLODBias(float uiMipLODBias);
 
     void SetParams(u32 uiMaxAniso, float uiMipLODBias);
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+    bool ReadNormalSampler(SHandle handle, bool ui, D3D_SAMPLER_DESC& result) const noexcept;
+#endif
 
 private:
     typedef ID3DSamplerState IDeviceState;

@@ -6,6 +6,8 @@
 #include "../../xr_3da/xr_ioc_cmd.h"
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 #include "../../xr_3da/GameDx12ParticleCapture.h"
+#include "../../xr_3da/GameDx12ParticleRenderer.h"
+#include "../../xr_3da/xr_object.h"
 #include <cstdlib>
 #include <cstring>
 #endif
@@ -421,16 +423,21 @@ bool GameDx12UseR4ParticleSubmissions() noexcept
     return enabled;
 }
 
-bool GameDx12CaptureR4ParticleSubmissions(gameparticle12::Snapshot& snapshot, uint32_t width, uint32_t height)
+bool GameDx12CaptureR4ParticleSubmissions(gameparticle12::Snapshot& snapshot, gameparticle12::WorldSubmissions& source,
+    uint32_t width, uint32_t height)
 {
-    return RImplementation.CaptureParticleSubmissions(snapshot, width, height);
+    return RImplementation.CaptureParticleSubmissions(snapshot, source, width, height);
 }
 
-bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, u32 width, u32 height)
+bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, gameparticle12::WorldSubmissions& source,
+    u32 width, u32 height)
 {
     if (!Device.bNativeDx12Viewport || !g_SpatialSpace || !g_pGameLevel || !g_pGamePersistent ||
-        snapshot.frame != Device.dwFrame || !width || !height || ShouldSkipRender())
+        snapshot.frame != Device.dwFrame || !source.frame.scene || source.frame.session != snapshot.session ||
+        source.frame.epoch != snapshot.epoch || source.frame.frame != snapshot.frame ||
+        source.frame.domain != gameorder12::Domain::World || !width || !height || ShouldSkipRender())
         return false;
+    std::memcpy(source.frame.viewProjection.data(), &Device.mFullTransform, sizeof(Fmatrix));
     // Native меняет горизонтальную проекцию при несовпадении аспектов.
     // До адаптации HOM/portals для этой камеры запрещаем смешивать два вида.
     if (uint64_t(width) * Device.dwHeight != uint64_t(height) * Device.dwWidth)
@@ -479,11 +486,95 @@ bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, u32
     if (graph.malformedParticleGroup)
         return false;
 
-    std::vector<IRenderVisual*> leaves;
-    const auto admit = [&](dxRender_Visual* visual, const SPass* pass)
+    struct BorrowedDraw
     {
-        if (!visual || visual->getType() != MT_PARTICLE_EFFECT)
+        dxRender_Visual* visual;
+        const char* texture;
+        gameparticle12::SelectedDraw value;
+    };
+    std::vector<BorrowedDraw> leaves;
+    std::unordered_map<const IRenderable*, uint32_t> instances;
+    std::unordered_map<const dxRender_Visual*, uint32_t> parts;
+    std::unordered_map<const SPass*, uint32_t> passes;
+    std::unordered_map<const dxRender_Visual*, uint32_t> levelIds;
+    uint64_t ordinal = 0;
+    const auto token = [](auto& table, auto* key)
+    {
+        if (table.size() >= UINT32_MAX)
+            throw std::length_error("R4 submission tokens exhausted");
+        return table.try_emplace(key, static_cast<uint32_t>(table.size() + 1)).first->second;
+    };
+    const auto admit = [&](IRenderable* owner, dxRender_Visual* visual, const Fmatrix& placement, const SPass* pass,
+        gameorder12::Phase phase, uint8_t group, uint8_t passIndex, float squaredDistance)
+    {
+        const auto drawOrdinal = ++ordinal;
+        if (!visual || !pass || !pass->state || !pass->state->state)
             return;
+        if (!pass->state->state->HasNativeColorBlend())
+        {
+            if (visual->getType() == MT_PARTICLE_EFFECT)
+                ++snapshot.counts.unsupported;
+            return;
+        }
+        const auto makeOrder = [&]
+        {
+            gameorder12::Draw order;
+            order.phase = phase;
+            order.priorityGroup = group;
+            order.passIndex = passIndex;
+            order.squaredDistance = squaredDistance;
+            order.ordinal = drawOrdinal;
+            order.pass = token(passes, pass);
+            order.instance = owner ? token(instances, owner) : 0;
+            order.part = token(parts, visual);
+            if (auto* object = smart_cast<CObject*>(owner))
+                order.objectId = object->ID();
+            std::memcpy(order.placement.data(), &placement, sizeof(Fmatrix));
+            return order;
+        };
+        if (visual->getType() != MT_PARTICLE_EFFECT)
+        {
+            if (owner || phase == gameorder12::Phase::Opaque || phase == gameorder12::Phase::ForwardDynamic ||
+                passIndex || !pass->vs || !pass->ps)
+            {
+                source.unmatchedTransparency = true;
+                return;
+            }
+            const std::string_view vs = pass->vs->cName.c_str(), ps = pass->ps->cName.c_str();
+            const bool water = vs == ps && (ps == "water_regular" || ps == "water_studen" ||
+                ps == "water_ryaska" || ps == "water_underground");
+            const bool glass = vs == "model_env_lq" && ps == "model_env_lq";
+            const char* texture = nullptr;
+            gamepass12::State state;
+            uint32_t blend = 0;
+            if ((!water && !glass) || !gamepass12::Read(*pass, "smp_base", false, state, texture) ||
+                !gameparticle12::ReadSelectedSoftBlend(state, blend) || blend != 1)
+            {
+                source.unmatchedTransparency = true;
+                return;
+            }
+            if (levelIds.empty())
+                for (uint32_t index = 0; index < Visuals.size(); ++index)
+                {
+                    if (!Visuals[index])
+                        continue;
+                    const auto [it, inserted] = levelIds.try_emplace(Visuals[index], index);
+                    if (!inserted)
+                        it->second = UINT32_MAX;
+                }
+            const auto found = levelIds.find(visual);
+            auto image = gameparticle12::ParticleTextureName(texture);
+            if (found == levelIds.end() || found->second == UINT32_MAX || image.empty())
+            {
+                source.unmatchedTransparency = true;
+                return;
+            }
+            auto order = makeOrder();
+            order.levelVisualId = found->second;
+            source.surfaces.push_back({order, water ? gameorder12::Surface::Water : gameorder12::Surface::Glass,
+                std::move(image)});
+            return;
+        }
         // Выход deffer_particle привязан к G-buffer. Переопределения
         // принимаются только при совпадении реально выбранных VS и PS.
         if (!pass || !pass->vs || !pass->ps ||
@@ -493,13 +584,59 @@ bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, u32
             ++snapshot.counts.unsupported;
             return;
         }
-        leaves.push_back(visual);
+        const char* texture = nullptr;
+        gamepass12::State state;
+        gameparticle12::SelectedDraw draw{};
+        if (!gamepass12::Read(*pass, "smp_base", false, state, texture) ||
+            !gamepass12::ConvertSampler(state.sampler, draw.sampler) ||
+            !gameparticle12::ReadSelectedSoftBlend(state, draw.material.blendId))
+        {
+            ++snapshot.counts.unsupported;
+            return;
+        }
+        draw.material.priority = group;
+        draw.material.strictSorting = phase == gameorder12::Phase::ForwardStrict;
+        draw.material.clamp = draw.sampler.address[0] == D3D12_TEXTURE_ADDRESS_MODE_CLAMP &&
+            draw.sampler.address[1] == D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+        draw.order = makeOrder();
+        if (!gameorder12::Valid(draw.order))
+        {
+            ++snapshot.counts.invalid;
+            return;
+        }
+        leaves.push_back({visual, texture, draw});
     };
-    for (const auto& priority : graph.mapMatrixPasses)
-        for (const auto& passes : priority)
-            for (const auto& entry : passes)
+    // R4 вызывает static перед dynamic одного priority group. Static
+    // упорядочивает группы pass и элементы по SSA прямо перед Render.
+    for (uint8_t group = 0; group < 2; ++group)
+    {
+        for (uint8_t passIndex = 0; passIndex < SHADER_PASSES_MAX; ++passIndex)
+        {
+            auto& normal = graph.mapNormalPasses[group][passIndex];
+            std::vector<R_dsgraph::mapNormal_T::const_iterator> sorted;
+            sorted.reserve(normal.size());
+            for (auto it = normal.cbegin(); it != normal.cend(); ++it)
+                sorted.push_back(it);
+            std::ranges::sort(sorted, [](const auto& a, const auto& b) { return a->second.ssa > b->second.ssa; });
+            for (const auto& entry : sorted)
+            {
+                if (!entry->first->state || !entry->first->state->state || !entry->first->state->state->HasNativeColorBlend())
+                    continue;
+                if (!entry->second.trees->empty())
+                    source.unmatchedTransparency = true;
+                auto& items = *entry->second.items;
+                std::ranges::sort(items, [](const auto& a, const auto& b) { return a.ssa > b.ssa; });
+                for (const auto& item : items)
+                    admit(nullptr, item.pVisual, Fidentity, entry->first,
+                        group ? gameorder12::Phase::ForwardStatic : gameorder12::Phase::Opaque, group, passIndex, 0);
+            }
+        }
+        for (uint8_t passIndex = 0; passIndex < SHADER_PASSES_MAX; ++passIndex)
+            for (const auto& entry : graph.mapMatrixPasses[group][passIndex])
                 for (const auto& item : *entry.second.items)
-                    admit(item.pVisual, entry.first);
+                    admit(item.pObject, item.pVisual, item.Matrix, entry.first,
+                        group ? gameorder12::Phase::ForwardDynamic : gameorder12::Phase::Opaque, group, passIndex, 0);
+    }
 
     // Right-node-left сохраняет порядок равных ключей исходного R4 графа.
     using Node = R_dsgraph::mapSorted_T::value_type;
@@ -516,10 +653,15 @@ bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, u32
         path.pop_back();
         const auto& element = node->second.se;
         if (element && !element->passes.empty())
-            admit(node->second.pVisual, element->passes[0]._get());
+            admit(node->second.pObject, node->second.pVisual, node->second.Matrix, element->passes[0]._get(),
+                gameorder12::Phase::ForwardStrict, static_cast<uint8_t>(element->flags.iPriority / 2), 0, node->first);
         node = node->left;
     }
-    PS::CaptureNativeParticleRoots(leaves, snapshot);
+    std::vector<PS::OwnerParticleDraw> draws;
+    draws.reserve(leaves.size());
+    for (const auto& leaf : leaves)
+        draws.push_back({leaf.visual, leaf.texture, &leaf.value});
+    PS::CaptureNativeParticleDraws(draws, snapshot, source);
     return true;
 }
 #endif

@@ -43,7 +43,7 @@ inline std::string ParticleTextureName(const std::string& name)
 // Resolver reads original material metadata on the owner. This function owns
 // its results; no renderer pointer crosses into a future GPU draw packet.
 template<class Resolve>
-inline bool BuildMaterialInventory(const Snapshot& s, Resolve&& resolve, MaterialInventory& out)
+inline bool BuildIndexedMaterialInventory(const Snapshot& s, Resolve&& resolve, MaterialInventory& out)
 {
     out = {};
     if (!s.session || !s.epoch || !ValidLayout(s)) return false;
@@ -56,7 +56,7 @@ inline bool BuildMaterialInventory(const Snapshot& s, Resolve&& resolve, Materia
         const auto& e = s.emitters[i];
         ClassicMaterialSource source;
         auto name = ParticleTextureName(e.texture);
-        if (name.empty() || !resolve(e.shader, source) ||
+        if (name.empty() || !resolve(i, e.shader, source) ||
             !FindClassicState(source.blendId) || source.priority > 3) continue;
         const auto [entry, inserted] = textureIndices.try_emplace(name, static_cast<uint32_t>(inv.names.size()));
         if (inserted)
@@ -65,6 +65,13 @@ inline bool BuildMaterialInventory(const Snapshot& s, Resolve&& resolve, Materia
     }
     out = std::move(inv);
     return true;
+}
+
+template<class Resolve>
+inline bool BuildMaterialInventory(const Snapshot& s, Resolve&& resolve, MaterialInventory& out)
+{
+    return BuildIndexedMaterialInventory(s, [&](size_t, const std::string& shader, ClassicMaterialSource& source)
+        { return resolve(shader, source); }, out);
 }
 // Decoded mask is indexed by the inventory names, not by emitter. Only a
 // real decoded DDS is eligible; GPU residency still needs a separate gate.

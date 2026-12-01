@@ -3,6 +3,9 @@
 #include "ParticleEffect.h"
 #include "ParticleGroup.h"
 #include "../../xr_3da/GameDx12ParticleCapture.h"
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+#include "../../xr_3da/GameDx12ParticleRenderer.h"
+#endif
 #include "../../xr_3da/fmesh.h"
 #include <unordered_set>
 #include <stdexcept>
@@ -652,33 +655,24 @@ bool PS::VisitNativeParticleGroup(IRenderVisual* root, void* context, void (*lea
 }
 #endif
 
-void PS::CaptureNativeParticleRoots(std::span<IRenderVisual* const> roots, gameparticle12::Snapshot& snapshot)
+namespace
 {
-    using namespace gameparticle12;
-    if (ps_r2_ls_flags_ext.test(R2FLAGEXT_DISABLE_PARTICLES))
-        return;
-
-    std::unordered_set<const IRenderVisual*> visited;
-    std::vector<FVF::LIT> scratch;
-    const bool diagnostic = snapshot.mode == CaptureMode::Diagnostic;
-    const auto diagnosticFull = [&]
+    void CaptureEffect(IRenderVisual* visual, gameparticle12::Snapshot& snapshot, std::vector<FVF::LIT>& scratch,
+        const char* selectedTexture)
     {
-        return diagnostic && (visited.size() >= DiagnosticMaxVisuals ||
-            snapshot.emitters.size() >= DiagnosticMaxEmitters || snapshot.quads.size() >= DiagnosticMaxQuads);
-    };
-    const auto captureEffect = [&](IRenderVisual* visual)
-    {
+        using namespace gameparticle12;
+        const bool diagnostic = snapshot.mode == CaptureMode::Diagnostic;
         if (visual->getType() != MT_PARTICLE_EFFECT)
         {
             ++snapshot.counts.unsupported;
             return;
         }
-        auto* effect = dynamic_cast<CParticleEffect*>(visual);
+        auto* effect = dynamic_cast<PS::CParticleEffect*>(visual);
         if (!effect || !effect->m_Def) { ++snapshot.counts.invalid; return; }
         if (effect->GetHudMode()) { ++snapshot.counts.hud; return; }
         const auto& def = *effect->m_Def;
-        if (!def.m_Flags.is(CPEDef::dfSprite)) { ++snapshot.counts.unsupported; return; }
-        if (def.m_Flags.is(CPEDef::dfFramed) &&
+        if (!def.m_Flags.is(PS::CPEDef::dfSprite)) { ++snapshot.counts.unsupported; return; }
+        if (def.m_Flags.is(PS::CPEDef::dfFramed) &&
             (def.m_Frame.m_iFrameDimX <= 0 || def.m_Frame.m_iFrameCount <= 0 ||
              !std::isfinite(def.m_Frame.m_fTexSize.x) || !std::isfinite(def.m_Frame.m_fTexSize.y)))
         {
@@ -687,23 +681,23 @@ void PS::CaptureNativeParticleRoots(std::span<IRenderVisual* const> roots, gamep
         }
         PAPI::Particle* particles = nullptr;
         u32 count = 0;
-        ParticleManager()->GetParticles(effect->GetHandleEffect(), particles, count);
+        PAPI::ParticleManager()->GetParticles(effect->GetHandleEffect(), particles, count);
         if (!count) { ++snapshot.counts.empty; return; }
         if (!particles) { ++snapshot.counts.invalid; return; }
         snapshot.counts.sourceQuads += count;
 
         Emitter emitter;
-        if (!*def.m_Name || !*def.m_ShaderName || !*def.m_TextureName)
+        if (!*def.m_Name || (!selectedTexture && (!*def.m_ShaderName || !*def.m_TextureName)))
         {
             ++snapshot.counts.invalid;
             return;
         }
         emitter.effect = *def.m_Name;
-        emitter.shader = *def.m_ShaderName;
-        emitter.texture = *def.m_TextureName;
+        emitter.shader = selectedTexture ? "particle/particle" : *def.m_ShaderName;
+        emitter.texture = selectedTexture ? selectedTexture : *def.m_TextureName;
         emitter.flags = def.m_Flags.get();
-        emitter.cull = !def.m_Flags.is(CPEDef::dfCulling) ? Cull::None :
-            def.m_Flags.is(CPEDef::dfCullCCW) ? Cull::CCW : Cull::CW;
+        emitter.cull = !def.m_Flags.is(PS::CPEDef::dfCulling) ? Cull::None :
+            def.m_Flags.is(PS::CPEDef::dfCullCCW) ? Cull::CCW : Cull::CW;
         if (!ValidEmitter(emitter)) { ++snapshot.counts.invalid; return; }
         const auto limit = QuadLimit(snapshot.mode);
         if (snapshot.quads.size() > limit)
@@ -737,26 +731,45 @@ void PS::CaptureNativeParticleRoots(std::span<IRenderVisual* const> roots, gamep
             first += batch;
         }
         snapshot.emitters.push_back(std::move(emitter));
-    };
-
-    if (snapshot.mode == CaptureMode::Submitted)
-    {
-        // Каждый вход уже прошёл admission одного R4 pass. Одинаковый
-        // указатель в другом pass является отдельным draw графа.
-        for (auto* visual : roots)
-        {
-            ++snapshot.counts.roots;
-            if (!visual)
-            {
-                ++snapshot.counts.invalid;
-                continue;
-            }
-            ++snapshot.counts.visited;
-            captureEffect(visual);
-        }
-        return;
     }
+}
 
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+void PS::CaptureNativeParticleDraws(std::span<const OwnerParticleDraw> draws,
+    gameparticle12::Snapshot& snapshot, gameparticle12::WorldSubmissions& source)
+{
+    std::vector<FVF::LIT> scratch;
+    for (const auto& draw : draws)
+    {
+        ++snapshot.counts.roots;
+        if (!draw.visual || !draw.selected || !draw.texture)
+        {
+            ++snapshot.counts.invalid;
+            continue;
+        }
+        ++snapshot.counts.visited;
+        const size_t before = snapshot.emitters.size();
+        CaptureEffect(draw.visual, snapshot, scratch, draw.texture);
+        if (snapshot.emitters.size() != before)
+            source.particles.push_back(*draw.selected);
+    }
+}
+#endif
+
+void PS::CaptureNativeParticleRoots(std::span<IRenderVisual* const> roots, gameparticle12::Snapshot& snapshot)
+{
+    using namespace gameparticle12;
+    if (ps_r2_ls_flags_ext.test(R2FLAGEXT_DISABLE_PARTICLES))
+        return;
+
+    std::unordered_set<const IRenderVisual*> visited;
+    std::vector<FVF::LIT> scratch;
+    const bool diagnostic = snapshot.mode == CaptureMode::Diagnostic;
+    const auto diagnosticFull = [&]
+    {
+        return diagnostic && (visited.size() >= DiagnosticMaxVisuals ||
+            snapshot.emitters.size() >= DiagnosticMaxEmitters || snapshot.quads.size() >= DiagnosticMaxQuads);
+    };
     std::vector<GroupCursor> groups;
     for (auto* root : roots)
     {
@@ -786,7 +799,7 @@ void PS::CaptureNativeParticleRoots(std::span<IRenderVisual* const> roots, gamep
                             ++snapshot.counts.invalid;
                     }
                     else
-                        captureEffect(visual);
+                        CaptureEffect(visual, snapshot, scratch, nullptr);
                 }
             }
             if (diagnosticFull())

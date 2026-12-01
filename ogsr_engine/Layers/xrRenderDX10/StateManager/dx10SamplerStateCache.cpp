@@ -144,6 +144,17 @@ void dx10SamplerStateCache::PrepareSamplerStates(const HArray& samplers, ID3DSam
     }
 }
 
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+bool dx10SamplerStateCache::ReadNormalSampler(SHandle handle, bool ui, D3D_SAMPLER_DESC& result) const noexcept
+{
+    const auto& entries = ui ? m_StateArrayUI : m_StateArray;
+    if (handle >= entries.size() || !entries[handle].m_pState)
+        return false;
+    entries[handle].m_pState->GetDesc(&result);
+    return true;
+}
+#endif
+
 
 void dx10SamplerStateCache::VSApplySamplers(const u32 context_id, const HArray& samplers, bool smap) const
 {

@@ -1,6 +1,9 @@
 #pragma once
 
 class SimulatorStates;
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+namespace gamepass12 { struct State; }
+#endif
 
 #include "dx10SamplerStateCache.h"
 
@@ -20,6 +23,10 @@ public:
     //	DX10 specific
     void UpdateStencilRef(UINT Ref) { m_uiStencilRef = Ref; }
     void UpdateAlphaRef(UINT Ref) { m_uiAlphaRef = Ref; }
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+    bool ReadNativePassState(u32 pixelSampler, bool ui, gamepass12::State& result) const noexcept;
+    bool HasNativeColorBlend() const noexcept;
+#endif
 
     //	User restricted interface
 private:

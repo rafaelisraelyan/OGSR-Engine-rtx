@@ -3,6 +3,8 @@
 
 #include "GameDx12FrameStructuredUpload.h"
 #include "GameDx12ParticleMaterials.h"
+#include "GameDx12SelectedPass.h"
+#include "GameDx12SubmissionOrder.h"
 
 #include <d3dcompiler.h>
 
@@ -42,6 +44,7 @@ struct MaterialKey
     uint32_t blend = UINT32_MAX, priority = 0;
     Cull cull = Cull::None;
     bool clamp = false, strict = false;
+    std::optional<gamepass12::Sampler> selectedSampler;
     bool operator==(const MaterialKey&) const = default;
 };
 
@@ -58,6 +61,24 @@ struct WorldSoftSurface
     std::array<float, 4> fogPlane;
 };
 
+struct SelectedDraw
+{
+    gameorder12::Draw order;
+    ClassicMaterialSource material;
+    gamepass12::Sampler sampler;
+};
+
+// Разрешённые source blend state для обычного legacy particle VS/PS.
+bool ReadSelectedSoftBlend(const gamepass12::State& state, uint32_t& blend) noexcept;
+
+struct WorldSubmissions
+{
+    gameorder12::Frame frame;
+    std::vector<SelectedDraw> particles;
+    std::vector<gameorder12::SelectedSurface> surfaces;
+    bool unmatchedTransparency = false;
+};
+
 struct RenderInput
 {
     Prepared geometry;
@@ -66,6 +87,7 @@ struct RenderInput
     CaptureCounts counts;
     double captureMs = 0, prepareMs = 0;
     std::optional<WorldSoftSurface> worldSoft;
+    std::optional<WorldSubmissions> submitted;
 };
 
 struct ResolvedMaterial
@@ -74,6 +96,7 @@ struct ResolvedMaterial
     TextureBinding texture;
     Cull cull = Cull::None;
     bool clamp = false;
+    uint32_t pipeline = 0;
 };
 
 struct RenderFrame
@@ -94,7 +117,8 @@ public:
         const RenderInput& source, std::span<const TextureBinding> textures, RenderFrame& frame);
     RecordedParticles Record(ID3D12GraphicsCommandList& list, const RenderFrame& frame, bool cutout,
         ID3D12DescriptorHeap& heap, uint32_t descriptorSize, LiveTextureBindings live, const float* viewProjection,
-        float alphaTest, const WorldSoftSurface* worldSoft = nullptr, uint32_t depthDescriptor = 0) const noexcept;
+        float alphaTest, const WorldSoftSurface* worldSoft = nullptr, uint32_t depthDescriptor = 0,
+        size_t firstBatch = 0, size_t batchCount = SIZE_MAX) const noexcept;
     void Reset() noexcept;
     void Quarantine() noexcept;
     uint64_t GeometryCapacity(uint32_t slot) const noexcept;
@@ -113,12 +137,18 @@ private:
         MaterialKey key;
         TextureBinding texture;
     };
+    struct PipelineSet
+    {
+        std::optional<gamepass12::Sampler> sampler;
+        Microsoft::WRL::ComPtr<ID3D12RootSignature> root;
+        std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>, 18> states;
+    };
+    HRESULT BuildPipelines(ID3D12Device& device, DXGI_FORMAT color, DXGI_FORMAT depth, bool worldSoft, PipelineSet& out);
     std::array<Slot, SlotCount> slots_;
     std::vector<MaterialRecord> materials_;
     uint64_t registry_ = 0;
     bool worldSoft_ = false;
     DXGI_FORMAT color_ = DXGI_FORMAT_UNKNOWN, depth_ = DXGI_FORMAT_UNKNOWN;
-    Microsoft::WRL::ComPtr<ID3D12RootSignature> root_;
-    std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>, 18> states_;
+    std::vector<PipelineSet> pipelines_;
 };
 }

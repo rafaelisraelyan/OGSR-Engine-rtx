@@ -4,6 +4,50 @@
 //#include "dx10RSManager.h"
 #include "dx10StateCache.h"
 
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+#include "../../../xr_3da/GameDx12SelectedPass.h"
+
+bool dx10State::HasNativeColorBlend() const noexcept
+{
+    D3D11_BLEND_DESC blend{};
+    if (m_pBlendState)
+        m_pBlendState->GetDesc(&blend);
+    return blend.RenderTarget[0].BlendEnable != FALSE;
+}
+
+bool dx10State::ReadNativePassState(u32 pixelSampler, bool ui, gamepass12::State& result) const noexcept
+{
+    if (!m_pRasterizerState || !m_pDepthStencilState || !m_pBlendState || pixelSampler >= m_PSSamplers.size() ||
+        !SSManager.ReadNormalSampler(m_PSSamplers[pixelSampler], ui, result.sampler))
+        return false;
+    m_pRasterizerState->GetDesc(&result.raster);
+    m_pDepthStencilState->GetDesc(&result.depth);
+    m_pBlendState->GetDesc(&result.blend);
+    result.alphaReference = m_uiAlphaRef;
+    return true;
+}
+
+bool gamepass12::Read(const SPass& selected, const char* samplerName, bool ui, State& result, const char*& texture)
+{
+    texture = nullptr;
+    if (!selected.constants || !selected.T || !selected.state || !selected.state->state)
+        return false;
+    const auto resource = selected.constants->get("s_base");
+    const auto sampler = selected.constants->get(samplerName);
+    if (!resource || resource->type != RC_dx10texture || resource->samp.index >= D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT ||
+        !sampler || sampler->type != RC_sampler || sampler->samp.index >= D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT ||
+        !selected.state->state->ReadNativePassState(sampler->samp.index, ui, result))
+        return false;
+    for (const auto& [slot, binding] : *selected.T)
+        if (slot == resource->samp.index && binding)
+        {
+            texture = binding->GetName();
+            break;
+        }
+    return texture && *texture;
+}
+#endif
+
 dx10State::dx10State() : m_pRasterizerState(nullptr), m_pDepthStencilState(nullptr), m_pBlendState(nullptr), m_uiStencilRef(UINT(-1)), m_uiAlphaRef(0) {}
 
 dx10State::~dx10State()
