@@ -40,6 +40,7 @@ inline bool Layout(ID3D12Device& device, const XrayTextureData12& dds, UploadLay
         return false;
     switch (dds.format)
     {
+    case DXGI_FORMAT_A8_UNORM: break;
     case DXGI_FORMAT_BC1_UNORM: plan.image.Format = DXGI_FORMAT_BC1_TYPELESS; plan.srgb = DXGI_FORMAT_BC1_UNORM_SRGB; break;
     case DXGI_FORMAT_BC2_UNORM: plan.image.Format = DXGI_FORMAT_BC2_TYPELESS; plan.srgb = DXGI_FORMAT_BC2_UNORM_SRGB; break;
     case DXGI_FORMAT_BC3_UNORM: plan.image.Format = DXGI_FORMAT_BC3_TYPELESS; plan.srgb = DXGI_FORMAT_BC3_UNORM_SRGB; break;

@@ -29,6 +29,8 @@ constexpr uint32_t kDdsdHeight = 0x2;
 constexpr uint32_t kDdsdWidth = 0x4;
 constexpr uint32_t kDdsdPixelFormat = 0x1000;
 constexpr uint32_t kDdsdMipMapCount = 0x20000;
+constexpr uint32_t kDdsdPitch = 0x8;
+constexpr uint32_t kDdpfAlpha = 0x2;
 constexpr uint32_t kDdpfFourCC = 0x4;
 constexpr uint32_t kDdscapsTexture = 0x1000;
 constexpr uint32_t kDdscaps2CubeMapMask = 0xFE00;
@@ -313,6 +315,11 @@ bool ComputeTextureMipLayout(DXGI_FORMAT format, uint32_t width,
         pitch = static_cast<uint64_t>(width) * 4ull;
         rowCount = height;
     }
+    else if (format == DXGI_FORMAT_A8_UNORM)
+    {
+        pitch = width;
+        rowCount = height;
+    }
     else
     {
         return false;
@@ -356,6 +363,7 @@ bool ValidateXrayTextureSource(const XrayTextureData12& texture,
         texture.format != DXGI_FORMAT_BC4_UNORM &&
         texture.format != DXGI_FORMAT_BC5_UNORM &&
         texture.format != DXGI_FORMAT_BC7_UNORM &&
+        texture.format != DXGI_FORMAT_A8_UNORM &&
         texture.format != DXGI_FORMAT_R8G8B8A8_UNORM)
         return Fail(reason, "unsupported DDS texture format");
 
@@ -494,12 +502,22 @@ bool DecodeXrayDds12(std::span<const uint8_t> file,
         return Fail(reason, "DDS mip chain has no MIPMAPCOUNT flag");
     if (depth > 1)
         return Fail(reason, "DDS volume textures are unsupported");
-    if ((pixelFlags & kDdpfFourCC) == 0)
-        return Fail(reason, "DDS pixel format is not FOURCC");
     const auto* fourcc = file.data() + 84;
     DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
     uint64_t headerBytes = 128;
-    if (std::memcmp(fourcc, "DXT1", 4) == 0)
+    if (pixelFlags == kDdpfAlpha)
+    {
+        // Оригинальные атласы R4 хранят восемь бит покрытия для выборки .a.
+        if (ReadU32(file.data() + 84) != 0 || ReadU32(file.data() + 88) != 8 ||
+            ReadU32(file.data() + 92) != 0 || ReadU32(file.data() + 96) != 0 ||
+            ReadU32(file.data() + 100) != 0 || ReadU32(file.data() + 104) != 0xff ||
+            ((flags & kDdsdPitch) != 0 && ReadU32(file.data() + 20) != width))
+            return Fail(reason, "DDS alpha-only layout is unsupported");
+        format = DXGI_FORMAT_A8_UNORM;
+    }
+    else if ((pixelFlags & kDdpfFourCC) == 0)
+        return Fail(reason, "DDS pixel format is neither FOURCC nor A8");
+    else if (std::memcmp(fourcc, "DXT1", 4) == 0)
         format = DXGI_FORMAT_BC1_UNORM;
     else if (std::memcmp(fourcc, "DXT3", 4) == 0)
         format = DXGI_FORMAT_BC2_UNORM;
@@ -540,7 +558,7 @@ bool DecodeXrayDds12(std::span<const uint8_t> file,
         headerBytes = 148;
     }
     if (ReadU32(file.data() + 76) != 32 || format == DXGI_FORMAT_UNKNOWN)
-        return Fail(reason, "DDS has an unsupported legacy FOURCC");
+        return Fail(reason, "DDS has an unsupported pixel format");
     if ((caps & kDdscapsTexture) == 0)
         return Fail(reason, "DDS is not a texture");
     if (caps2 & (kDdscaps2CubeMapMask | kDdscaps2Volume))
