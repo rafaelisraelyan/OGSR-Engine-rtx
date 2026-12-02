@@ -266,7 +266,7 @@ void GameVisuals::FinalizePoses(uint32_t& finalized, bool sample)
 }
 
 bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12StaticScene12& scene,
-                          const GameDx12StaticSceneOwner12& owner, std::string& reason)
+                          const GameDx12StaticSceneOwner12& owner, std::string& reason, std::span<const gamehud12::OwnerDraw> hud)
 {
     auto& telemetry = ogsr_telemetry::EngineFrameTelemetry::Instance();
     const bool measure = telemetry.Enabled();
@@ -279,6 +279,7 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
     m_frame.registryGeneration = scene.Generation();
     m_frame.traceId = TraceId();
     m_frame.objects.clear();
+    m_frame.hudObjects.clear();
     m_frame.objectMeshes.clear();
     m_frame.poses.clear();
     m_rigidCounts = {};
@@ -353,6 +354,7 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
         uint32_t levelIndex;
         bool skinned;
         bool reused;
+        const gamehud12::OwnerDraw* hudDraw;
     };
     std::array<ModelMap, 2> newModels;
     std::vector<PendingLoad> pendingLoads;
@@ -387,12 +389,12 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
         FinalizePoses(finalized, sampleGr);
         poseMs += timer.ElapsedMs();
     };
-    if (rigidEnabled || skinnedEnabled)
+    if (rigidEnabled || skinnedEnabled || !hud.empty())
     {
         m_objects = level.Objects.o_count();
         auto enqueueCapture = [&](CObject* object, IRenderVisual* visual, const Model& modelData,
                                   bool skinned, Counts& counts,
-                                  uint32_t levelIndex)
+                                  uint32_t levelIndex, const gamehud12::OwnerDraw* hudDraw)
         {
             auto* skeleton = visual->dcast_PKinematics();
             const uint32_t bones = skeleton ? skeleton->LL_BoneCount() : 0;
@@ -419,12 +421,25 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
             entry.generation = object->Dx12Generation();
             entry.visual = modelData.identity;
             entry.skinned = skinned;
+            entry.hud = hudDraw != nullptr;
             entry.poseOffset = static_cast<uint32_t>(m_frame.poses.size());
             entry.boneCount = bones;
             entry.firstMesh = static_cast<uint32_t>(m_frame.objectMeshes.size());
 
+            Fmatrix placement = object->XFORM();
+            if (hudDraw)
+            {
+                static_assert(sizeof(Fmatrix) == sizeof(hudDraw->placement));
+                std::memcpy(&placement, hudDraw->placement.data(), sizeof(placement));
+                // Позиция рук в R4 относительна камере. HUD2 содержит её мировую
+                // позицию и ту же HUD-проекцию, включая HUD_VIEWPORT_NEAR.
+                placement.c.add(Device.vCameraPosition);
+            }
             Fvector center;
-            object->Center(center);
+            if (hudDraw)
+                center = placement.c;
+            else
+                object->Center(center);
             entry.center[0] = center.x;
             entry.center[1] = center.y;
             entry.center[2] = center.z;
@@ -433,7 +448,7 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
             const bool headerValid =
                 Finite(center.x) && Finite(center.y) && Finite(center.z) &&
                 Finite(entry.radius) && entry.radius >= 0.0f &&
-                CopyTransform(object->XFORM(), entry.world);
+                CopyTransform(placement, entry.world);
             if (!headerValid)
             {
                 ++counts.invalidPose;
@@ -469,7 +484,7 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
             m_frame.objects.push_back(entry);
 
             CaptureItem item{};
-            item.world = object->XFORM();
+            item.world = placement;
             item.poseOffset = entry.poseOffset;
             item.boneCount = bones;
             item.rawBoneOffset = rawBoneOffset;
@@ -480,7 +495,79 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
             m_capturedObjects.push_back(object);
         };
 
-        for (uint32_t i = 0; i < m_objects; ++i)
+        const auto enqueueRequest = [&](CObject* object, IRenderVisual* visual, std::string_view visualKey,
+                                        uint32_t levelIndex, bool skinned, const gamehud12::OwnerDraw* hudDraw)
+        {
+            auto& counts = skinned ? m_skinnedCounts : m_rigidCounts;
+            auto& ready = m_models[skinned];
+            auto& staged = newModels[skinned];
+            if (const auto it = ready.find(visualKey); it != ready.end())
+            {
+                requests.push_back({object, visual, &it->second, levelIndex, skinned, true, hudDraw});
+                return;
+            }
+            if (const auto it = staged.find(visualKey); it != staged.end())
+            {
+                requests.push_back({object, visual, &it->second, levelIndex, skinned, false, hudDraw});
+                return;
+            }
+
+            if (reads >= kMaxReadsPerFrame || nextIdentity >= kMaxAssets || batchBytes >= kMaxBatchBytes)
+            {
+                ++counts.waitingModel;
+                return;
+            }
+            ++reads;
+            const ogsr_telemetry::ScopedTimerMs ioTimer(measure);
+            SkeletalModelSource source;
+            std::string rejected;
+            const bool loaded = ReadSkeletalModel(visualKey.data(), skinned, source, rejected);
+            loadIoMs += ioTimer.ElapsedMs();
+
+            uint64_t sourceBytes = 0;
+            for (const auto& part : source.parts)
+                if (part.materialRejection.empty())
+                    sourceBytes += part.mesh.vertices.size() * sizeof(Vertex) +
+                        part.mesh.indices.size() * sizeof(uint16_t);
+            if (sourceBytes > kMaxBatchBytes)
+                rejected = "ogf_geometry_budget";
+            else if (sourceBytes > kMaxBatchBytes - batchBytes)
+            {
+                ++counts.waitingModel;
+                return;
+            }
+
+            const auto it = staged.try_emplace(std::string(visualKey)).first;
+            auto& model = it->second;
+            model.identity = ++nextIdentity;
+            model.boneCount = source.boneCount;
+            if (!loaded || !rejected.empty())
+            {
+                model.reason = rejected.empty() ? "ogf_unavailable" : std::move(rejected);
+                if (*tracedVisual && visualKey == tracedVisual.c_str())
+                    Msg("ph_dx12_r1: object_asset id=%u visual='%s' state=skipped reason='%s'",
+                        R1ObjectId(), visualKey.data(), model.reason.c_str());
+                auto& warnings = skinned ? m_skinnedWarnings : m_rigidWarnings;
+                if (warnings < 36)
+                {
+                    ++warnings;
+                    Msg(skinned ? "ph_dx12_f44: skinned_asset skipped visual='%s' reason='%s'" :
+                                  "ph_dx12_f42: rigid_asset skipped visual='%s' reason='%s'",
+                        visualKey.data(), model.reason.c_str());
+                }
+            }
+            else
+            {
+                batchBytes += sourceBytes;
+                model.parts.resize(source.parts.size());
+                model.reason = "mesh_or_material_unavailable";
+                pendingLoads.push_back({&it->first, &model, std::move(source), skinned});
+            }
+            requests.push_back({object, visual, &model, levelIndex, skinned, false, hudDraw});
+        };
+
+        const uint32_t worldCount = rigidEnabled || skinnedEnabled ? m_objects : 0;
+        for (uint32_t i = 0; i < worldCount; ++i)
         {
             CObject* object = level.Objects.o_get_by_iterator(i);
             IRenderVisual* visual = object ? object->Visual() : nullptr;
@@ -516,72 +603,16 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
             }
 
 
-            const std::string_view visualKey(visualName.c_str());
-            auto& ready = m_models[skinned];
-            auto& staged = newModels[skinned];
-            if (const auto it = ready.find(visualKey); it != ready.end())
-            {
-                requests.push_back({object, visual, &it->second, i, skinned, true});
-                continue;
-            }
-            if (const auto it = staged.find(visualKey); it != staged.end())
-            {
-                requests.push_back({object, visual, &it->second, i, skinned, false});
-                continue;
-            }
+            enqueueRequest(object, visual, visualName.c_str(), i, skinned, nullptr);
+        }
 
-            if (reads >= kMaxReadsPerFrame || nextIdentity >= kMaxAssets || batchBytes >= kMaxBatchBytes)
-            {
-                ++counts.waitingModel;
+        for (const auto& draw : hud)
+        {
+            if (!draw.owner || draw.owner->getDestroy() || draw.owner->GetTmpPreDestroy() || !draw.visual || draw.name.empty())
                 continue;
-            }
-            ++reads;
-            const ogsr_telemetry::ScopedTimerMs ioTimer(measure);
-            SkeletalModelSource source;
-            std::string rejected;
-            const bool loaded = ReadSkeletalModel(visualName.c_str(), skinned, source, rejected);
-            loadIoMs += ioTimer.ElapsedMs();
-
-            uint64_t sourceBytes = 0;
-            for (const auto& part : source.parts)
-                if (part.materialRejection.empty())
-                    sourceBytes += part.mesh.vertices.size() * sizeof(Vertex) +
-                        part.mesh.indices.size() * sizeof(uint16_t);
-            if (sourceBytes > kMaxBatchBytes)
-                rejected = "ogf_geometry_budget";
-            else if (sourceBytes > kMaxBatchBytes - batchBytes)
-            {
-                ++counts.waitingModel;
-                continue;
-            }
-
-            const auto it = staged.try_emplace(std::string(visualKey)).first;
-            auto& model = it->second;
-            model.identity = ++nextIdentity;
-            model.boneCount = source.boneCount;
-            if (!loaded || !rejected.empty())
-            {
-                model.reason = rejected.empty() ? "ogf_unavailable" : std::move(rejected);
-                if (*tracedVisual && visualName == tracedVisual)
-                    Msg("ph_dx12_r1: object_asset id=%u visual='%s' state=skipped reason='%s'",
-                        R1ObjectId(), visualName.c_str(), model.reason.c_str());
-                auto& warnings = skinned ? m_skinnedWarnings : m_rigidWarnings;
-                if (warnings < 36)
-                {
-                    ++warnings;
-                    Msg(skinned ? "ph_dx12_f44: skinned_asset skipped visual='%s' reason='%s'" :
-                                  "ph_dx12_f42: rigid_asset skipped visual='%s' reason='%s'",
-                        visualName.c_str(), model.reason.c_str());
-                }
-            }
-            else
-            {
-                batchBytes += sourceBytes;
-                model.parts.resize(source.parts.size());
-                model.reason = "mesh_or_material_unavailable";
-                pendingLoads.push_back({&it->first, &model, std::move(source), skinned});
-            }
-            requests.push_back({object, visual, &model, i, skinned, false});
+            const auto type = draw.visual->getType();
+            if (type == MT_SKELETON_ANIM || type == MT_SKELETON_RIGID)
+                enqueueRequest(draw.owner, draw.visual, draw.name, UINT32_MAX, type == MT_SKELETON_ANIM, &draw);
         }
 
         // Резервируем память для публикации до регистрации геометрии.
@@ -705,13 +736,27 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
             if (request.reused)
                 ++counts.reused;
             enqueueCapture(request.object, request.visual, *request.model, request.skinned,
-                counts, request.levelIndex);
+                counts, request.levelIndex, request.hudDraw);
         }
     }
     captureScanMs = std::max(0.0, scanTimer.ElapsedMs() - poseMs);
     loadPendingMs = loadIoMs + registerMeshesMs;
 
     finalizePoses();
+    if (!hud.empty())
+    {
+        static_assert(sizeof(Fmatrix) == sizeof(DirectX::XMFLOAT4X4));
+        std::memcpy(&m_frame.hudViewProjection, &Device.mFullTransform_hud2, sizeof(Fmatrix));
+        std::memcpy(&m_frame.previousHudViewProjection, &Device.mFullTransform_hud_old2, sizeof(Fmatrix));
+        std::memcpy(&m_frame.itemViewProjection, &Device.mFullTransform_hud, sizeof(Fmatrix));
+        const auto firstHud = std::ranges::find(m_frame.objects, true, &ObjectDraw::hud);
+        m_frame.hudObjects.assign(firstHud, m_frame.objects.end());
+        m_frame.objects.erase(firstHud, m_frame.objects.end());
+        m_captureItems.resize(m_frame.objects.size());
+        m_capturedObjects.resize(m_frame.objects.size());
+        if (Device.dwFrame % 120 == 0)
+            Msg("ph_dx12_hud: submitted_visuals=%zu captured_visuals=%zu", hud.size(), m_frame.hudObjects.size());
+    }
     const uint32_t itemCount = static_cast<uint32_t>(m_frame.objects.size());
     poseBoundsMs = poseMs;
 
@@ -856,6 +901,7 @@ void GameVisuals::InvalidateFrame(uint64_t epoch)
     m_frame.epoch = epoch;
     m_frame.registryGeneration = 0;
     m_frame.objects.clear();
+    m_frame.hudObjects.clear();
     m_frame.objectMeshes.clear();
     m_frame.poses.clear();
     for (auto& group : m_frame.details)

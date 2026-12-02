@@ -19,13 +19,13 @@ void dxUIShader::create(LPCSTR sh, LPCSTR tex, bool no_cache)
 
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 #include "../../xr_3da/GameDx12Ui.h"
-gameui12::PassStatus gameui12::ReadPass(IUIShader& shader, Pass& result)
+gameui12::PassStatus gameui12::ReadPass(IUIShader& shader, Pass& result, Domain domain)
 {
     auto* native = smart_cast<dxUIShader*>(&shader);
-    return native ? ReadPass(native->NativeShader(), result) : PassStatus::Shader;
+    return native ? ReadPass(native->NativeShader(), result, domain) : PassStatus::Shader;
 }
 
-gameui12::PassStatus gameui12::ReadPass(const Shader* shader, Pass& result)
+gameui12::PassStatus gameui12::ReadPass(const Shader* shader, Pass& result, Domain domain)
 {
     if (!shader || !shader->E[0] || shader->E[0]->passes.empty())
         return PassStatus::Shader;
@@ -42,6 +42,6 @@ gameui12::PassStatus gameui12::ReadPass(const Shader* shader, Pass& result)
     if (!gamepass12::Read(*p, ps == "stub_default_ma" ? "smp_rtlinear" : "smp_base",
         ::Render->ui_is_rendering, state, texture))
         return PassStatus::Binding;
-    return ConvertScreenPass(vs, ps, state, texture, result);
+    return ConvertScreenPass(vs, ps, state, texture, result, domain);
 }
 #endif

@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "GameDx12Hud.h"
 #include "GameDx12NativeFrame.h"
 #include "GameDx12PresentationPolicy.h"
 #include "GameDx12Water.h"
@@ -212,7 +213,7 @@ HRESULT GameDx12NativeFrame12::Initialize(HWND window, IDXGIFactory2& factory,
         return hr;
     m_rtvStride = owner.device.GetDescriptorHandleIncrementSize(descriptors.Type);
     descriptors.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
-    descriptors.NumDescriptors = 2;
+    descriptors.NumDescriptors = gamehud12::Enabled() ? 3 : 2;
     m_dsvStride = owner.device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
     hr = owner.device.CreateDescriptorHeap(&descriptors, IID_PPV_ARGS(m_dsv.GetAddressOf()));
     if (FAILED(hr))
@@ -305,6 +306,17 @@ HRESULT GameDx12NativeFrame12::CreateTargets(ID3D12Device& device,
     depthView.Flags = D3D12_DSV_FLAG_READ_ONLY_DEPTH;
     device.CreateDepthStencilView(m_depth.Get(), &depthView, dsv);
 
+    if (gamehud12::Enabled())
+    {
+        const HRESULT hudHr = device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &depth,
+            D3D12_RESOURCE_STATE_DEPTH_WRITE, &clear, IID_PPV_ARGS(m_hudDepth.GetAddressOf()));
+        if (FAILED(hudHr))
+            return hudHr;
+        dsv.ptr += m_dsvStride;
+        depthView.Flags = D3D12_DSV_FLAG_NONE;
+        device.CreateDepthStencilView(m_hudDepth.Get(), &depthView, dsv);
+    }
+
     if (gamewater12::WaterEnabled() || gamewater12::PuddlesEnabled())
     {
         auto colorCopy = depth;
@@ -394,6 +406,7 @@ HRESULT GameDx12NativeFrame12::Resize(const Owner& owner, uint32_t width, uint32
         m_captureReadback.Reset();
     }
     m_depth.Reset();
+    m_hudDepth.Reset();
     for (auto& slot : m_slots)
     {
         slot.color.Reset();
@@ -1055,6 +1068,21 @@ void GameDx12NativeFrame12::Recording::EndWater() const noexcept
         list->EndQuery(frame->m_slots[slot].timingQueries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 6);
 }
 
+bool GameDx12NativeFrame12::Recording::BeginHudDepth() const noexcept
+{
+    if (!frame || !frame->m_hudDepth || !list)
+        return false;
+    const D3D12_CPU_DESCRIPTOR_HANDLE hudDsv{dsv.ptr + 2 * frame->m_dsvStride};
+    list->OMSetRenderTargets(1, &rtv, FALSE, &hudDsv);
+    list->ClearDepthStencilView(hudDsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+    return true;
+}
+
+void GameDx12NativeFrame12::Recording::EndHudDepth() const noexcept
+{
+    list->OMSetRenderTargets(1, &rtv, FALSE, &dsv);
+}
+
 void GameDx12NativeFrame12::Recording::SetParticleDepthSampling(bool enabled) const noexcept
 {
     constexpr auto sampled = D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
@@ -1089,13 +1117,16 @@ bool GameDx12NativeFrame12::Recording::StageParticleUploads(ParticleUploadBatch 
     return true;
 }
 
-bool GameDx12NativeFrame12::Recording::StageScreenUploads(ParticleUploadBatch uploads) const noexcept
+HRESULT GameDx12NativeFrame12::Recording::StageScreenUploads(ParticleUploadBatch uploads) const noexcept
 {
     if (!frame || !frame->m_recording || frame->m_unknown || frame->m_slot != slot ||
-        frame->m_activeList != list || !uploads.owner || !uploads.finish || frame->m_pendingScreenUploads.finish)
-        return false;
+        frame->m_activeList != list || !uploads.owner || !uploads.finish)
+        return E_UNEXPECTED;
+    const auto& pending = frame->m_pendingScreenUploads;
+    if (pending.finish)
+        return pending.owner == uploads.owner && pending.finish == uploads.finish ? S_FALSE : E_UNEXPECTED;
     frame->m_pendingScreenUploads = uploads;
-    return true;
+    return S_OK;
 }
 
 void GameDx12NativeFrame12::CompleteTextureUploads(ParticleUploadOutcome outcome) noexcept
@@ -1534,6 +1565,7 @@ void GameDx12NativeFrame12::Release() noexcept
     for (auto& slot : m_slots)
         slot = {};
     m_depth.Reset();
+    m_hudDepth.Reset();
     m_dsv.Reset();
     m_rtv.Reset();
     m_swapchain.Reset();
@@ -1575,6 +1607,7 @@ void GameDx12NativeFrame12::Quarantine() noexcept
         slot.solarReadback.Detach();
     }
     m_depth.Detach();
+    m_hudDepth.Detach();
     m_dsv.Detach();
     m_rtv.Detach();
     m_swapchain.Detach();

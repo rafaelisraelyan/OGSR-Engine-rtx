@@ -1,6 +1,8 @@
 #include "stdafx.h"
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 #include "../../xr_3da/GameDx12ParticleCapture.h"
+#include "../../xr_3da/GameDx12Hud.h"
+#include "../../xr_3da/xr_object.h"
 #endif
 #include "r4.h"
 #include "../xrRender/fbasicvisual.h"
@@ -350,8 +352,85 @@ IRender_Light* CRender::light_create() { return Lights.Create(); }
 //BOOL CRender::occ_visible(sPoly& P) { return HOM.visible(P); }
 //BOOL CRender::occ_visible(Fbox& P) { return HOM.visible(P); }
 
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+namespace
+{
+struct HudCapture
+{
+    std::vector<gamehud12::OwnerDraw>& output;
+    bool failed = false;
+    uint32_t unavailable = 0;
+};
+thread_local HudCapture* hudCapture = nullptr;
+}
+
+bool GameDx12CaptureHudSubmissions(std::vector<gamehud12::OwnerDraw>& out)
+{
+    return RImplementation.CaptureHudSubmissions(out);
+}
+
+bool CRender::CaptureHudSubmissions(std::vector<gamehud12::OwnerDraw>& out)
+{
+    if (!Device.bNativeDx12Viewport || !gamehud12::Enabled() || ShouldSkipRender() ||
+        !g_hud || !Models || hudCapture)
+        return false;
+    HudCapture capture{out};
+    struct Scope
+    {
+        ~Scope() { hudCapture = nullptr; }
+    } reset;
+    hudCapture = &capture;
+    // Та же CHUDManager::Render_MAIN вызывает OnHUDDraw. Ни Apply
+    // существующих R4 pass, ни изменение Device camera здесь не нужны.
+    g_hud->Render_MAIN(CHW::IMM_CTX_ID);
+    if (capture.unavailable && Device.dwFrame % 120 == 0)
+        Msg("ph_dx12_hud: source_visuals_unavailable=%u", capture.unavailable);
+    if (capture.failed)
+        out.clear();
+    return !capture.failed;
+}
+#endif
+
 void CRender::add_Visual(u32 context_id, IRenderable* root, IRenderVisual* V, Fmatrix& m)
 {
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+    if (hudCapture)
+    {
+        if (hudCapture->failed)
+            return;
+        auto* owner = smart_cast<CObject*>(root);
+        auto* visual = smart_cast<dxRender_Visual*>(V);
+        if (!root || !root->renderable_HUD() || !owner || !visual || !visual->dcast_PKinematics())
+        {
+            ++hudCapture->unavailable;
+            return;
+        }
+        shared_str name;
+        {
+            std::scoped_lock lock(Models->Registry_lock);
+            const auto found = Models->Registry.find(visual);
+            if (found != Models->Registry.end())
+                name = found->second;
+        }
+        if (!*name)
+        {
+            ++hudCapture->unavailable;
+            return;
+        }
+        try
+        {
+            gamehud12::OwnerDraw draw{owner, V, name.c_str(), {}};
+            std::memcpy(draw.placement.data(), &m, sizeof(Fmatrix));
+            hudCapture->output.push_back(std::move(draw));
+        }
+        catch (const std::exception&)
+        {
+            // Не раскручиваем OnHUDDraw: владелец восстановит HUD-флаг.
+            hudCapture->failed = true;
+        }
+        return;
+    }
+#endif
     // TODO: this whole function should be replaced by a list of renderables+xforms returned from `renderable_Render` call
     auto& dsgraph = get_context(context_id);
     dsgraph.add_leafs_dynamic(root, smart_cast<dxRender_Visual*>(V), m);

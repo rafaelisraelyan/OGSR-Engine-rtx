@@ -3,6 +3,7 @@
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 
 #include "GameDx12AnimatedBounds.h"
+#include "GameDx12Hud.h"
 #include "GameDx12LevelDetails.h"
 #include "GameDx12StaticScene.h"
 
@@ -24,7 +25,8 @@ public:
     GameVisuals& operator=(GameVisuals&&) noexcept;
 
     bool Prepare(IGame_Level& level, const float eye[3], GameDx12StaticScene12& scene,
-                 const GameDx12StaticSceneOwner12& owner, std::string& reason);
+                 const GameDx12StaticSceneOwner12& owner, std::string& reason,
+                 std::span<const gamehud12::OwnerDraw> hud = {});
     void Reset();
     void InvalidateFrame(uint64_t epoch);
     const Frame& Snapshot() const { return m_frame; }

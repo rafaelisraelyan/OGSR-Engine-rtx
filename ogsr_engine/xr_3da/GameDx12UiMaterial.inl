@@ -3,10 +3,15 @@
 namespace gameui12
 {
 inline PassStatus ConvertScreenPass(std::string_view vs, std::string_view ps, const gamepass12::State& state,
-    const char* texture, Pass& result) noexcept
+    const char* texture, Pass& result, Domain domain) noexcept
 {
     Pass pass;
-    if (vs == "stub_notransform_t" && ps == "hud_font")
+    if (domain == Domain::World)
+    {
+        if (vs != "stub_default" || ps != "stub_default")
+            return PassStatus::Shader;
+    }
+    else if (vs == "stub_notransform_t" && ps == "hud_font")
         pass.pixel = Pixel::Font;
     else if (vs == "stub_notransform_t" && ps == "font2")
         pass.pixel = Pixel::InvertedAlpha;
@@ -28,9 +33,19 @@ inline PassStatus ConvertScreenPass(std::string_view vs, std::string_view ps, co
         return face.StencilFunc == D3D11_COMPARISON_ALWAYS && face.StencilFailOp == D3D11_STENCIL_OP_KEEP &&
             face.StencilPassOp == D3D11_STENCIL_OP_KEEP && face.StencilDepthFailOp == D3D11_STENCIL_OP_KEEP;
     };
-    if ((depth.DepthEnable && (depth.DepthFunc != D3D11_COMPARISON_ALWAYS || depth.DepthWriteMask != D3D11_DEPTH_WRITE_MASK_ZERO)) ||
+    if ((domain == Domain::Screen && depth.DepthEnable &&
+        (depth.DepthFunc != D3D11_COMPARISON_ALWAYS || depth.DepthWriteMask != D3D11_DEPTH_WRITE_MASK_ZERO)) ||
         (depth.StencilEnable && (!harmlessStencil(depth.FrontFace) || !harmlessStencil(depth.BackFace))))
         return PassStatus::DepthStencil;
+    if (domain == Domain::World && depth.DepthEnable)
+    {
+        if (depth.DepthFunc < D3D11_COMPARISON_NEVER || depth.DepthFunc > D3D11_COMPARISON_ALWAYS ||
+            (depth.DepthWriteMask != D3D11_DEPTH_WRITE_MASK_ZERO && depth.DepthWriteMask != D3D11_DEPTH_WRITE_MASK_ALL))
+            return PassStatus::DepthStencil;
+        pass.depthTest = true;
+        pass.depthWrite = depth.DepthWriteMask == D3D11_DEPTH_WRITE_MASK_ALL;
+        pass.depth = static_cast<D3D12_COMPARISON_FUNC>(depth.DepthFunc);
+    }
     const auto& raster = state.raster;
     if (raster.FillMode != D3D11_FILL_SOLID || raster.DepthBias || raster.DepthBiasClamp ||
         raster.SlopeScaledDepthBias || raster.MultisampleEnable || raster.AntialiasedLineEnable ||

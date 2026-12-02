@@ -17,6 +17,7 @@
 #include "GameDx12Water.h"
 #include "EngineFrameTelemetry.h"
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+#include "GameDx12Hud.h"
 #include "GameDx12ParticlePreparation.h"
 #include "GameDx12Ui.h"
 #include "Render.h"
@@ -2375,6 +2376,9 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
                     state.staticScene.Generation(), drawParticles, sample, pending.recording.width, pending.recording.height);
             }
             const auto captureStart = state.native.Measuring() ? FrameClock::now() : FrameClock::time_point{};
+            std::vector<gamehud12::OwnerDraw> hudDraws;
+            if (pending.gameplayEligible && !pending.flyCamera && gamehud12::Enabled())
+                GameDx12CaptureHudSubmissions(hudDraws);
             gamesolar12::FrameState solarState;
             const CEnvironment* environmentOwner = g_pGamePersistent ? &g_pGamePersistent->Environment() : nullptr;
             static const bool environmentLighting = LightingFlag("OGSR_DX12_GAME_LIGHTING");
@@ -2402,7 +2406,8 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
                     static_cast<unsigned long long>(pending.lighting.frame));
             }
             pending.water = CaptureWater(state, environmentSource);
-            pending.captureOk = state.gameVisuals.Prepare(*g_pGameLevel, pending.position, state.staticScene, upload, pending.reason);
+            pending.captureOk = state.gameVisuals.Prepare(*g_pGameLevel, pending.position, state.staticScene, upload,
+                pending.reason, hudDraws);
             if (pending.captureOk)
             {
                 pending.sun = state.staticScene.CaptureSunFrame(pending.recording, pending.viewProjection,

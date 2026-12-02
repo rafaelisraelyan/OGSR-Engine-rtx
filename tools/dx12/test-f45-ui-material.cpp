@@ -50,5 +50,11 @@ int main()
     if (read() != PassStatus::DepthStencil ||
         ConvertScreenPass("stub_notransform_t", "other", state, "ui\\font", result) != PassStatus::Shader)
         return 6;
-    std::puts("PASS production screen conversion: UI sampler, alpha metadata, raster orientation and unsupported cases");
+    state.depth.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+    if (ConvertScreenPass("stub_default", "stub_default", state, "ui\\detector", result, Domain::World) != PassStatus::Ready ||
+        !result.depthTest || !result.depthWrite || result.depth != D3D12_COMPARISON_FUNC_LESS_EQUAL ||
+        ConvertScreenPass("stub_notransform_t", "stub_default", state, "ui\\detector", result, Domain::World) != PassStatus::Shader ||
+        ConvertScreenPass("stub_default", "stub_default", state, "ui\\detector", result) != PassStatus::Shader)
+        return 7;
+    std::puts("PASS production TL/LIT conversion, sampler, alpha, raster, depth and rejected shader domains");
 }

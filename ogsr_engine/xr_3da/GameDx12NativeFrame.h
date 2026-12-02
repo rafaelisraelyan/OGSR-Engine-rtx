@@ -94,7 +94,7 @@ public:
             game_shadow12::ShadowDescriptors::Binding& binding) const;
         HRESULT StageShadowContentCache(game_shadow12::ShadowContentCache& cache, uint64_t submitFence) const noexcept;
         bool StageParticleUploads(ParticleUploadBatch uploads) const noexcept;
-        bool StageScreenUploads(ParticleUploadBatch uploads) const noexcept;
+        HRESULT StageScreenUploads(ParticleUploadBatch uploads) const noexcept;
         bool UsesShadowLists() const noexcept;
         bool UsesParallelShadowLists() const noexcept;
         HRESULT OpenShadowList(uint32_t index, ID3D12GraphicsCommandList*& result) const noexcept;
@@ -113,6 +113,8 @@ public:
 
         void BeginWater() const noexcept;
         void EndWater() const noexcept;
+        bool BeginHudDepth() const noexcept;
+        void EndHudDepth() const noexcept;
         void SetParticleDepthSampling(bool enabled) const noexcept;
         void TraceWaterGraph(uint64_t frameId) const noexcept;
     };
@@ -260,6 +262,7 @@ private:
     Ptr<ID3D12DescriptorHeap> m_rtv;
     Ptr<ID3D12DescriptorHeap> m_dsv;
     Ptr<ID3D12Resource> m_depth;
+    Ptr<ID3D12Resource> m_hudDepth;
     Ptr<ID3D12Resource> m_captureReadback;
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT m_captureLayout{};
     wchar_t m_capturePath[MAX_PATH]{};

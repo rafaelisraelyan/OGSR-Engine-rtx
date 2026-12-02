@@ -62,6 +62,7 @@ struct ObjectDraw
     float skyHemi = 0.0f;
     DirectX::XMFLOAT4X4 world;
     bool skinned = false;
+    bool hud = false;
 };
 
 // Снимок placement на потоке владельца; исходная матрица остаётся affine.
@@ -88,6 +89,10 @@ struct Frame
     std::vector<uint32_t> objectMeshes;
     std::vector<DirectX::XMFLOAT4X4> poses;
     std::vector<DetailDraw> details;
+    std::vector<ObjectDraw> hudObjects;
+    DirectX::XMFLOAT4X4 hudViewProjection;
+    DirectX::XMFLOAT4X4 previousHudViewProjection;
+    DirectX::XMFLOAT4X4 itemViewProjection;
 };
 
 inline bool ObjectPoseRangeValid(const ObjectDraw& object, size_t size) noexcept

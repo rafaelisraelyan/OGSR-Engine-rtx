@@ -118,6 +118,7 @@ bool GameDx12StaticScene12::LiveScreenTexture(gameui12::Material handle) const n
 void GameDx12StaticScene12::CompleteScreenUploads(GameDx12NativeFrame12::ParticleUploadOutcome outcome) noexcept
 {
     using Outcome = GameDx12NativeFrame12::ParticleUploadOutcome;
+    const auto slot = std::exchange(m_screenUploadSlot, UINT32_MAX);
     if (outcome == Outcome::Unknown)
     {
         m_gpuUnknown = true;
@@ -125,7 +126,12 @@ void GameDx12StaticScene12::CompleteScreenUploads(GameDx12NativeFrame12::Particl
     }
     if (outcome != Outcome::Cancelled)
         return;
-    auto& transfer = m_screenTransfers[m_screenUploadSlot];
+    if (slot >= m_screenTransfers.size())
+    {
+        m_gpuUnknown = true;
+        return;
+    }
+    auto& transfer = m_screenTransfers[slot];
     std::erase_if(m_textureKeys, [&](const auto& entry) {
         return entry.first.starts_with('\n') && entry.second >= transfer.first && entry.second < transfer.end;
     });

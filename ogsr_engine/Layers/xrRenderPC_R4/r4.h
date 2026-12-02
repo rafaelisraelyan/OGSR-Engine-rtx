@@ -47,7 +47,8 @@ private:
 class dxRender_Visual;
 struct light_ctx;
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
-namespace gameparticle12 { struct Snapshot; }
+namespace gameparticle12 { struct Snapshot; struct WorldSubmissions; }
+namespace gamehud12 { struct OwnerDraw; }
 #endif
 
 // definition
@@ -172,7 +173,9 @@ public:
     void main_pass_static(R_dsgraph_structure& dsgraph);
     void main_pass_dynamic(R_dsgraph_structure& dsgraph, bool ownerCapture = false);
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
-    bool CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, u32 width, u32 height);
+    bool CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, gameparticle12::WorldSubmissions& source,
+        u32 width, u32 height);
+    bool CaptureHudSubmissions(std::vector<gamehud12::OwnerDraw>& out);
 #endif
 
     void render_forward();

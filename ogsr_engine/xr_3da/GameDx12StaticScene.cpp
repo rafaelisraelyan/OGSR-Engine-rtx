@@ -26,6 +26,7 @@
 
 #include "GameDx12LevelDetails.h"
 #include "GameDx12PsoDiagnostics.h"
+#include "CustomHUD.h"
 #include "../Layers/xrRender/xrRender_console.h"
 
 #include <d3dcompiler.h>
@@ -135,6 +136,7 @@ constexpr uint64_t kFrameConstantsSize = (sizeof(SceneFrameConstants) + kConstan
 static_assert(offsetof(SceneFrameConstants, localShadowConfig) == offsetof(SceneFrameConstants, sunCasterCounts) + 16);
 static_assert(kFrameConstantsSize == 768);
 constexpr uint64_t kFrameConstantsSlots = GameDx12NativeFrame12::kFrameCount;
+constexpr uint64_t kHudConstantsOffset = kFrameConstantsSize * kFrameConstantsSlots;
 constexpr uint64_t kStagingBytes = 128ull * 1024ull * 1024ull;
 constexpr uint64_t kStagingAlignment = 512ull;
 constexpr uint32_t kMaxTextures = 16384;
@@ -2880,7 +2882,7 @@ bool GameDx12StaticScene12::CreateSunShadowPipeline(ID3D12Device* device, std::s
 bool GameDx12StaticScene12::CreateFrameConstants(ID3D12Device* device,
                                                  std::string& reason)
 {
-    const uint64_t bytes = kFrameConstantsSize * kFrameConstantsSlots;
+    const uint64_t bytes = 2 * kHudConstantsOffset;
     D3D12_HEAP_PROPERTIES uploadHeap = {};
     uploadHeap.Type = D3D12_HEAP_TYPE_UPLOAD;
     const auto desc = BufferDesc(bytes);
@@ -3261,13 +3263,16 @@ HRESULT GameDx12StaticScene12::BeginScreenTextures(const GameDx12NativeFrame12::
 {
     if (!recording.device || !recording.list || recording.slot >= m_screenTransfers.size() || !gameui12::Enabled())
         return E_INVALIDARG;
+    // LIT item UI и поздний TL overlay используют один список и одну
+    // транзакцию загрузок. CompleteScreenUploads закрывает её до reuse.
     const auto result = EnsureSharedTextureHeap(*recording.device,
         game_shadow12::ShadowDescriptors::Supported(*recording.device));
     if (FAILED(result))
         return result;
-    if (!recording.StageScreenUploads({this, [](void* owner, auto outcome) noexcept
-        { static_cast<GameDx12StaticScene12*>(owner)->CompleteScreenUploads(outcome); }}))
-        return E_UNEXPECTED;
+    const auto staged = recording.StageScreenUploads({this, [](void* owner, auto outcome) noexcept
+        { static_cast<GameDx12StaticScene12*>(owner)->CompleteScreenUploads(outcome); }});
+    if (staged != S_OK)
+        return staged;
     m_screenUploadSlot = recording.slot;
     auto& transfer = m_screenTransfers[recording.slot];
     for (size_t i = transfer.first; i < transfer.end; ++i)
@@ -6237,6 +6242,56 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 particles->geometry.indices.size() / 6, eligible, particleFrame.plan.unresolvedQuads,
                 particles->keys.size(), particleFrame.plan.batches.size(), particleRecorded.quads, particleRecorded.draws,
                 particles->captureMs, particles->prepareMs, particleRecordMs);
+    }
+    if (validExtras && !extras.hudObjects.empty() && FiniteMatrix(extras.hudViewProjection) &&
+        recording.BeginHudDepth())
+    {
+        // Пишем в отдельный диапазон текущего fence-protected frame slot.
+        auto hudConstants = constants;
+        hudConstants.viewProjection = Transpose(extras.hudViewProjection);
+        hudConstants.clusterGrid[2] = 0;
+        hudConstants.diagnosticLight[0] = 0;
+        std::memcpy(frameDestination + kHudConstantsOffset, &hudConstants, sizeof(hudConstants));
+        restoreSceneColor();
+        list->SetGraphicsRootConstantBufferView(0, frameCb + kHudConstantsOffset);
+        uint32_t unresolved = 0;
+        for (const auto& object : extras.hudObjects)
+        {
+            const auto parts = objectGeometry.Parts(object);
+            if (!parts)
+            {
+                ++unresolved;
+                continue;
+            }
+            for (const auto handle : *parts)
+            {
+                const auto* mesh = objectGeometry.Resolve(handle, object);
+                if (!mesh || (mesh->surface != SurfaceMode::Opaque && !IsCutout(mesh->surface)))
+                {
+                    ++unresolved;
+                    continue;
+                }
+                drawMesh(*mesh, object.id, mesh->surface, object.poseOffset, 1, m_pipelineSkeletal.Get(),
+                    object.skyHemi, object.hemiCube, object.hemiValidity, object.skinned);
+                ++auxStats.hudDraws;
+            }
+        }
+        HRESULT itemUi = S_FALSE;
+        if (auxStats.hudDraws && gameui12::Enabled() && FiniteMatrix(extras.itemViewProjection) &&
+            g_hud && g_hud->RenderActiveItemUIQuery())
+            itemUi = m_screenRenderer.Render(*this, recording, LevelEpoch(), lighting.frame + 1, g_hud,
+                [](void* hud) { static_cast<CCustomHUD*>(hud)->RenderActiveItemUI(); },
+                &extras.itemViewProjection);
+        recording.EndHudDepth();
+        restoreSceneColor();
+        const D3D12_RECT sceneScissor{0, 0, static_cast<LONG>(recording.width), static_cast<LONG>(recording.height)};
+        list->RSSetScissorRects(1, &sceneScissor);
+        list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        if (lighting.frame % 120 == 0)
+            Msg("ph_dx12_hud: recorded_parts=%u unresolved_parts=%u item_ui_hr=0x%08X",
+                auxStats.hudDraws, unresolved, static_cast<unsigned>(itemUi));
+        if (FAILED(itemUi))
+            return Fail(reason, "active item UI recording failed");
     }
     stats.record_ms = Ms(recordStart);
     stats.sceneCpuMs = (std::max)(0.0, stats.record_ms - shadowRecordMs - stats.waterCpuMs);

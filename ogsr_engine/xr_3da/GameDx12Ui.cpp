@@ -18,6 +18,7 @@ cbuffer UI : register(b0)
     float2 inverseOutput;
     uint pixelMode;
 };
+cbuffer ItemView : register(b1) { row_major float4x4 worldViewProjection; };
 Texture2D image : register(t0);
 SamplerState materialSampler : register(s0);
 struct V { float4 position : SV_Position; float4 color : COLOR; float2 uv : TEXCOORD; };
@@ -29,6 +30,12 @@ V vertex(float3 position : POSITION, uint color : COLOR, float2 uv : TEXCOORD)
     if (pixelMode == 3) v.color = float4(v.color.rgb * 2, 1);
     if (pixelMode == 4) v.color = float4(v.color.rgb * 4, 1);
     v.uv = uv;
+    return v;
+}
+V vertex_item(float3 position : POSITION, uint color : COLOR, float2 uv : TEXCOORD)
+{
+    V v = vertex(position, color, uv);
+    v.position = mul(float4(position, 1), worldViewProjection);
     return v;
 }
 float4 pixel(V v) : SV_Target
@@ -68,7 +75,8 @@ public:
     uint32_t rejectedPasses = 0;
     HRESULT failure = S_OK;
 
-    Capture(GameDx12StaticScene12& owner, const GameDx12NativeFrame12::Recording& rec, uint64_t epoch, uint64_t serial)
+    Capture(GameDx12StaticScene12& owner, const GameDx12NativeFrame12::Recording& rec, uint64_t epoch,
+        uint64_t serial, Domain domain)
         : textures(owner), recording(rec), legacy(UIRender),
           scaleX(static_cast<float>(rec.width) / std::max(1u, Device.dwWidth)),
           scaleY(static_cast<float>(rec.height) / std::max(1u, Device.dwHeight))
@@ -77,13 +85,14 @@ public:
         frame.serial = serial;
         frame.width = static_cast<int32_t>(rec.width);
         frame.height = static_cast<int32_t>(rec.height);
+        state.domain = domain;
     }
     void CreateUIGeom() override {}
     void DestroyUIGeom() override {}
     void SetShader(IUIShader& input) override
     {
         pass = {};
-        const auto status = ReadPass(input, pass);
+        const auto status = ReadPass(input, pass, state.domain);
         if (status != PassStatus::Ready)
             rejectedPasses |= 1u << static_cast<unsigned>(status);
         image = status == PassStatus::Ready ? textures.ScreenTexture(recording, pass.texture) : Image{};
@@ -111,14 +120,19 @@ public:
     }
     void PushPoint(float x, float y, float z, u32 color, float u, float v) override
     {
-        if (point != pttTL || FAILED(failure))
+        if (point != (state.domain == Domain::Screen ? pttTL : pttLIT) || FAILED(failure))
             return;
         if (pending.size() >= maxVertices)
         {
             failure = E_INVALIDARG;
             return;
         }
-        pending.push_back({x * scaleX, y * scaleY, z, color, u, v});
+        if (point == pttTL)
+        {
+            x *= scaleX;
+            y *= scaleY;
+        }
+        pending.push_back({x, y, z, color, u, v});
     }
     void StartPrimitive(u32 max, ePrimitiveType p, ePointType domain) override
     {
@@ -153,7 +167,7 @@ public:
     {
         if (primitive == ptNone)
             failure = E_INVALIDARG;
-        else if (point == pttLIT)
+        else if (point != (state.domain == Domain::Screen ? pttTL : pttLIT))
             ++unsupported;
         else
             Add(state, pass, static_cast<Primitive>(primitive), pending);
@@ -166,11 +180,21 @@ public:
     {
         return legacy ? legacy->UpdateShaderName(texture, name) : name;
     }
-    void CacheSetXformWorld(const Fmatrix&) override {}
+    void CacheSetXformWorld(const Fmatrix& world) override
+    {
+        static_assert(sizeof(world) == sizeof(state.transform));
+        if (state.domain == Domain::World)
+            std::memcpy(state.transform.data(), &world, sizeof(world));
+    }
     void CacheSetCullMode(CullMode value) override { state.cull = static_cast<Cull>(value); }
 
     void Font(CGameFont& font, const Shader* shader, float sx, float sy, bool shadows)
     {
+        if (state.domain == Domain::World)
+        {
+            ++unsupported;
+            return;
+        }
         Pass material{};
         const auto status = ReadPass(shader, material);
         if (status != PassStatus::Ready)
@@ -239,14 +263,15 @@ bool DrawFont(CGameFont& font, const Shader* shader, float sx, float sy, bool sh
     return true;
 }
 
-HRESULT Renderer::Initialize()
+HRESULT Renderer::Initialize(bool item)
 {
-    if (m_vs && m_ps)
+    auto& vertex = item ? m_itemVs : m_vs;
+    if (vertex && m_ps)
         return S_OK;
     Microsoft::WRL::ComPtr<ID3DBlob> errors;
-    HRESULT hr = D3DCompile(uiShaderSource, sizeof(uiShaderSource) - 1, "OGSR UI", nullptr, nullptr,
-        "vertex", "vs_5_0", 0, 0, m_vs.ReleaseAndGetAddressOf(), &errors);
-    if (SUCCEEDED(hr))
+    HRESULT hr = vertex ? S_OK : D3DCompile(uiShaderSource, sizeof(uiShaderSource) - 1, "OGSR UI", nullptr, nullptr,
+        item ? "vertex_item" : "vertex", "vs_5_0", 0, 0, vertex.ReleaseAndGetAddressOf(), &errors);
+    if (SUCCEEDED(hr) && !m_ps)
         hr = D3DCompile(uiShaderSource, sizeof(uiShaderSource) - 1, "OGSR UI", nullptr, nullptr,
             "pixel", "ps_5_0", 0, 0, m_ps.ReleaseAndGetAddressOf(), &errors);
     if (FAILED(hr) && errors)
@@ -254,24 +279,27 @@ HRESULT Renderer::Initialize()
     return hr;
 }
 
-Renderer::Root* Renderer::RootFor(ID3D12Device& device, const gamepass12::Sampler& sampler)
+Renderer::Root* Renderer::RootFor(ID3D12Device& device, const gamepass12::Sampler& sampler, bool item)
 {
     for (auto& root : m_roots)
-        if (root.sampler == sampler)
+        if (root.sampler == sampler && root.item == item)
             return &root;
     D3D12_DESCRIPTOR_RANGE range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 0};
-    D3D12_ROOT_PARAMETER params[2]{};
+    D3D12_ROOT_PARAMETER params[3]{};
     params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     params[0].Constants = {0, 0, 3};
     params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     params[1].DescriptorTable = {1, &range};
     params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    params[2].Constants = {1, 0, 16};
+    params[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
     const auto desc = sampler.Static();
-    const D3D12_ROOT_SIGNATURE_DESC root{2, params, 1, &desc,
+    const D3D12_ROOT_SIGNATURE_DESC root{item ? 3u : 2u, params, 1, &desc,
         D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
     Microsoft::WRL::ComPtr<ID3DBlob> serialized, errors;
     HRESULT hr = D3D12SerializeRootSignature(&root, D3D_ROOT_SIGNATURE_VERSION_1, &serialized, &errors);
-    Root entry{sampler, {}, {}};
+    Root entry{sampler, item, {}, {}};
     if (SUCCEEDED(hr))
         hr = device.CreateRootSignature(0, serialized->GetBufferPointer(), serialized->GetBufferSize(), IID_PPV_ARGS(&entry.signature));
     if (FAILED(hr))
@@ -289,7 +317,8 @@ ID3D12PipelineState* Renderer::PipelineFor(ID3D12Device& device, Root& root, Pri
     const bool line = p == Primitive::LineList || p == Primitive::LineStrip;
     const uint64_t key = uint64_t(line) | (uint64_t(cull) << 1) | (uint64_t(pass.blend) << 3) |
         (uint64_t(pass.src) << 4) | (uint64_t(pass.dst) << 9) | (uint64_t(pass.srcAlpha) << 14) |
-        (uint64_t(pass.dstAlpha) << 19) | (uint64_t(pass.colorMask) << 24);
+        (uint64_t(pass.dstAlpha) << 19) | (uint64_t(pass.colorMask) << 24) |
+        (uint64_t(pass.depthTest) << 28) | (uint64_t(pass.depthWrite) << 29) | (uint64_t(pass.depth) << 30);
     for (const auto& entry : root.pipelines)
         if (entry.key == key)
             return entry.state.Get();
@@ -299,7 +328,8 @@ ID3D12PipelineState* Renderer::PipelineFor(ID3D12Device& device, Root& root, Pri
         {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(Vertex, u), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0}};
     D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
     desc.pRootSignature = root.signature.Get();
-    desc.VS = {m_vs->GetBufferPointer(), m_vs->GetBufferSize()};
+    const auto& vertex = root.item ? m_itemVs : m_vs;
+    desc.VS = {vertex->GetBufferPointer(), vertex->GetBufferSize()};
     desc.PS = {m_ps->GetBufferPointer(), m_ps->GetBufferSize()};
     desc.InputLayout = {input, static_cast<UINT>(std::size(input))};
     desc.SampleMask = UINT_MAX;
@@ -308,7 +338,10 @@ ID3D12PipelineState* Renderer::PipelineFor(ID3D12Device& device, Root& root, Pri
     desc.RasterizerState.CullMode = cull == Cull::None ? D3D12_CULL_MODE_NONE : D3D12_CULL_MODE_BACK;
     desc.RasterizerState.FrontCounterClockwise = cull == Cull::CW;
     desc.RasterizerState.DepthClipEnable = TRUE;
-    desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+    desc.DSVFormat = root.item ? DXGI_FORMAT_D32_FLOAT : DXGI_FORMAT_UNKNOWN;
+    desc.DepthStencilState.DepthEnable = pass.depthTest;
+    desc.DepthStencilState.DepthWriteMask = pass.depthWrite ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
+    desc.DepthStencilState.DepthFunc = pass.depth;
     desc.DepthStencilState.FrontFace = desc.DepthStencilState.BackFace =
         {D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_COMPARISON_FUNC_ALWAYS};
     auto& blend = desc.BlendState.RenderTarget[0];
@@ -335,20 +368,22 @@ ID3D12PipelineState* Renderer::PipelineFor(ID3D12Device& device, Root& root, Pri
 }
 
 HRESULT Renderer::Render(GameDx12StaticScene12& textures, const GameDx12NativeFrame12::Recording& rec,
-    uint64_t epoch, uint64_t serial, void* owner, void (*draw)(void*))
+    uint64_t epoch, uint64_t serial, void* owner, void (*draw)(void*),
+    const DirectX::XMFLOAT4X4* itemViewProjection)
 {
     if (!rec.list || !rec.device || !epoch || !serial || !draw || captureScope || rec.slot >= m_slots.size() ||
         rec.width > INT32_MAX || rec.height > INT32_MAX || !rec.width || !rec.height)
         return E_INVALIDARG;
     try
     {
-        auto hr = Initialize();
+        const bool itemPass = itemViewProjection != nullptr;
+        auto hr = Initialize(itemPass);
         if (FAILED(hr))
             return hr;
         hr = textures.BeginScreenTextures(rec);
         if (FAILED(hr))
             return hr;
-        Capture commands(textures, rec, epoch, serial);
+        Capture commands(textures, rec, epoch, serial, itemPass ? Domain::World : Domain::Screen);
         {
             struct Restore
             {
@@ -375,7 +410,7 @@ HRESULT Renderer::Render(GameDx12StaticScene12& textures, const GameDx12NativeFr
             return E_UNEXPECTED;
         if (frame.draws.empty())
             return S_FALSE;
-        auto& upload = m_slots[rec.slot];
+        auto& upload = (itemPass ? m_itemSlots : m_slots)[rec.slot];
         hr = upload.Write(*rec.device, std::span<const Vertex>(frame.vertices), UINT_MAX);
         if (FAILED(hr))
             return hr;
@@ -393,7 +428,7 @@ HRESULT Renderer::Render(GameDx12StaticScene12& textures, const GameDx12NativeFr
             const auto& pass = commands.passes[i];
             if (!textures.LiveScreenTexture(item.state.material))
                 return E_UNEXPECTED;
-            auto* root = RootFor(*rec.device, pass.sampler);
+            auto* root = RootFor(*rec.device, pass.sampler, itemPass);
             if (!root)
                 return E_FAIL;
             auto* pso = PipelineFor(*rec.device, *root, item.primitive, item.state.cull, pass);
@@ -418,6 +453,14 @@ HRESULT Renderer::Render(GameDx12StaticScene12& textures, const GameDx12NativeFr
                 UINT pixelMode;
             } constants{1.0f / rec.width, 1.0f / rec.height, static_cast<UINT>(pass.pixel)};
             list.SetGraphicsRoot32BitConstants(0, 3, &constants, 0);
+            if (itemPass)
+            {
+                DirectX::XMFLOAT4X4 local, wvp;
+                std::memcpy(&local, item.state.transform.data(), sizeof(local));
+                DirectX::XMStoreFloat4x4(&wvp, DirectX::XMMatrixMultiply(
+                    DirectX::XMLoadFloat4x4(&local), DirectX::XMLoadFloat4x4(itemViewProjection)));
+                list.SetGraphicsRoot32BitConstants(2, 16, &wvp, 0);
+            }
             list.DrawInstanced(item.vertexCount, 1, item.firstVertex, 0);
         }
         return S_OK;
@@ -435,14 +478,17 @@ HRESULT Renderer::Render(GameDx12StaticScene12& textures, const GameDx12NativeFr
 void Renderer::Reset() noexcept
 {
     for (auto& slot : m_slots) slot.Reset();
+    for (auto& slot : m_itemSlots) slot.Reset();
     m_roots.clear();
     m_vs.Reset();
+    m_itemVs.Reset();
     m_ps.Reset();
 }
 
 void Renderer::Quarantine() noexcept
 {
     for (auto& slot : m_slots) slot.Quarantine();
+    for (auto& slot : m_itemSlots) slot.Quarantine();
     for (auto& root : m_roots)
     {
         for (auto& pso : root.pipelines) pso.state.Detach();
@@ -450,6 +496,7 @@ void Renderer::Quarantine() noexcept
     }
     m_roots.clear();
     m_vs.Reset();
+    m_itemVs.Reset();
     m_ps.Reset();
 }
 }

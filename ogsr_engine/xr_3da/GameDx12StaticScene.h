@@ -195,6 +195,7 @@ public:
         uint32_t animatedCulled = 0;
         uint32_t animatedSubmitted = 0;
         uint32_t animatedDraws = 0;
+        uint32_t hudDraws = 0;
         uint32_t tracedDraws = 0;
         uint32_t detailVisible = 0;
         uint32_t detailSubmitted = 0;
@@ -490,7 +491,7 @@ private:
     std::vector<TextureGpu12> m_screenTextures;
     gameui12::Renderer m_screenRenderer;
     std::array<ParticleTransfer, GameDx12NativeFrame12::kFrameCount> m_screenTransfers{};
-    uint32_t m_screenUploadSlot = 0;
+    uint32_t m_screenUploadSlot = UINT32_MAX;
     uint32_t m_screenDescriptorFirst = 0, m_screenDescriptorCount = 0;
     std::vector<DrawSource12> m_draws;
     std::array<ShadowCasterTree, 2> m_shadowCasters;
