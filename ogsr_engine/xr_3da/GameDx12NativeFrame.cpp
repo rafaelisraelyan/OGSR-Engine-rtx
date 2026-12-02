@@ -1511,6 +1511,11 @@ HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame)
 #endif
         hr = m_swapchain->Present(pacing.syncInterval, presentFlags);
     }
+    // Успешный Signal подтверждает отправку. При потере устройства до
+    // Present завершение слота неизвестно, поэтому reuse запрещён.
+    if (FAILED(hr) && (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET ||
+        FAILED(owner.device.GetDeviceRemovedReason())))
+        m_unknown = true;
     m_cpuTiming.presentMs = ms(presenting, now());
     m_cpuTiming.limiterWaitMs = limiterWaitMs;
     m_lastPresentTimestamp = hr == S_OK ? Clock::now() : Clock::time_point{};
