@@ -19,9 +19,7 @@ Date: 2026-12-03. **Source audit and proposal only; NOT implementation authoriza
 
 ## Proposed stages — only after an explicit next-step decision
 
-### V-ENV-05A (optimization research name; no relation to the historical atmosphere V-ENV-05A) — focused cost profile
-
-Prefer a distinct name **V-OPT-01** for new tickets to avoid ambiguous V-ENV-05 history. Measure unchanged 03A/B0 as frozen reference, source separately: view air cells; cloud density point samples; solar and lunar shadow-path evaluations and steps; LUT reads; primary integration; fixed vs transition. Log source-mask/zero-source, day/twilight/night, cloud-off, high-cloud sunset, thin RainSF, Overcast, interrupted two/three-state, under/inside/above layer, sun/moon near horizon. Timings on normal non-audit shader products; counters/instrumentation in separate run because instrumentation changes shader code. Compare 128×72 and one larger representative prospective FOV; hardware counters PIX/Nsight if available, otherwise UNKNOWN. **Decision fork:** if secondary cloud-shadow has little measurable cost, do not build a cache for it.
+### V-OPT-01 — focused cost profile Measure unchanged 03A/B0 as frozen reference, source separately: view air cells; cloud density point samples; solar and lunar shadow-path evaluations and steps; LUT reads; primary integration; fixed vs transition. Log source-mask/zero-source, day/twilight/night, cloud-off, high-cloud sunset, thin RainSF, Overcast, interrupted two/three-state, under/inside/above layer, sun/moon near horizon. Timings on normal non-audit shader products; counters/instrumentation in separate run because instrumentation changes shader code. Compare 128×72 and one larger representative prospective FOV; hardware counters PIX/Nsight if available, otherwise UNKNOWN. **Decision fork:** if secondary cloud-shadow has little measurable cost, do not build a cache for it.
 
 ### V-OPT-02 — certified empty cloud-region skipping (only after feasibility proof)
 
