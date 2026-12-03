@@ -15,6 +15,10 @@ public:
     virtual LPCSTR getComment() { return "MODEL: env^base"; }
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
     bool UsesDeferredBase() const noexcept { return oBlend.value == FALSE; }
+    bool UsesStandardDeferredBase() const noexcept
+    {
+        return UsesDeferredBase() && oPriority.value == 1 && !oStrictSorting.value;
+    }
 #endif
 
     virtual void Save(IWriter& fs);

@@ -10,6 +10,14 @@ public:
     virtual LPCSTR getComment() { return "LEVEL: deffer-model-flat"; }
 
     virtual BOOL canBeDetailed() { return TRUE; }
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+    bool UsesStandardDeferredBase() const noexcept
+    {
+        // Приоритет 1 без strict sorting и тесселяции в штатном deferred-проходе.
+        return oPriority.value == 1 && !oStrictSorting.value && oTessellation.IDselected == 0 &&
+            (!oBlend.value || oAREF.value >= 16);
+    }
+#endif
 
     virtual void Save(IWriter& fs);
     virtual void Load(IReader& fs, u16 version);

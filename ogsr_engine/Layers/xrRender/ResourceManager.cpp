@@ -12,6 +12,7 @@
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 #include "dxRenderDeviceRender.h"
 #include "../xrRenderPC_R4/blender_deffer_aref.h"
+#include "../xrRenderPC_R4/blender_deffer_model.h"
 #include "Blender_BmmD.h"
 #include "Blender_Model_EbB.h"
 #include "Blender_Particle.h"
@@ -97,6 +98,32 @@ bool GameDx12UsesR4DeferredWeaponBase(LPCSTR name)
 {
     auto* resources = Device.m_pRender ? dxRenderDeviceRender::Instance().Resources : nullptr;
     return resources && resources->UsesDeferredWeaponBase(name);
+}
+
+bool CResourceManager::ReadDeferredSkeletalModelSource(LPCSTR name, bool& cutout)
+{
+    const auto found = m_blenders.find(name);
+    if (found == m_blenders.end() || _lua_HasShader(name))
+        return false;
+
+    if (const auto* environment = dynamic_cast<const CBlender_Model_EbB*>(found->second);
+        environment && environment->UsesStandardDeferredBase())
+    {
+        cutout = false;
+        return true;
+    }
+
+    const auto* model = dynamic_cast<const CBlender_deffer_model*>(found->second);
+    if (!model || !model->UsesStandardDeferredBase())
+        return false;
+    cutout = model->oBlend.value != FALSE;
+    return true;
+}
+
+bool GameDx12ReadR4DeferredSkeletalModelSource(LPCSTR name, bool& cutout)
+{
+    auto* resources = Device.m_pRender ? dxRenderDeviceRender::Instance().Resources : nullptr;
+    return resources && resources->ReadDeferredSkeletalModelSource(name, cutout);
 }
 
 bool CResourceManager::ReadTreeAlphaSource(LPCSTR name, bool& cutout)

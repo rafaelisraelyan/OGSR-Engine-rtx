@@ -22,6 +22,7 @@
 #include <iterator>
 
 bool GameDx12UsesR4DeferredWeaponBase(LPCSTR name);
+bool GameDx12ReadR4DeferredSkeletalModelSource(LPCSTR name, bool& cutout);
 
 namespace gameaux12
 {
@@ -560,14 +561,25 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
             for (auto& part : source.parts)
             {
                 auto& mesh = part.mesh;
-                // R4 MODELEbB без Alpha-Blend выбирает тот же deferred base,
-                // что MODEL без alpha test. Проверяем библиотеку текущего runtime.
-                if (mesh.surface == SurfaceMode::Auto && CanonicalShaderName(mesh.shader) == "models_weapons" &&
-                    !mesh.texture.empty() && mesh.texture.size() <= 180 &&
-                    GameDx12UsesR4DeferredWeaponBase(mesh.shader.c_str()))
+                if (mesh.surface == SurfaceMode::Auto && !mesh.texture.empty() && mesh.texture.size() <= 180)
                 {
-                    mesh.surface = SurfaceMode::Opaque;
-                    part.materialRejection.clear();
+                    const auto shader = CanonicalShaderName(mesh.shader);
+                    const bool stockDeferred = shader == "models_artefact" || shader == "models_artefact2" ||
+                        shader == "models_model_fur";
+                    bool cutout = false;
+                    if ((shader == "models_weapons" && GameDx12UsesR4DeferredWeaponBase(mesh.shader.c_str())) ||
+                        (stockDeferred && GameDx12ReadR4DeferredSkeletalModelSource(mesh.shader.c_str(), cutout)))
+                    {
+                        // Выбор Opaque/Cutout задаёт R4 blender из текущего VFS.
+                        mesh.surface = cutout ? SurfaceMode::Cutout : SurfaceMode::Opaque;
+                        mesh.cutout = cutout;
+                        part.materialRejection.clear();
+                    }
+                    else if (stockDeferred)
+                    {
+                        mesh.surface = SurfaceMode::Unsupported;
+                        part.materialRejection = "ogf_unsupported_r4_model_pass: " + mesh.shader;
+                    }
                 }
                 if (part.materialRejection.empty())
                     sourceBytes += mesh.vertices.size() * sizeof(Vertex) + mesh.indices.size() * sizeof(uint16_t);

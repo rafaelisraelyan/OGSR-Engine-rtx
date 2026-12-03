@@ -106,6 +106,7 @@ public:
     bool ReadClassicParticleSource(LPCSTR name, u32& blendId, u32& priority, bool& clampTexture, bool& strictSorting);
     bool ReadDeferredLevelAlphaSource(LPCSTR name, bool& blended);
     bool UsesDeferredWeaponBase(LPCSTR name);
+    bool ReadDeferredSkeletalModelSource(LPCSTR name, bool& cutout);
     bool ReadTreeAlphaSource(LPCSTR name, bool& cutout);
     bool ReadTerrainSource(LPCSTR shader, LPCSTR baseTexture, std::array<std::string, 4>& layerNames, float& detailScale);
 #endif
