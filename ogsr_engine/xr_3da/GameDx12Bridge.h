@@ -25,6 +25,7 @@
 #include <string>
 
 void GameDx12Bridge_OnLevelReady(const char* levelName);
+void GameDx12Bridge_OnLevelCameraApplied();
 void GameDx12Bridge_OnLevelTeardown();
 void GameDx12Bridge_OnFrame();
 bool GameDx12Bridge_BeginFrameCapture();
@@ -64,6 +65,7 @@ bool GameDx12Bridge_RenderOffscreenDiagnostic(
 #else // OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 
 inline void GameDx12Bridge_OnLevelReady(const char*) {}
+inline void GameDx12Bridge_OnLevelCameraApplied() {}
 inline void GameDx12Bridge_OnLevelTeardown() {}
 inline void GameDx12Bridge_OnFrame() {}
 inline bool GameDx12Bridge_BeginFrameCapture() { return false; }

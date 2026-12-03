@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 #include "../../xr_3da/GameDx12ParticleCapture.h"
+#include "../../xr_3da/GameDx12WorldSubmissions.h"
 #endif
 
 #include "../../xr_3da/fmesh.h"
@@ -488,6 +489,8 @@ void R_dsgraph_structure::add_leafs_dynamic(IRenderable* root, dxRender_Visual* 
             {
                 pV->CalculateBones(TRUE);
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+                if (captureWorldParticles && root && !root->renderable_HUD() && !root->renderable_Invisible())
+                    gameaux12::WorldDrawCapture::Add(*root, *pV, xform);
                 if (!captureWorldParticles)
 #endif
                 pV->CalculateWallmarks(root ? root->renderable_HUD() : false); //. bug?

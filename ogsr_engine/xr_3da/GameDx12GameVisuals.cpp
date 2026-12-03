@@ -5,6 +5,7 @@
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 
 #include "GameDx12J2APreparation.h"
+#include "GameDx12ObjectLighting.h"
 #include "GameDx12RigidModel.h"
 #include "fmesh.h"
 #include "igame_level.h"
@@ -268,7 +269,8 @@ void GameVisuals::FinalizePoses(uint32_t& finalized, bool sample)
 }
 
 bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12StaticScene12& scene,
-                          const GameDx12StaticSceneOwner12& owner, std::string& reason, std::span<const gamehud12::OwnerDraw> hud)
+                          const GameDx12StaticSceneOwner12& owner, std::string& reason, float hudHorizontalScale,
+                          std::span<const gamehud12::OwnerDraw> hud, std::span<const WorldDraw> world)
 {
     auto& telemetry = ogsr_telemetry::EngineFrameTelemetry::Instance();
     const bool measure = telemetry.Enabled();
@@ -359,6 +361,7 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
         bool skinned;
         bool reused;
         const gamehud12::OwnerDraw* hudDraw;
+        const WorldDraw* worldDraw;
     };
     std::array<ModelMap, 2> newModels;
     std::vector<PendingLoad> pendingLoads;
@@ -399,7 +402,7 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
         std::vector<gamehud12::EmissiveSource> emissiveSources;
         auto enqueueCapture = [&](CObject* object, IRenderVisual* visual, const Model& modelData,
                                   bool skinned, Counts& counts,
-                                  uint32_t levelIndex, const gamehud12::OwnerDraw* hudDraw)
+                                  uint32_t levelIndex, const gamehud12::OwnerDraw* hudDraw, const WorldDraw* worldDraw)
         {
             auto* skeleton = visual->dcast_PKinematics();
             const uint32_t bones = skeleton ? skeleton->LL_BoneCount() : 0;
@@ -417,8 +420,9 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
                 return;
             }
 
-            // Вызывается после FrameMove на потоке игры. Тот же путь CKinematics использует R4.
-            skeleton->CalculateBones(TRUE);
+            // Для выбранного world visual обход R4 уже рассчитал кости на потоке игры.
+            if (!worldDraw)
+                skeleton->CalculateBones(TRUE);
             const uint64_t visibleChildren = skeleton->RigidVisibleChildMask();
 
             ObjectDraw entry;
@@ -431,7 +435,7 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
             entry.boneCount = bones;
             entry.firstMesh = static_cast<uint32_t>(m_frame.objectMeshes.size());
 
-            Fmatrix placement = object->XFORM();
+            Fmatrix placement = worldDraw ? worldDraw->placement : object->XFORM();
             if (hudDraw)
             {
                 static_assert(sizeof(Fmatrix) == sizeof(hudDraw->placement));
@@ -443,6 +447,8 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
             Fvector center;
             if (hudDraw)
                 center = placement.c;
+            else if (worldDraw)
+                placement.transform_tiny(center, visual->getVisData().sphere.P);
             else
                 object->Center(center);
             entry.center[0] = center.x;
@@ -522,19 +528,19 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
         };
 
         const auto enqueueRequest = [&](CObject* object, IRenderVisual* visual, std::string_view visualKey,
-                                        uint32_t levelIndex, bool skinned, const gamehud12::OwnerDraw* hudDraw)
+                                        uint32_t levelIndex, bool skinned, const gamehud12::OwnerDraw* hudDraw, const WorldDraw* worldDraw)
         {
             auto& counts = skinned ? m_skinnedCounts : m_rigidCounts;
             auto& ready = m_models[skinned];
             auto& staged = newModels[skinned];
             if (const auto it = ready.find(visualKey); it != ready.end())
             {
-                requests.push_back({object, visual, &it->second, levelIndex, skinned, true, hudDraw});
+                requests.push_back({object, visual, &it->second, levelIndex, skinned, true, hudDraw, worldDraw});
                 return;
             }
             if (const auto it = staged.find(visualKey); it != staged.end())
             {
-                requests.push_back({object, visual, &it->second, levelIndex, skinned, false, hudDraw});
+                requests.push_back({object, visual, &it->second, levelIndex, skinned, false, hudDraw, worldDraw});
                 return;
             }
 
@@ -600,8 +606,13 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
                 model.reason = "mesh_or_material_unavailable";
                 pendingLoads.push_back({&it->first, &model, std::move(source), skinned});
             }
-            requests.push_back({object, visual, &model, levelIndex, skinned, false, hudDraw});
+            requests.push_back({object, visual, &model, levelIndex, skinned, false, hudDraw, worldDraw});
         };
+
+        std::unordered_map<const Fmatrix*, const WorldDraw*> worldByPlacement;
+        worldByPlacement.reserve(world.size());
+        for (const auto& draw : world)
+            worldByPlacement.try_emplace(draw.sourcePlacement, &draw);
 
         const uint32_t worldCount = rigidEnabled || skinnedEnabled ? m_objects : 0;
         for (uint32_t i = 0; i < worldCount; ++i)
@@ -626,7 +637,26 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
                 ++counts.destroyed;
                 continue;
             }
-            if (!object->getVisible() || (skinned && object->H_Parent()))
+            const auto selected = worldByPlacement.find(&object->XFORM());
+            const WorldDraw* worldDraw = selected != worldByPlacement.end() &&
+                selected->second->visual == visual && selected->second->root == object->H_Root()
+                ? selected->second : nullptr;
+            if (object->H_Parent() && object->ID() == m_frame.traceId &&
+                (m_prepareFrames == 1 || m_prepareFrames % 120 == 0))
+            {
+                const auto* root = object->H_Root();
+                const char* state = worldDraw ? "selected" : selected == worldByPlacement.end() ?
+                    "not_selected" : "identity_mismatch";
+                Msg("ph_dx12_world_attachment: frame=%u session=%llu epoch=%llu id=%u generation=%llu "
+                    "root_id=%u root_generation=%llu visual='%s' state=%s",
+                    Device.dwFrame, static_cast<unsigned long long>(m_frame.session),
+                    static_cast<unsigned long long>(m_frame.epoch), object->ID(),
+                    static_cast<unsigned long long>(object->Dx12Generation()), root->ID(),
+                    static_cast<unsigned long long>(root->Dx12Generation()), visual->getDebugName().c_str(), state);
+            }
+            // Инвентарь не участвует в world draw только по факту наличия Visual
+            // или bVisible. R4 выбирает активный предмет и attachment-листья у владельца.
+            if (object->H_Parent() ? !worldDraw : !object->getVisible())
             {
                 ++counts.hidden;
                 continue;
@@ -640,7 +670,7 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
             }
 
 
-            enqueueRequest(object, visual, visualName.c_str(), i, skinned, nullptr);
+            enqueueRequest(object, visual, visualName.c_str(), i, skinned, nullptr, worldDraw);
         }
 
         for (const auto& draw : hud)
@@ -649,7 +679,7 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
                 continue;
             const auto type = draw.visual->getType();
             if (type == MT_SKELETON_ANIM || type == MT_SKELETON_RIGID)
-                enqueueRequest(draw.owner, draw.visual, draw.name, UINT32_MAX, type == MT_SKELETON_ANIM, &draw);
+                enqueueRequest(draw.owner, draw.visual, draw.name, UINT32_MAX, type == MT_SKELETON_ANIM, &draw, nullptr);
         }
 
         // Резервируем память для публикации до регистрации геометрии.
@@ -773,7 +803,7 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
             if (request.reused)
                 ++counts.reused;
             enqueueCapture(request.object, request.visual, *request.model, request.skinned,
-                counts, request.levelIndex, request.hudDraw);
+                counts, request.levelIndex, request.hudDraw, request.worldDraw);
         }
     }
     captureScanMs = std::max(0.0, scanTimer.ElapsedMs() - poseMs);
@@ -786,12 +816,41 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
         std::memcpy(&m_frame.hudViewProjection, &Device.mFullTransform_hud2, sizeof(Fmatrix));
         std::memcpy(&m_frame.previousHudViewProjection, &Device.mFullTransform_hud_old2, sizeof(Fmatrix));
         std::memcpy(&m_frame.itemViewProjection, &Device.mFullTransform_hud, sizeof(Fmatrix));
+        for (size_t row = 0; row < 4; ++row)
+        {
+            m_frame.hudViewProjection.m[row][0] *= hudHorizontalScale;
+            m_frame.itemViewProjection.m[row][0] *= hudHorizontalScale;
+        }
         const auto firstHud = std::ranges::find(m_frame.objects, true, &ObjectDraw::hud);
         m_frame.hudObjects.assign(firstHud, m_frame.objects.end());
         uint32_t nextEmissivePart = 0;
         bool detector3Selected = false;
+        auto lightingOwner = m_capturedObjects.begin() + std::distance(m_frame.objects.begin(), firstHud);
         for (auto& draw : m_frame.hudObjects)
         {
+            auto* object = *lightingOwner++;
+            // R4 apply_object получает ROS корня из HUD submission. update_smooth
+            // защищён Device.dwFrame, включая обе руки и предметы одного владельца.
+            if (skyHemiEnabled)
+                if (auto* ros = dynamic_cast<CROS_impl*>(object->renderable_ROS()))
+                {
+                    ros->update_smooth(object);
+                    const auto* faces = ros->get_hemi_cube();
+                    const auto scalar = 0.75f * ros->get_hemi();
+                    if (Finite(scalar) && std::all_of(faces, faces + 6, Finite))
+                    {
+                        std::copy_n(faces, 6, draw.hemiCube);
+                        draw.hemiValidity = gamelight12::kR4HudHemi;
+                        draw.skyHemi = scalar;
+                    }
+                    if (Device.dwFrame % 120 == 0)
+                        Msg("ph_dx12_hud_hemi: frame=%u owner=%u generation=%llu visual=%u mode=%u "
+                            "cube=(%.5f,%.5f,%.5f,%.5f,%.5f,%.5f) scalar=%.5f",
+                            Device.dwFrame, static_cast<unsigned>(draw.id),
+                            static_cast<unsigned long long>(draw.generation), draw.visual, draw.hemiValidity,
+                            draw.hemiCube[0], draw.hemiCube[1], draw.hemiCube[2], draw.hemiCube[3],
+                            draw.hemiCube[4], draw.hemiCube[5], draw.skyHemi);
+                }
             const auto first = draw.firstHudEmissivePart;
             draw.firstHudEmissivePart = nextEmissivePart;
             for (uint32_t part = first; part < first + draw.hudEmissivePartCount; ++part)

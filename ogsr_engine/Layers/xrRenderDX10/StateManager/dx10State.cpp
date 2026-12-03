@@ -15,10 +15,9 @@ bool dx10State::HasNativeColorBlend() const noexcept
     return blend.RenderTarget[0].BlendEnable != FALSE;
 }
 
-bool dx10State::ReadNativePassState(u32 pixelSampler, bool ui, gamepass12::State& result) const noexcept
+bool dx10State::ReadNativePassState(gamepass12::State& result) const noexcept
 {
-    if (!m_pRasterizerState || !m_pDepthStencilState || !m_pBlendState || pixelSampler >= m_PSSamplers.size() ||
-        !SSManager.ReadNormalSampler(m_PSSamplers[pixelSampler], ui, result.sampler))
+    if (!m_pRasterizerState || !m_pDepthStencilState || !m_pBlendState)
         return false;
     m_pRasterizerState->GetDesc(&result.raster);
     m_pDepthStencilState->GetDesc(&result.depth);
@@ -26,6 +25,24 @@ bool dx10State::ReadNativePassState(u32 pixelSampler, bool ui, gamepass12::State
     result.alphaReference = m_uiAlphaRef;
     result.stencilReference = m_uiStencilRef;
     return true;
+}
+
+bool dx10State::ReadNativePassState(u32 pixelSampler, bool ui, gamepass12::State& result) const noexcept
+{
+    return pixelSampler < m_PSSamplers.size() &&
+        SSManager.ReadNormalSampler(m_PSSamplers[pixelSampler], ui, result.sampler) &&
+        ReadNativePassState(result);
+}
+
+bool gamepass12::ReadUntextured(const SPass& selected, State& result)
+{
+    if (!selected.state || !selected.state->state || (selected.T && !selected.T->empty()))
+        return false;
+    if (selected.constants)
+        for (const auto& binding : selected.constants->table)
+            if (binding->type == RC_sampler || binding->type == RC_dx10texture || binding->type == RC_dx11UAV)
+                return false;
+    return selected.state->state->ReadNativePassState(result);
 }
 
 bool gamepass12::Read(const SPass& selected, const char* samplerName, bool ui, State& result, const char*& texture,

@@ -74,8 +74,9 @@ struct TestFrameConstants
     float clusterDepth[4];
     uint32_t localFilterRadius;
     float pointFaceBlendStart;
-    uint32_t padding[2];
-    uint8_t cbAlignPadding[16];
+    float fogNear;
+    float fogInverseRange;
+    XMFLOAT4 fogColor;
 };
 static_assert(sizeof(TestFrameConstants) == 768);
 
@@ -270,7 +271,7 @@ void InspectWaterReflection(ID3DBlob& bytecode, const char* profileName)
     auto* frameCb = reflection->GetConstantBufferByName("FrameCB");
     D3D12_SHADER_BUFFER_DESC cbDesc{};
     Require(frameCb->GetDesc(&cbDesc), "FrameCB GetDesc");
-    Check(cbDesc.Size == 752, "FrameCB ABI size mismatch (expected 752 bytes)");
+    Check(cbDesc.Size == sizeof(TestFrameConstants), "FrameCB ABI size mismatch");
 
     std::printf("Reflection [%s]: DXBC=%zu bytes, Instructions=%u, Float=%u, Int=%u, TempReg=%u, "
                 "TexNormal=%u, TexLoad=%u, TexCmp=%u, FlowCtrl=%u, FrameCB=%u bytes\n",

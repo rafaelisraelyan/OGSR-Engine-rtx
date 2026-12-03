@@ -25,6 +25,7 @@ struct State
     Rect scissor{};
     uint8_t alphaRef = 0;
     bool depthTest = false;
+    bool textured = true;
     std::array<float, 16> transform{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
 };
 struct Draw
@@ -55,7 +56,8 @@ inline Rect ClipRect(const State& s, int32_t w, int32_t h) noexcept
 }
 inline bool ValidState(const State& s) noexcept
 {
-    if (!s.material.id || !s.material.generation ||
+    if ((s.textured ? (!s.material.id || !s.material.generation)
+                    : (s.material.id || s.material.generation || s.domain != Domain::Screen)) ||
         (s.domain != Domain::Screen && s.domain != Domain::World) ||
         (s.cull != Cull::None && s.cull != Cull::CW && s.cull != Cull::CCW)) return false;
     for (float v : s.transform) if (!std::isfinite(v)) return false;

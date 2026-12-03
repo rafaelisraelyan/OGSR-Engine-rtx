@@ -33,7 +33,7 @@ struct GameDx12TextureReadStats12
 void GameDx12J2ABatch_ReadTextureNames(
     const std::vector<std::string>& names,
     std::vector<GameDx12SceneTexture12>& textures,
-    GameDx12TextureReadStats12& stats, uint64_t maxTotalBytes) noexcept;
+    GameDx12TextureReadStats12& stats, uint64_t maxTotalBytes, bool expectCube = false) noexcept;
 
 // Engine-side owner adapter. VFS access happens here on the owner thread; the
 // CPU batch core receives only the immutable Snapshot12. No GPU resource is

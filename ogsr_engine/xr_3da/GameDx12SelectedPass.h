@@ -26,6 +26,7 @@ struct State
 // На owner thread, пока ShaderElement держит выбранный SPass.
 bool Read(const SPass& selected, const char* samplerName, bool ui, State& result, const char*& texture,
     CTexture** textureOwner = nullptr, const char* textureBinding = "s_base");
+bool ReadUntextured(const SPass& selected, State& result);
 
 struct Sampler
 {

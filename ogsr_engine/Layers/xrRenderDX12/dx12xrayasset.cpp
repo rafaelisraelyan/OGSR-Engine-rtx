@@ -354,8 +354,10 @@ bool ValidateXrayTextureSource(const XrayTextureData12& texture,
                                const char** reason)
 {
     if (texture.data.empty() || texture.mipCount == 0 ||
-        texture.mips.size() != texture.mipCount ||
-        texture.mipCount > kMaxTextureMips)
+        (texture.arraySize != 1 && texture.arraySize != 6) ||
+        (texture.arraySize == 6 && texture.width != texture.height) ||
+        texture.mipCount > kMaxTextureMips ||
+        texture.mips.size() != texture.mipCount * texture.arraySize)
         return Fail(reason, "invalid DDS mip metadata");
     if (!texture.width || !texture.height ||
         texture.width > kMaxTextureDimension ||
@@ -375,8 +377,14 @@ bool ValidateXrayTextureSource(const XrayTextureData12& texture,
 
     uint32_t mipWidth = texture.width;
     uint32_t mipHeight = texture.height;
-    for (uint32_t mip = 0; mip < texture.mipCount; ++mip)
+    uint64_t expectedOffset = 0;
+    for (uint32_t mip = 0; mip < texture.mips.size(); ++mip)
     {
+        if (mip % texture.mipCount == 0)
+        {
+            mipWidth = texture.width;
+            mipHeight = texture.height;
+        }
         uint32_t rowPitch = 0;
         uint32_t rows = 0;
         uint32_t dataSize = 0;
@@ -386,16 +394,16 @@ bool ValidateXrayTextureSource(const XrayTextureData12& texture,
         const XrayTextureMip12& source = texture.mips[mip];
         if (source.width != mipWidth || source.height != mipHeight ||
             source.rowPitch != rowPitch || source.dataSize != dataSize ||
+            (texture.arraySize == 6 && source.dataOffset != expectedOffset) ||
             source.dataOffset > texture.data.size() ||
             source.dataSize > texture.data.size() - source.dataOffset)
             return Fail(reason, "DDS mip metadata exceeds source data");
-        if (mip + 1 < texture.mipCount)
-        {
-            mipWidth = (std::max)(1u, mipWidth / 2u);
-            mipHeight = (std::max)(1u, mipHeight / 2u);
-        }
+        expectedOffset += source.dataSize;
+        mipWidth = (std::max)(1u, mipWidth / 2u);
+        mipHeight = (std::max)(1u, mipHeight / 2u);
     }
-    return true;
+    return texture.arraySize == 1 || expectedOffset == texture.data.size() ||
+        Fail(reason, "DDS cubemap payload does not match the six mip chains");
 }
 
 bool ValidateXrayTextureCopy(const XrayTextureData12& texture,
@@ -407,14 +415,18 @@ bool ValidateXrayTextureCopy(const XrayTextureData12& texture,
                              const char** reason)
 {
     if (!layouts || !rowCounts || !rowSizes || !uploadBytes ||
-        count != texture.mipCount ||
-        !ValidateXrayTextureSource(texture, reason))
+        !ValidateXrayTextureSource(texture, reason) || count != texture.mips.size())
         return false;
 
     uint32_t mipWidth = texture.width;
     uint32_t mipHeight = texture.height;
     for (uint32_t mip = 0; mip < count; ++mip)
     {
+        if (mip % texture.mipCount == 0)
+        {
+            mipWidth = texture.width;
+            mipHeight = texture.height;
+        }
         uint32_t expectedRowPitch = 0;
         uint32_t expectedRows = 0;
         uint32_t expectedDataSize = 0;
@@ -462,11 +474,8 @@ bool ValidateXrayTextureCopy(const XrayTextureData12& texture,
             rowSizes[mip] > uploadBytes - layout.Offset - lastRowOffset)
             return Fail(reason, "D3D12 copy range exceeds upload buffer");
 
-        if (mip + 1 < count)
-        {
-            mipWidth = (std::max)(1u, mipWidth / 2u);
-            mipHeight = (std::max)(1u, mipHeight / 2u);
-        }
+        mipWidth = (std::max)(1u, mipWidth / 2u);
+        mipHeight = (std::max)(1u, mipHeight / 2u);
     }
     return true;
 }
@@ -482,7 +491,7 @@ bool LoadXrayDds12(const std::wstring& path, XrayTextureData12& texture,
 }
 
 bool DecodeXrayDds12(std::span<const uint8_t> file,
-                     XrayTextureData12& texture, const char** reason, bool allowBc3)
+                     XrayTextureData12& texture, const char** reason, bool allowBc3, bool expectCube)
 {
     texture = {};
     if (file.size() < 128 || ReadU32(file.data()) != kDdsMagic)
@@ -544,6 +553,11 @@ bool DecodeXrayDds12(std::span<const uint8_t> file,
         // BC4/BC5/BC7 и новые DXT-варианты в DDS.
         if (file.size() < 148)
             return Fail(reason, "DDS DX10 header is truncated");
+        constexpr uint32_t texture2D = 3;
+        constexpr uint32_t miscTextureCube = 4;
+        if (ReadU32(file.data() + 132) != texture2D || ReadU32(file.data() + 140) != 1 ||
+            (((ReadU32(file.data() + 136) & miscTextureCube) != 0) != expectCube))
+            return Fail(reason, "DDS DX10 dimension, array size or cubemap flag does not match the resource");
         const uint32_t dxgiFormat = ReadU32(file.data() + 128);
         switch (dxgiFormat)
         {
@@ -576,8 +590,10 @@ bool DecodeXrayDds12(std::span<const uint8_t> file,
         return Fail(reason, "DDS has an unsupported pixel format");
     if ((caps & kDdscapsTexture) == 0)
         return Fail(reason, "DDS is not a texture");
-    if (caps2 & (kDdscaps2CubeMapMask | kDdscaps2Volume))
-        return Fail(reason, "DDS cube/volume textures are unsupported");
+    const auto cubeFaces = caps2 & kDdscaps2CubeMapMask;
+    if ((caps2 & kDdscaps2Volume) != 0 ||
+        (expectCube ? cubeFaces != kDdscaps2CubeMapMask || width != height : cubeFaces != 0))
+        return Fail(reason, "DDS requires the expected 2D image or a complete square cubemap");
     if (!width || !height || width > kMaxTextureDimension ||
         height > kMaxTextureDimension || mipCount > kMaxTextureMips ||
         mipCount > MaximumMipCount(width, height))
@@ -601,14 +617,21 @@ bool DecodeXrayDds12(std::span<const uint8_t> file,
     texture.height = height;
     texture.mipCount = mipCount;
     texture.format = format;
-    texture.mips.reserve(mipCount);
+    texture.arraySize = expectCube ? 6u : 1u;
+    const uint32_t subresources = mipCount * texture.arraySize;
+    texture.mips.reserve(subresources);
 
     const uint64_t payloadBytes = file.size() - headerBytes;
     uint64_t offset = 0;
     uint32_t mipWidth = width;
     uint32_t mipHeight = height;
-    for (uint32_t mip = 0; mip < mipCount; ++mip)
+    for (uint32_t mip = 0; mip < subresources; ++mip)
     {
+        if (mip % mipCount == 0)
+        {
+            mipWidth = width;
+            mipHeight = height;
+        }
         XrayTextureMip12 info{};
         uint32_t rows = 0;
         uint32_t dataSize = 0;
@@ -625,16 +648,13 @@ bool DecodeXrayDds12(std::span<const uint8_t> file,
         info.dataOffset = static_cast<uint32_t>(offset);
         texture.mips.push_back(info);
         offset += info.dataSize;
-        if (mip + 1 < mipCount)
-        {
-            mipWidth = (std::max)(1u, mipWidth / 2u);
-            mipHeight = (std::max)(1u, mipHeight / 2u);
-        }
+        mipWidth = (std::max)(1u, mipWidth / 2u);
+        mipHeight = (std::max)(1u, mipHeight / 2u);
     }
     if (offset > payloadBytes || offset > UINT32_MAX)
         return Fail(reason, "DDS mip data exceeds file");
-    if (format == DXGI_FORMAT_B8G8R8A8_UNORM && offset != payloadBytes)
-        return Fail(reason, "DDS legacy BGRA payload does not match tight mip layout");
+    if ((expectCube || format == DXGI_FORMAT_B8G8R8A8_UNORM) && offset != payloadBytes)
+        return Fail(reason, "DDS payload does not match tight mip layout");
     texture.data.assign(file.begin() + static_cast<ptrdiff_t>(headerBytes),
                         file.begin() + static_cast<ptrdiff_t>(headerBytes + offset));
     return ValidateXrayTextureSource(texture, reason);

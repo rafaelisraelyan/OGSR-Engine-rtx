@@ -6,6 +6,9 @@
 
 namespace gamelight12
 {
+// Режим вершинной интерполяции: исходный HUD R4 использует abs(N), мир Native использует N².
+inline constexpr uint32_t kR4HudHemi = 3u;
+
 struct ObjectLightingBinding
 {
     std::array<uint32_t, 8> drawConstants;

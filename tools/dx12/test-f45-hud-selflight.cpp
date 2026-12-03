@@ -107,8 +107,42 @@ gamehud12::EmissiveSource StockSource()
     normal.sampler.MaxLOD = D3D11_FLOAT32_MAX;
     source.special.state = normal;
     source.special.state.depth.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
-    source.special.state.depth.StencilEnable = FALSE;
+    // models\\selflightl l_special не меняет stencil, ResetDescription оставляет ALWAYS/KEEP.
+    source.special.state.depth.StencilReadMask = 255;
+    source.special.state.depth.StencilWriteMask = 255;
+    source.special.state.depth.FrontFace = source.special.state.depth.BackFace =
+        {D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_COMPARISON_ALWAYS};
+    source.special.state.stencilReference = UINT32_MAX;
     return source;
+}
+
+gamehud12::SelflightPipelineKey CheckSelectedStates()
+{
+    const auto source = StockSource();
+    gamehud12::SelflightPipelineKey key, spare;
+    const char* reason = nullptr;
+    Require(gamehud12::ResolveSelflightPipelineKey(source, false, key, &reason) && !reason,
+        "reject r3 models/selflightl default special stencil");
+    auto changed = source;
+    changed.special.state.depth.StencilEnable = FALSE;
+    Require(gamehud12::ResolveSelflightPipelineKey(changed, false, spare) && key == spare,
+        "equivalent disabled stencil changed the pipeline key");
+    changed = source;
+    changed.special.state.depth.FrontFace.StencilFunc = D3D11_COMPARISON_EQUAL;
+    Require(!gamehud12::ResolveSelflightPipelineKey(changed, false, spare, &reason) &&
+        reason && std::strcmp(reason, "special_stencil") == 0, "stencil coverage test was ignored");
+    changed = source;
+    changed.special.state.depth.BackFace.StencilDepthFailOp = D3D11_STENCIL_OP_REPLACE;
+    Require(!gamehud12::ResolveSelflightPipelineKey(changed, false, spare, &reason) &&
+        reason && std::strcmp(reason, "special_stencil") == 0, "special stencil side effect was ignored");
+    changed = source;
+    changed.family = gamehud12::EmissiveFamily::Detector3;
+    Require(!gamehud12::ResolveSelflightPipelineKey(changed, false, spare), "Detector3 passed stock gate");
+    changed = source;
+    changed.special.state.sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+    Require(!gamehud12::ResolveSelflightPipelineKey(changed, false, spare), "mismatched sampler passed stock gate");
+    std::puts("PASS r3 models/selflightl special stencil, depth and sampler contract; stencil test/write controls");
+    return key;
 }
 
 int Encode(double linear)
@@ -242,7 +276,11 @@ int wmain(int argc, wchar_t** argv)
 try
 {
     const bool warp = argc == 2 && std::wcscmp(argv[1], L"warp") == 0;
-    Require(argc == 2 && (warp || std::wcscmp(argv[1], L"rtx") == 0), "usage: warp|rtx");
+    const bool cpu = argc == 2 && std::wcscmp(argv[1], L"cpu") == 0;
+    Require(argc == 2 && (warp || cpu || std::wcscmp(argv[1], L"rtx") == 0), "usage: cpu|warp|rtx");
+    const auto key = CheckSelectedStates();
+    if (cpu)
+        return 0;
     ComPtr<ID3D12Debug1> debug;
     Check(D3D12GetDebugInterface(IID_PPV_ARGS(debug.GetAddressOf())), "debug layer");
     debug->EnableDebugLayer();
@@ -276,16 +314,6 @@ try
     root[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     root[1].DescriptorTable = {1, &textureRange};
     root[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-    auto sourcePasses = StockSource();
-    gamehud12::SelflightPipelineKey key;
-    Require(gamehud12::ResolveSelflightPipelineKey(sourcePasses, false, key), "reject stock selected state");
-    auto rejected = sourcePasses;
-    rejected.family = gamehud12::EmissiveFamily::Detector3;
-    auto spare = key;
-    Require(!gamehud12::ResolveSelflightPipelineKey(rejected, false, spare), "Detector3 passed stock gate");
-    rejected = sourcePasses;
-    rejected.special.state.sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
-    Require(!gamehud12::ResolveSelflightPipelineKey(rejected, false, spare), "mismatched sampler passed stock gate");
     auto initialSampler = key.sampler.Static();
     initialSampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
     const D3D12_ROOT_SIGNATURE_DESC rootDesc{2, root, 1, &initialSampler};

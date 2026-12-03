@@ -425,10 +425,11 @@ bool GameDx12UseR4ParticleSubmissions() noexcept
     return enabled;
 }
 
-bool GameDx12CaptureR4ParticleSubmissions(gameparticle12::Snapshot& snapshot, gameparticle12::WorldSubmissions& source,
-    gameparticle12::HudCapture* hud, uint32_t width, uint32_t height)
+gameparticle12::Admission GameDx12CaptureR4ParticleSubmissions(gameparticle12::Snapshot& snapshot,
+    gameparticle12::WorldSubmissions& source, gameparticle12::HudCapture* hud,
+    const gameparticle12::CaptureViewport& viewport, bool captureParticles)
 {
-    return RImplementation.CaptureParticleSubmissions(snapshot, source, hud, width, height);
+    return RImplementation.CaptureParticleSubmissions(snapshot, source, hud, viewport, captureParticles);
 }
 
 namespace
@@ -470,25 +471,40 @@ bool MatchesSurfaceVertexProgram(std::string_view name, std::string_view program
 }
 }
 
-bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, gameparticle12::WorldSubmissions& source,
-    gameparticle12::HudCapture* hud, u32 width, u32 height)
+gameparticle12::Admission CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot,
+    gameparticle12::WorldSubmissions& source, gameparticle12::HudCapture* hud,
+    const gameparticle12::CaptureViewport& viewport, bool captureParticles)
 {
-    if (!Device.bNativeDx12Viewport || !g_SpatialSpace || !g_pGameLevel || !g_pGamePersistent ||
-        snapshot.frame != Device.dwFrame || !source.frame.scene || source.frame.session != snapshot.session ||
-        source.frame.epoch != snapshot.epoch || source.frame.frame != snapshot.frame ||
-        source.frame.domain != gameorder12::Domain::World || !width || !height || ShouldSkipRender())
-        return false;
-    std::memcpy(source.frame.viewProjection.data(), &Device.mFullTransform, sizeof(Fmatrix));
-    // Native меняет горизонтальную проекцию при несовпадении аспектов.
-    // До адаптации HOM/portals для этой камеры запрещаем смешивать два вида.
-    if (uint64_t(width) * Device.dwHeight != uint64_t(height) * Device.dwWidth)
-        return false;
-    if (ps_r2_ls_flags_ext.test(R2FLAGEXT_DISABLE_PARTICLES))
-        return true;
-    if (std::exchange(m_bFirstFrameAfterReset, false))
-        return true;
+    using gameparticle12::Admission;
+    if (!Device.bNativeDx12Viewport || !Device.OnMainThread())
+        return Admission::Renderer;
+    if (!g_SpatialSpace)
+        return Admission::Spatial;
+    if (!g_pGameLevel || !g_pGameLevel->bReady)
+        return Admission::Level;
+    if (!g_pGamePersistent)
+        return Admission::Persistent;
+    if (snapshot.frame != Device.dwFrame || source.frame.frame != snapshot.frame)
+        return Admission::Frame;
+    if (!source.frame.scene || !snapshot.session || !snapshot.epoch ||
+        source.frame.session != snapshot.session || source.frame.epoch != snapshot.epoch)
+        return Admission::Identity;
+    if (source.frame.domain != gameorder12::Domain::World)
+        return Admission::Domain;
+    if (!viewport.width || !viewport.height || !Device.dwWidth || !Device.dwHeight)
+        return Admission::Viewport;
+    if (ShouldSkipRender())
+        return Admission::SceneSkipped;
+    if (!viewport.Matches(Device.dwWidth, Device.dwHeight, Device.mFullTransform.m))
+        return Admission::Camera;
 
-    if (hud)
+    source.frame.viewProjection = viewport.worldViewProjection;
+    const bool disabled = ps_r2_ls_flags_ext.test(R2FLAGEXT_DISABLE_PARTICLES);
+    const bool drawParticles = captureParticles && !disabled;
+    if (std::exchange(m_bFirstFrameAfterReset, false))
+        return Admission::FirstFrameAfterReset;
+
+    if (drawParticles && hud)
     {
         hud->snapshot.session = snapshot.session;
         hud->snapshot.epoch = snapshot.epoch;
@@ -498,6 +514,8 @@ bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, gam
         view.identity = source.frame;
         view.identity.domain = gameorder12::Domain::Hud;
         std::memcpy(view.identity.viewProjection.data(), &Device.mFullTransform_hud2, sizeof(Fmatrix));
+        for (size_t index = 0; index < view.identity.viewProjection.size(); index += 4)
+            view.identity.viewProjection[index] *= viewport.horizontalScale;
         const auto& projection = Device.mProject_hud2;
         view.projectionDepth = {projection._33, projection._43, projection._34, projection._44};
     }
@@ -508,6 +526,37 @@ bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, gam
     calculate_bones_wait();
     if (update_sectors_awaiter.valid())
         update_sectors_awaiter.wait();
+
+    // HOM, portals, SSA, CPU skin/particle selection и raster используют общий clip-space.
+    // Адаптация действует только в синхронном owner-обходе. История и UI сохраняют свои матрицы.
+    struct SceneCamera
+    {
+        CFrustum& frustum;
+        CFrustum originalFrustum;
+        Fmatrix projection, full, inverse;
+
+        explicit SceneCamera(CFrustum& base, const gameparticle12::CaptureViewport& viewport)
+            : frustum(base), originalFrustum(base), projection(Device.mProject),
+              full(Device.mFullTransform), inverse(Device.mInvFullTransform)
+        {
+            if (viewport.horizontalScale == 1.0f)
+                return;
+            for (auto& row : Device.mProject.m)
+                row[0] *= viewport.horizontalScale;
+            std::memcpy(&Device.mFullTransform, viewport.worldViewProjection.data(), sizeof(Fmatrix));
+            Device.mInvFullTransform.invert_44(Device.mFullTransform);
+            frustum.CreateFromMatrix(Device.mFullTransform, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
+        }
+
+        ~SceneCamera()
+        {
+            Device.mProject = projection;
+            Device.mFullTransform = full;
+            Device.mInvFullTransform = inverse;
+            frustum = originalFrustum;
+        }
+    } camera(ViewBase, viewport);
+
     struct BorrowedSpatials
     {
         CRender& owner;
@@ -519,8 +568,9 @@ bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, gam
             owner.lstUpdateSector.clear();
         }
     } borrowed{*this};
-    CalculateViewThresholds(width, height);
-    calculate_particles_async(true);
+    CalculateViewThresholds(viewport.width, viewport.height);
+    if (drawParticles)
+        calculate_particles_async(true);
     calculate_bones_async(true);
     UpdateSectors();
 
@@ -538,8 +588,10 @@ bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, gam
     HOM.DispatchRender();
     main_pass_static(graph);
     main_pass_dynamic(graph, true);
+    if (!drawParticles)
+        return disabled ? Admission::Disabled : Admission::Ready;
     if (graph.malformedParticleGroup)
-        return false;
+        return Admission::MalformedGroup;
 
     struct BorrowedDraw
     {
@@ -553,6 +605,23 @@ bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, gam
     std::unordered_map<const SPass*, uint32_t> passes;
     std::unordered_map<const dxRender_Visual*, uint32_t> levelIds;
     uint64_t ordinal = 0;
+    struct Unmatched
+    {
+        const char* reason;
+        IRenderable* owner;
+        dxRender_Visual* visual;
+        const SPass* pass;
+        gameorder12::Phase phase;
+        uint8_t group, passIndex;
+        uint64_t ordinal;
+    };
+    std::optional<Unmatched> firstUnmatched;
+    const auto unmatched = [&](Unmatched entry, size_t count = 1)
+    {
+        source.unmatchedTransparency += count;
+        if (!firstUnmatched)
+            firstUnmatched = entry;
+    };
     const auto token = [](auto& table, auto* key)
     {
         if (table.size() >= UINT32_MAX)
@@ -589,9 +658,14 @@ bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, gam
         };
         if (visual->getType() != MT_PARTICLE_EFFECT)
         {
+            const auto reject = [&](const char* reason)
+            {
+                unmatched({reason, owner, visual, pass, phase, group, passIndex, drawOrdinal});
+            };
             if (phase == gameorder12::Phase::Opaque || passIndex || !pass->vs || !pass->ps)
             {
-                source.unmatchedTransparency = true;
+                reject(phase == gameorder12::Phase::Opaque ? "opaque_queue" :
+                    passIndex ? "extra_pass" : "missing_shader");
                 return;
             }
             const std::string_view vs = pass->vs->cName.c_str(), ps = pass->ps->cName.c_str();
@@ -602,16 +676,25 @@ bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, gam
             const char* texture = nullptr;
             gamepass12::State state;
             uint32_t blend = 0;
-            if ((!water && !glass) || !gamepass12::Read(*pass, "smp_base", false, state, texture) ||
-                !gameparticle12::ReadSelectedSoftBlend(state, blend) || blend != 1)
+            if (!water && !glass)
             {
-                source.unmatchedTransparency = true;
+                reject("shader_family");
+                return;
+            }
+            if (!gamepass12::Read(*pass, "smp_base", false, state, texture))
+            {
+                reject("base_binding_or_state");
+                return;
+            }
+            if (!gameparticle12::ReadSelectedSoftBlend(state, blend) || blend != 1)
+            {
+                reject("blend_contract");
                 return;
             }
             auto image = gameparticle12::ParticleTextureName(texture);
             if (image.empty())
             {
-                source.unmatchedTransparency = true;
+                reject("texture_name");
                 return;
             }
             auto order = makeOrder();
@@ -622,7 +705,7 @@ bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, gam
                 const auto dynamic = object ? CaptureDynamicSurface(*object, *visual, calcLOD(lodSsa)) : std::nullopt;
                 if (!dynamic)
                 {
-                    source.unmatchedTransparency = true;
+                    reject("dynamic_part_or_index_window");
                     return;
                 }
                 source.surfaces.push_back({order, surface, std::move(image), dynamic});
@@ -640,7 +723,7 @@ bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, gam
             const auto found = levelIds.find(visual);
             if (found == levelIds.end() || found->second == UINT32_MAX)
             {
-                source.unmatchedTransparency = true;
+                reject("static_visual_identity");
                 return;
             }
             order.levelVisualId = found->second;
@@ -695,7 +778,9 @@ bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, gam
                 if (!entry->first->state || !entry->first->state->state || !entry->first->state->state->HasNativeColorBlend())
                     continue;
                 if (!entry->second.trees->empty())
-                    source.unmatchedTransparency = true;
+                    unmatched({"static_tree_batch", nullptr, entry->second.trees->begin()->second.pVisual,
+                        entry->first, group ? gameorder12::Phase::ForwardStatic : gameorder12::Phase::Opaque,
+                        group, passIndex, 0}, entry->second.trees->size());
                 auto& items = *entry->second.items;
                 std::ranges::sort(items, [](const auto& a, const auto& b) { return a.ssa > b.ssa; });
                 for (const auto& item : items)
@@ -731,12 +816,40 @@ bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, gam
                 0, node->first, node->first);
         node = node->left;
     }
+    static uint64_t loggedEpoch = 0;
+    if (firstUnmatched && (loggedEpoch != snapshot.epoch || snapshot.frame % 120 == 0))
+    {
+        loggedEpoch = snapshot.epoch;
+        const auto& leaf = *firstUnmatched;
+        const auto* object = smart_cast<CObject*>(leaf.owner);
+        const auto* skin = smart_cast<CSkeletonX*>(leaf.visual);
+        constexpr const char* phases[] = {"opaque", "forward_static", "forward_dynamic", "forward_strict"};
+        const auto visualId = [&]
+        {
+            if (leaf.owner || !leaf.visual)
+                return UINT32_MAX;
+            const auto found = std::ranges::find(Visuals, leaf.visual);
+            return found == Visuals.end() ? UINT32_MAX : static_cast<uint32_t>(found - Visuals.begin());
+        }();
+        Msg("ph_dx12_particles: source=r4_submissions domain=world mixed_selected_reject=%s "
+            "frame=%llu session=%llu epoch=%llu scene=%llu unmatched=%llu phase=%s group=%u ordinal=%llu "
+            "object_id=%u object_generation=%llu level_visual=%u child=%u visual='%s' pass=%u vs='%s' ps='%s'",
+            leaf.reason, static_cast<unsigned long long>(snapshot.frame),
+            static_cast<unsigned long long>(snapshot.session), static_cast<unsigned long long>(snapshot.epoch),
+            static_cast<unsigned long long>(source.frame.scene), static_cast<unsigned long long>(source.unmatchedTransparency),
+            phases[static_cast<unsigned>(leaf.phase)], static_cast<unsigned>(leaf.group),
+            static_cast<unsigned long long>(leaf.ordinal), object ? static_cast<unsigned>(object->ID()) : UINT32_MAX,
+            object ? static_cast<unsigned long long>(object->Dx12Generation()) : 0ull, visualId,
+            skin ? static_cast<unsigned>(skin->OriginalChildIndex()) : UINT32_MAX,
+            leaf.visual ? leaf.visual->getDebugName().c_str() : "", static_cast<unsigned>(leaf.passIndex),
+            leaf.pass->vs ? leaf.pass->vs->cName.c_str() : "", leaf.pass->ps ? leaf.pass->ps->cName.c_str() : "");
+    }
     std::vector<PS::OwnerParticleDraw> draws;
     draws.reserve(leaves.size());
     for (const auto& leaf : leaves)
         draws.push_back({leaf.visual, leaf.texture, &leaf.value});
     PS::CaptureNativeParticleDraws(draws, snapshot, source, hud);
-    return true;
+    return Admission::Ready;
 }
 #endif
 

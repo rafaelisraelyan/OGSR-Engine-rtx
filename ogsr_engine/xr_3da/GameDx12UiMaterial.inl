@@ -25,6 +25,11 @@ inline bool TransformScopeUv(std::span<Vertex> vertices, float deviceAspect) noe
     return true;
 }
 
+inline bool IsVertexColorPass(std::string_view vs, std::string_view ps, Domain domain) noexcept
+{
+    return domain == Domain::Screen && vs == "hud_crosshair" && ps == "simple_color";
+}
+
 inline PassStatus ConvertScreenPass(std::string_view vs, std::string_view ps, const gamepass12::State& state,
     const char* texture, Pass& result, Domain domain) noexcept
 {
@@ -34,6 +39,8 @@ inline PassStatus ConvertScreenPass(std::string_view vs, std::string_view ps, co
         if (vs != "stub_default" || ps != "stub_default")
             return PassStatus::Shader;
     }
+    else if (IsVertexColorPass(vs, ps, domain))
+        pass.pixel = Pixel::VertexColor;
     else if (vs == "stub_notransform_t" && ps == "hud_font")
         pass.pixel = Pixel::Font;
     else if (vs == "stub_notransform_t" && ps == "font2")
@@ -50,7 +57,8 @@ inline PassStatus ConvertScreenPass(std::string_view vs, std::string_view ps, co
         pass.pixel = Pixel::Multiply4;
     else if (ps != "stub_default" || vs != "stub_notransform_t")
         return PassStatus::Shader;
-    if (!texture || !*texture)
+    const bool textured = pass.pixel != Pixel::VertexColor;
+    if (textured ? (!texture || !*texture) : texture != nullptr)
         return PassStatus::Binding;
     pass.texture = texture;
 
@@ -108,7 +116,7 @@ inline PassStatus ConvertScreenPass(std::string_view vs, std::string_view ps, co
         pass.dstAlpha = static_cast<D3D12_BLEND>(rt.DestBlendAlpha);
     }
     pass.colorMask = rt.RenderTargetWriteMask;
-    if (!gamepass12::ConvertSampler(state.sampler, pass.sampler))
+    if (textured && !gamepass12::ConvertSampler(state.sampler, pass.sampler))
         return PassStatus::Sampler;
     result = pass;
     return PassStatus::Ready;

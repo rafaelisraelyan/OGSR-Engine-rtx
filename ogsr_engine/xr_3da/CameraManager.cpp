@@ -9,6 +9,7 @@
 #include "Environment.h"
 #include "CameraBase.h"
 #include "CameraManager.h"
+#include "GameDx12Bridge.h"
 #include "Effector.h"
 #include "EffectorPP.h"
 
@@ -469,6 +470,8 @@ void CCameraManager::ApplyDevice(bool effectOnly)
     Device.fASPECT = m_cam_info.fAspect;
 
     Device.mProject.build_projection(deg2rad(Device.fFOV), m_cam_info.fAspect, m_cam_info.fNear, m_cam_info.fFar);
+    if (!effectOnly && Device.bNativeDx12Viewport)
+        GameDx12Bridge_OnLevelCameraApplied();
 
     if (IsMainMenuActive())
     {

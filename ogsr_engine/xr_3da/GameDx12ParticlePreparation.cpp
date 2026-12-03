@@ -21,6 +21,64 @@ namespace
 {
 using namespace gameparticle12;
 
+void LogAdmission(Admission result, const CaptureViewport& viewport,
+    const Snapshot& snapshot, const WorldSubmissions& source, const HudCapture& hud)
+{
+    struct SessionLog
+    {
+        uint64_t session = 0, epoch = 0, lastReportFrame = 0;
+        uint32_t lastWidth = 0, lastHeight = 0, lastSourceWidth = 0, lastSourceHeight = 0;
+        Admission last = Admission::Count;
+        std::array<uint64_t, static_cast<size_t>(Admission::Count)> counts{};
+    };
+    static SessionLog log;
+    if (log.session != snapshot.session || log.epoch != snapshot.epoch)
+        log = {.session = snapshot.session, .epoch = snapshot.epoch};
+
+    const bool changed = result != log.last || viewport.width != log.lastWidth ||
+        viewport.height != log.lastHeight || Device.dwWidth != log.lastSourceWidth || Device.dwHeight != log.lastSourceHeight;
+    const auto index = static_cast<size_t>(result);
+    const uint64_t count = ++log.counts[index];
+    if (count != 1 && (snapshot.frame - log.lastReportFrame < 120 || (!changed && snapshot.frame % 600 != 0)))
+        return;
+
+    constexpr std::array names{
+        "ready", "empty", "particles_disabled", "first_frame_after_reset", "renderer_or_thread", "spatial",
+        "level", "persistent", "frame", "session_epoch_scene", "domain", "dimensions", "should_skip_render",
+        "camera_mismatch", "malformed_particle_group", "selected_emitter_mismatch"
+    };
+    static_assert(names.size() == static_cast<size_t>(Admission::Count));
+    const auto hash = [](const void* input)
+    {
+        uint64_t value = 14695981039346656037ull;
+        for (const auto byte : std::span(static_cast<const uint8_t*>(input), sizeof(Fmatrix)))
+            value = (value ^ byte) * 1099511628211ull;
+        return static_cast<unsigned long long>(value);
+    };
+    log.last = result;
+    log.lastReportFrame = snapshot.frame;
+    log.lastWidth = viewport.width;
+    log.lastHeight = viewport.height;
+    log.lastSourceWidth = Device.dwWidth;
+    log.lastSourceHeight = Device.dwHeight;
+    Msg("ph_dx12_particles: source=r4_submissions admission=%s total=%llu "
+        "frame=%llu device_frame=%u session=%llu epoch=%llu scene=%llu domain=%u "
+        "capture=%ux%u record=%ux%u device=%ux%u scale_x=%.9g "
+        "view_hash=%016llX projection_hash=%016llX r4_vp_hash=%016llX native_vp_hash=%016llX "
+        "menu=%d paused=%d precache=%u selected=%zu emitters=%zu hud_selected=%zu hud_emitters=%zu "
+        "empty=%u unsupported=%u invalid=%u mixed_unmatched=%llu",
+        names[index], static_cast<unsigned long long>(count), static_cast<unsigned long long>(snapshot.frame),
+        Device.dwFrame, static_cast<unsigned long long>(snapshot.session), static_cast<unsigned long long>(snapshot.epoch),
+        static_cast<unsigned long long>(source.frame.scene), static_cast<unsigned>(source.frame.domain),
+        viewport.width, viewport.height, viewport.width, viewport.height, Device.dwWidth, Device.dwHeight,
+        viewport.horizontalScale, hash(&Device.mView), hash(&Device.mProject),
+        hash(&Device.mFullTransform), hash(viewport.worldViewProjection.data()),
+        IsMainMenuActive(), Device.Paused() != FALSE, Device.dwPrecacheFrame, source.particles.size(),
+        snapshot.emitters.size(), hud.submitted.particles.size(), hud.snapshot.emitters.size(),
+        snapshot.counts.empty, snapshot.counts.unsupported, snapshot.counts.invalid,
+        static_cast<unsigned long long>(source.unmatchedTransparency));
+}
+
 const char* PrepareGeometry(const Snapshot& source, bool parallel, bool verify,
     Prepared& prepared, GameDx12GRRangeStats12& gr, std::string& detail)
 {
@@ -121,9 +179,10 @@ std::optional<HudRenderInput> PrepareHud(HudCapture& capture, const gameorder12:
 }
 
 std::optional<gameparticle12::RenderInput> CaptureNativeParticles(uint64_t session, uint64_t epoch,
-    uint64_t frame, uint64_t sceneGeneration, bool render, bool diagnostics, uint32_t width, uint32_t height)
+    uint64_t frame, uint64_t sceneGeneration, bool render, bool diagnostics, bool captureWorld,
+    const gameparticle12::CaptureViewport& viewport)
 {
-    if (!g_pGamePersistent || (!render && !diagnostics))
+    if (!render && !diagnostics && !captureWorld)
         return std::nullopt;
     try
     {
@@ -138,20 +197,32 @@ std::optional<gameparticle12::RenderInput> CaptureNativeParticles(uint64_t sessi
         std::optional<WorldSubmissions> captured;
         HudCapture hudCapture;
         auto* hud = submitted && gamehud12::Enabled() ? &hudCapture : nullptr;
-        if (submitted)
+        if (submitted || captureWorld)
         {
             captured.emplace().frame = {session, epoch, frame, sceneGeneration};
-            if (!GameDx12CaptureR4ParticleSubmissions(snapshot, *captured, hud, width, height) ||
-                captured->particles.size() != snapshot.emitters.size())
+            auto result = GameDx12CaptureR4ParticleSubmissions(snapshot, *captured, hud, viewport, submitted);
+            if (submitted && result == Admission::Ready)
             {
-                Msg("ph_dx12_particles: state=rejected source=r4_submissions reason=admission");
-                return std::nullopt;
+                if (captured->particles.size() != snapshot.emitters.size())
+                    result = Admission::SelectedCount;
+                else if (snapshot.emitters.empty() && hudCapture.snapshot.emitters.empty())
+                    result = Admission::Empty;
             }
-            if (diagnostics)
-                CaptureNativeParticles(session, epoch, frame, sceneGeneration, false, true, width, height);
+            LogAdmission(result, viewport, snapshot, *captured, hudCapture);
+            if (!submitted)
+                captured.reset();
+            else if (result != Admission::Ready && result != Admission::Empty &&
+                result != Admission::Disabled && result != Admission::FirstFrameAfterReset)
+                return std::nullopt;
+            if (submitted && diagnostics)
+                CaptureNativeParticles(session, epoch, frame, sceneGeneration, false, true, false, viewport);
         }
-        else
+        if (!render && !diagnostics)
+            return std::nullopt;
+        if (!submitted)
         {
+            if (!g_pGamePersistent)
+                return std::nullopt;
             std::vector<IRenderVisual*> roots;
             if (!render)
                 roots.reserve((std::min)(static_cast<size_t>(DiagnosticMaxVisuals), g_pGamePersistent->ps_active.size()));

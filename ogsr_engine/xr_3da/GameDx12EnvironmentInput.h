@@ -26,6 +26,7 @@ struct MixedInputs
 {
     gamelight12::Vec3 ambient;
     gamelight12::Vec3 sky;
+    gamelight12::FrameSnapshot::Fog fog;
     std::optional<HemiInput> hemi;
     gamesolar12::EnvironmentLight sun;
     envsun::ClockSample clock;
@@ -84,6 +85,15 @@ FrameInput Capture(const Environment* environment, FrameIdentity identity, float
     {
         return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
     };
+    const auto fogColor = color(descriptor->fog_color);
+    const float fogRange = descriptor->fog_far - descriptor->fog_near;
+    if (finite(fogColor) && std::isfinite(descriptor->fog_near) && std::isfinite(fogRange) && fogRange > 0.0f)
+    {
+        const float inverseRange = 1.0f / fogRange;
+        if (std::isfinite(inverseRange))
+            mixed.fog = {fogColor, descriptor->fog_near, inverseRange};
+    }
+
     const auto authoredAmbient = color(descriptor->ambient);
     if (!lighting || !finite(authoredAmbient) || !std::isfinite(ambientScale))
         return snapshot;

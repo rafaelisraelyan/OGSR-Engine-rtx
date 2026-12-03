@@ -109,7 +109,9 @@ struct SceneFrameConstants
     float clusterDepth[4]; // near, far, масштаб log2, резерв.
     uint32_t localFilterRadius;
     float pointFaceBlendStart;
-    uint32_t shadowFilterPadding[2];
+    float fogNear;
+    float fogInverseRange;
+    DirectX::XMFLOAT4 fogColor;
 };
 static_assert(sizeof(LocalLightGpu) == 64);
 static_assert(offsetof(LocalLightGpu, positionInverseRangeSquared) == 0);
@@ -124,7 +126,9 @@ static_assert(offsetof(SceneFrameConstants, diagnosticLight) == 512);
 static_assert(offsetof(SceneFrameConstants, clusterTiles) == 688);
 static_assert(offsetof(SceneFrameConstants, localFilterRadius) == 736);
 static_assert(offsetof(SceneFrameConstants, pointFaceBlendStart) == 740);
-static_assert(sizeof(SceneFrameConstants) == 752);
+static_assert(offsetof(SceneFrameConstants, fogNear) == 744);
+static_assert(offsetof(SceneFrameConstants, fogColor) == 752);
+static_assert(sizeof(SceneFrameConstants) == 768);
 static_assert(offsetof(SceneFrameConstants, diagnosticOrigin) ==
     offsetof(SceneFrameConstants, diagnosticLight) + 16);
 static_assert(offsetof(SceneFrameConstants, legacyWaterSsr) ==
@@ -680,6 +684,9 @@ cbuffer FrameCB : register(b0)
     float4 ClusterDepth;
     uint LocalFilterRadius;
     float PointFaceBlendStart;
+    float FogNear;
+    float FogInverseRange;
+    float4 FogColor;
 };
 
 // CPU uploads transposed matrices: each consecutive float4 is one
@@ -947,7 +954,7 @@ cbuffer DrawCB : register(b3)
     uint MatrixBase;
     float3 HemiPos;
     float3 HemiNeg;
-    uint HemiValid;
+    uint HemiMode;
 };
 
 cbuffer AuxGeometryCB : register(b4)
@@ -1027,12 +1034,13 @@ VSOutput main(float3 position : POSITION, float3 normal : NORMAL, float2 uv : TE
     {
         output.hemi = Transforms[MatrixBase + instance].row3.w;
     }
-    else if (HemiValid != 0)
+    else if (HemiMode != 0)
     {
-        const float3 n = output.normal;
-        const float3 nSq = n * n;
+        // deffer_model_flat/bump берут нормаль после skinning до нормализации.
+        const bool r4HudHemi = HemiMode == 3u; // gamelight12::kR4HudHemi.
+        const float3 n = r4HudHemi ? worldNormal : output.normal;
         const float3 hc = lerp(HemiNeg, HemiPos, step(0.0f, n));
-        output.hemi = dot(nSq, hc);
+        output.hemi = r4HudHemi ? saturate(dot(abs(n), hc)) : dot(n * n, hc);
     }
     else
     {
@@ -1772,6 +1780,11 @@ void ApplyAlphaTest(float alpha)
         clip(alpha - AlphaThreshold);
 }
 
+float DistanceFog(float3 world)
+{
+    return saturate((length(world - CameraPosition.xyz) - FogNear) * FogInverseRange);
+}
+
 float3 ToDisplay(float3 color)
 {
     color = saturate(color);
@@ -2014,7 +2027,8 @@ float4 main(PSInput input, bool frontFace : SV_IsFrontFace) : SV_Target
     // меняет непрозрачность базового слоя, оставляя геометрию за водой видимой.
     if ((TextureMode & 64) != 0)
         alpha = lerp(0.25f, 0.60f, alpha);
-    return float4(ToDisplay(linearColor), alpha);
+    const float fog = ViewMode == 0 ? DistanceFog(input.world) : 0.0f;
+    return float4(ToDisplay(lerp(linearColor, FogColor.rgb, fog)), alpha);
 }
 
 void shadowMain(ShadowInterpolants input)
@@ -3450,8 +3464,9 @@ bool GameDx12StaticScene12::CreateTextures(
         cpu.ptr += m_textureDescriptorSize;
         const auto& source = textures[index];
         device->CreateShaderResourceView(nullptr, &nullSrv, cpu);
-        m_textureKeys.emplace(source.name, static_cast<uint32_t>(baseIndex + index));
         const auto& dds = source.dds;
+        const bool cube = dds.arraySize == 6;
+        m_textureKeys.emplace(source.name, static_cast<uint32_t>(baseIndex + index));
         if (dds.data.empty() || dds.mipCount == 0)
         {
             ++failed;
@@ -3466,7 +3481,7 @@ bool GameDx12StaticScene12::CreateTextures(
             continue;
         }
         const auto total = layout.bytes;
-        const auto srvFormat = source.name == gamewater12::WaterNormal ? dds.format : layout.srgb;
+        const auto srvFormat = cube || source.name == gamewater12::WaterNormal ? dds.format : layout.srgb;
         if (total > kStagingBytes || total > budget - textureBytes)
         {
             ++failed;
@@ -3496,10 +3511,15 @@ bool GameDx12StaticScene12::CreateTextures(
         cursor += (total + D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1) /
                   D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT *
                   D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
-        const auto srv = gametexture12::Srv(srvFormat, dds.mipCount);
+        auto srv = gametexture12::Srv(srvFormat, dds.mipCount);
+        if (cube)
+        {
+            srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+            srv.TextureCube = {0, dds.mipCount, 0.0f};
+        }
         device->CreateShaderResourceView(texture.image.Get(), &srv, cpu);
         texture.srvFormat = srvFormat;
-        if (gamehud12::Enabled() && dds.format != layout.srgb)
+        if (!cube && gamehud12::Enabled() && dds.format != layout.srgb)
         {
             texture.hudRawDescriptor = HudSelflightRawFirst() + static_cast<uint32_t>(baseIndex + index);
             texture.hudRawFormat = dds.format;
@@ -3951,6 +3971,75 @@ bool GameDx12StaticScene12::Load(
     }
 }
 
+bool GameDx12StaticScene12::PrepareLegacySky(const GameDx12StaticSceneOwner12& owner,
+    const std::array<const char*, 2>& source, uint64_t frame, gamesky12::Frame& sky, std::string& reason)
+{
+    if (!m_loaded || !m_uploadConfirmed || m_gpuUnknown)
+        return Fail(reason, "scene is unavailable for sky registration");
+
+    std::array<std::string, 2> keys;
+    std::vector<std::string> pending;
+    const auto find = [&](const std::string& key)
+    {
+        const auto found = m_textureKeys.find(key);
+        if (found != m_textureKeys.end() && found->second < m_textures.size() &&
+            m_textures[found->second].image)
+            return found->second + 1;
+        return kNullDescriptor;
+    };
+    for (size_t slot = 0; slot < source.size(); ++slot)
+    {
+        if (!source[slot] || !*source[slot])
+            return true;
+        keys[slot] = std::string("@cube:") + source[slot];
+        const auto& key = keys[slot];
+        sky.descriptors[slot] = find(key);
+        if (sky.descriptors[slot] || m_textureKeys.contains(key) ||
+            (m_legacySkyRetry.contains(key) && frame < m_legacySkyRetry.at(key)) ||
+            std::find(pending.begin(), pending.end(), source[slot]) != pending.end())
+            continue;
+        pending.emplace_back(source[slot]);
+    }
+    if (pending.empty())
+        return true;
+    if (pending.size() > kMaxTextures - m_textures.size() || m_auxResources.textureBytes >= kMaxAuxTextureBytes)
+        return true;
+
+    std::vector<GameDx12SceneTexture12> textures;
+    GameDx12TextureReadStats12 stats;
+    GameDx12J2ABatch_ReadTextureNames(pending, textures, stats,
+        kMaxAuxTextureBytes - m_auxResources.textureBytes, true);
+    for (const auto& name : pending)
+        m_legacySkyRetry[std::string("@cube:") + name] = frame + 120;
+    std::erase_if(textures, [](const auto& texture) { return texture.dds.data.empty(); });
+    if (textures.empty())
+        return true;
+    for (auto& texture : textures)
+        texture.name.insert(0, "@cube:");
+
+    // Confirm upload on the existing scene queue before publishing an SRV to this frame.
+    if (FAILED(owner.allocator->Reset()) || FAILED(owner.list->Reset(owner.allocator, nullptr)))
+        return Fail(reason, "sky texture list reset failed");
+    bool uploaded = false;
+    try
+    {
+        uploaded = CreateTextures(owner, textures, true, reason);
+    }
+    catch (...)
+    {
+        if (!m_gpuUnknown)
+            (void)owner.list->Close();
+        throw;
+    }
+    if (!m_gpuUnknown && FAILED(owner.list->Close()) && uploaded)
+        return Fail(reason, "sky texture list close failed");
+    if (!uploaded)
+        return false;
+    for (size_t slot = 0; slot < keys.size(); ++slot)
+        sky.descriptors[slot] = find(keys[slot]);
+    return true;
+}
+
 bool GameDx12StaticScene12::RegisterMeshes(
     const GameDx12StaticSceneOwner12& owner,
     std::span<const gameaux12::Mesh* const> sources,
@@ -4229,7 +4318,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     const SceneFrameView& scene,
     FrameStats12& stats, AuxStats& auxStats, std::string& reason)
 {
-    const auto& [logicalViewProjection, cameraPosition, extras, sun, lighting, water, particles, hudEmissive] = scene;
+    const auto& [logicalViewProjection, cameraPosition, extras, sun, lighting, water, particles, hudEmissive, sky] = scene;
     auto* list = recording.list;
     const uint32_t frameSlot = recording.slot;
     stats = FrameStats12{};
@@ -4311,6 +4400,12 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         lighting.diagnosticOrigin.z, 0.0f};
     constants.viewProjection = Transpose(logicalViewProjection);
     constants.cameraPosition = {cameraPosition[0], cameraPosition[1], cameraPosition[2], 1.0f};
+    if (lighting.levelSession == LevelSession() && lighting.levelEpoch == LevelEpoch())
+    {
+        constants.fogNear = lighting.fog.nearDistance;
+        constants.fogInverseRange = lighting.fog.inverseRange;
+        constants.fogColor = {lighting.fog.color.x, lighting.fog.color.y, lighting.fog.color.z, 0.0f};
+    }
     if (lighting.enabled && lighting.levelSession == LevelSession() && lighting.levelEpoch == LevelEpoch())
     {
         constants.lightingFlags[0] = 1u;
@@ -5843,6 +5938,14 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         }
     }
     recording.StampSceneStart();
+    if (sky && viewMode == 0 && recording.device)
+    {
+        const HRESULT result = m_legacySky.Record(*recording.device, *list, *textureHeap, m_textureDescriptorSize,
+            logicalViewProjection, cameraPosition, *sky, lighting.frame);
+        if (FAILED(result))
+            Msg("ph_dx12_sky: state=rejected reason=pipeline frame=%llu hr=0x%08X",
+                static_cast<unsigned long long>(lighting.frame), static_cast<unsigned>(result));
+    }
     bindColorFrame(list);
     const uint32_t solarPixel[] = {
         solarOptions.x == UINT32_MAX ? recording.width / 2 : solarOptions.x,
@@ -6076,9 +6179,11 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             std::ranges::any_of(particles->submitted->surfaces, [](const auto& surface) { return surface.dynamic.has_value(); })))
     {
         const auto& selected = *particles->submitted;
-        bool supported = !selected.unmatchedTransparency;
+        const char* joinRejection = selected.unmatchedTransparency ? "unsupported_selected_pass" : nullptr;
+        size_t rejectedDeferred = SIZE_MAX;
+        uint32_t rejectedEmitter = UINT32_MAX;
         std::vector<gameorder12::NativeSurface> native;
-        for (size_t i = 0; supported && i < deferred.size(); ++i)
+        for (size_t i = 0; !joinRejection && i < deferred.size(); ++i)
         {
             const auto& entry = deferred[i];
             if (entry.surface != SurfaceMode::Translucent)
@@ -6088,7 +6193,8 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 (dynamic ? (!entry.mesh || !entry.object || entry.mesh->childOrdinal == UINT32_MAX ||
                     !entry.mesh->vb.StrideInBytes) : entry.draw->layout == 3))
             {
-                supported = false;
+                joinRejection = "native_material_or_layout";
+                rejectedDeferred = i;
                 break;
             }
             const auto kind = entry.transparency == gameaux12::TransparentMaterial::Water ?
@@ -6107,7 +6213,8 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 });
             if (match == selected.surfaces.end())
             {
-                supported = false;
+                joinRejection = "native_to_selected_identity";
+                rejectedDeferred = i;
                 break;
             }
             const auto texture = m_textureKeys.find(match->image);
@@ -6115,7 +6222,8 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             if (texture == m_textureKeys.end() || texture->second >= m_textures.size() ||
                 descriptor != texture->second + 1)
             {
-                supported = false;
+                joinRejection = "native_texture_descriptor";
+                rejectedDeferred = i;
                 break;
             }
             auto& surface = native.emplace_back(dynamic ? UINT32_MAX : entry.draw->visualId, kind, texture->first, i);
@@ -6133,12 +6241,13 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         }
         std::vector<gameorder12::ParticleRange> ranges;
         const auto& batches = particleFrame.plan.batches;
-        for (size_t i = 0; supported && i < batches.size();)
+        for (size_t i = 0; !joinRejection && i < batches.size();)
         {
             const auto emitter = batches[i].emitter;
             if (emitter >= selected.particles.size())
             {
-                supported = false;
+                joinRejection = "selected_emitter_index";
+                rejectedEmitter = emitter;
                 break;
             }
             size_t end = i + 1;
@@ -6147,7 +6256,28 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             ranges.push_back({selected.particles[emitter].order, i, end - i});
             i = end;
         }
-        hasVerifiedOrder = supported && gameorder12::Build(selected.surfaces, native, ranges, mixedOrder);
+        hasVerifiedOrder = !joinRejection && gameorder12::Build(selected.surfaces, native, ranges, mixedOrder, &joinRejection);
+        static uint64_t reportedOrderEpoch = 0;
+        if (!hasVerifiedOrder && (reportedOrderEpoch != lighting.levelEpoch || lighting.frame % 120 == 0))
+        {
+            reportedOrderEpoch = lighting.levelEpoch;
+            const auto* entry = rejectedDeferred != SIZE_MAX ? &deferred[rejectedDeferred] : nullptr;
+            const auto nativeCount = std::ranges::count_if(deferred, [](const auto& candidate)
+                { return candidate.surface == SurfaceMode::Translucent; });
+            Msg("ph_dx12_particles: capture=ready draw=unavailable reason=mixed_transparency_order batches=%zu "
+                "domain=world join_reject=%s frame=%llu session=%llu epoch=%llu scene=%llu "
+                "r4_unmatched=%llu selected_surfaces=%zu native_surfaces=%zu joined_surfaces=%zu "
+                "selected_emitters=%zu rejected_emitter=%u object_id=%u object_generation=%llu level_visual=%u child=%u",
+                batches.size(), joinRejection, static_cast<unsigned long long>(lighting.frame),
+                static_cast<unsigned long long>(lighting.levelSession), static_cast<unsigned long long>(lighting.levelEpoch),
+                static_cast<unsigned long long>(selected.frame.scene), static_cast<unsigned long long>(selected.unmatchedTransparency),
+                selected.surfaces.size(), static_cast<size_t>(nativeCount), native.size(),
+                selected.particles.size(), rejectedEmitter,
+                entry && entry->object ? static_cast<unsigned>(entry->object->id) : UINT32_MAX,
+                entry && entry->object ? static_cast<unsigned long long>(entry->object->generation) : 0ull,
+                entry && entry->draw ? entry->draw->visualId : UINT32_MAX,
+                entry && entry->mesh ? entry->mesh->childOrdinal : UINT32_MAX);
+        }
     }
     D3D12_GPU_DESCRIPTOR_HANDLE waterViews{};
     const auto beginWater = [&]()
@@ -6304,9 +6434,6 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     {
         if (!worldSoft && !particleFrame.plan.batches.empty())
             recordTransparentParticles(0, SIZE_MAX, true, false);
-        else if (!hasVerifiedOrder && !particleFrame.plan.batches.empty() && particleFrame.plan.frame % 120 == 0)
-            Msg("ph_dx12_particles: capture=ready draw=unavailable reason=mixed_transparency_order batches=%zu",
-                particleFrame.plan.batches.size());
         uint32_t eligible = 0;
         for (const auto& batch : particleFrame.plan.batches)
             eligible += batch.indexCount / 6;
@@ -6345,6 +6472,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         auto hudConstants = constants;
         hudConstants.viewProjection = Transpose(extras.hudViewProjection);
         hudConstants.clusterGrid[2] = 0;
+        hudConstants.fogInverseRange = 0.0f;
         hudConstants.diagnosticLight[0] = 0;
         bool contactReady = m_hudContactPrepass && m_hudContactShaded && hudConstants.lightingFlags[0] != 0;
         if (contactReady)
@@ -6517,6 +6645,8 @@ void GameDx12StaticScene12::OnDeviceReset(uint64_t nextEpoch)
 
 void GameDx12StaticScene12::ReleaseGpu()
 {
+    m_legacySky.Reset();
+    m_legacySkyRetry.clear();
     m_particleRenderer.Reset();
     m_particleTransfers = {};
     m_particleResidentBytes = 0;
@@ -6585,6 +6715,7 @@ void GameDx12StaticScene12::ReleaseGpu()
 
 void GameDx12StaticScene12::QuarantineGpu() noexcept
 {
+    m_legacySky.Quarantine();
     m_particleRenderer.Quarantine();
     m_particleTransfers = {};
     m_quarantined = true;

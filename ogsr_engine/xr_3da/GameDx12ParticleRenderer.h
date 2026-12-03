@@ -77,7 +77,7 @@ struct WorldSubmissions
     gameorder12::Frame frame;
     std::vector<SelectedDraw> particles;
     std::vector<gameorder12::SelectedSurface> surfaces;
-    bool unmatchedTransparency = false;
+    uint64_t unmatchedTransparency = 0;
 };
 
 struct HudSubmissions

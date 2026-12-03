@@ -226,6 +226,8 @@ void CheckEnvironmentInput()
     {
         Vec3 ambient{0.25f, 0, 0.5f};
         Vec3 sky_color{0.125f, 0.25f, 0.5f};
+        Vec3 fog_color{0.25f, 0.375f, 0.5f};
+        float fog_near = 64.0f, fog_far = 192.0f;
         Vec3 hemi_color_unmodded{0.25f, 0.75f, 0.5f};
         Vec3 sun_dir{3, -4, 0};
         Vec3 sun_color{0.25f, 0.75f, 1.5f};
@@ -264,6 +266,8 @@ void CheckEnvironmentInput()
         !snapshot.Resolve({31, 7, 3, 51}) && !snapshot.Resolve({31, 7, 2, 52}), "stale environment identity");
 
     descriptor.sky_color = {};
+    descriptor.fog_color = {};
+    descriptor.fog_far = descriptor.fog_near;
     descriptor.sun_color = {};
     descriptor.sun_dir = {};
     owner.clock.weatherDirectionOverride = false;
@@ -282,12 +286,16 @@ void CheckEnvironmentInput()
         mixed->wetness == 0.25f && std::string_view(snapshot.weatherName.data()) == "test_weather",
         "owned water and weather fields survive changes in the owner");
 
+    Check(Distance(mixed->fog.color, {0.25f, 0.375f, 0.5f}) == 0 &&
+        mixed->fog.nearDistance == 64.0f && mixed->fog.inverseRange == 1.0f / 128.0f,
+        "fog color and range share the authoritative weather sample");
     owner.USED_COP_WEATHER = false;
     owner.sun_hp[12] = {30, -40};
     const auto next = gameenv12::Capture(&owner, identity, 9.0f, true, 2.0f, false, readHemi);
     const auto* fallback = next.Resolve(identity);
     Check(fallback && fallback->hemi && Distance(fallback->hemi->tint, descriptor.sky_color) == 0 &&
         fallback->hourlySun[12].x == 30 && fallback->hourlySun[12].y == -40, "hourly keys and legacy sky tint");
+    Check(fallback->fog.inverseRange == 0.0f, "degenerate fog range leaves the scene unattenuated");
 
     descriptor.ambient.x = std::numeric_limits<float>::quiet_NaN();
     const auto invalid = gameenv12::Capture(&owner, identity, 9.0f, true, 2.0f, false, readHemi);

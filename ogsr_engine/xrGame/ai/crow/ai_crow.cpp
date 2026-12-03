@@ -317,8 +317,25 @@ void CAI_Crow::renderable_Render(u32 context_id, IRenderable* root)
     {
         // CAI_Crow::renderable_Render вызывается только для ВИДИМЫХ В ЭТОМ КАДРЕ объектов --#SM+#--
         // из-за этого вороны, видимые в мире, но не видимые в зуме, замедляются - fDeltaTime для кадров линзы не учитывается
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+        const u32 previousWorkload = o_workload_frame;
+#endif
         UpdateWorkload(Device.fTimeDelta * (Device.dwFrame - o_workload_frame));
         o_workload_rframe = Device.dwFrame;
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+        if (Device.bNativeDx12Viewport && (Device.dwFrame == 1 || Device.dwFrame % 120 == 0))
+        {
+            const char* sceneLog = std::getenv("OGSR_DX12_GAME_SCENE_LOG");
+            if (sceneLog && std::strcmp(sceneLog, "1") == 0)
+            {
+                const u32 workload = o_workload_frame.load();
+                Msg("ph_dx12_world_crow: frame=%u id=%u generation=%llu previous_workload=%u workload=%u "
+                    "render_frame=%u state=%s", Device.dwFrame, ID(), static_cast<unsigned long long>(Dx12Generation()),
+                    previousWorkload, workload, o_workload_rframe.load(),
+                    previousWorkload == workload ? "already_updated" : "updated");
+            }
+        }
+#endif
     }
 
     inherited::renderable_Render(context_id, root);

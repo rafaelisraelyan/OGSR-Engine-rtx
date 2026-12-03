@@ -372,6 +372,7 @@
     <ClInclude Include="GameDx12AuxGeometry.h" />
     <ClInclude Include="GameDx12AnimatedBounds.h" />
     <ClInclude Include="GameDx12Lighting.h" />
+    <ClInclude Include="GameDx12LegacySky.h" />
     <ClInclude Include="GameDx12Water.h" />
     <ClInclude Include="GameDx12WaterHlsl.h" />
     <ClInclude Include="GameDx12WaterRecording.h" />

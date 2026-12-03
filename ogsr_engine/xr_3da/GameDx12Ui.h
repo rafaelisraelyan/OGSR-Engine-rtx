@@ -21,7 +21,7 @@ namespace xrvideo { struct CpuFrame; }
 namespace gameui12
 {
 // Значения получены из активного элемента R4, включая Lua override.
-enum class Pixel : uint8_t { Modulate, Font, InvertedAlpha, Multiply2, Multiply4, MaskAlpha, Movie, Scope };
+enum class Pixel : uint8_t { Modulate, Font, InvertedAlpha, Multiply2, Multiply4, MaskAlpha, Movie, Scope, VertexColor };
 struct Pass
 {
     const char* texture = nullptr;
@@ -76,13 +76,14 @@ private:
     {
         gamepass12::Sampler sampler;
         bool item;
+        bool textured;
         Microsoft::WRL::ComPtr<ID3D12RootSignature> signature;
         std::vector<Pipeline> pipelines;
     };
     HRESULT Initialize(bool item);
-    Root* RootFor(ID3D12Device& device, const gamepass12::Sampler& sampler, bool item);
+    Root* RootFor(ID3D12Device& device, const gamepass12::Sampler& sampler, bool item, bool textured);
     ID3D12PipelineState* PipelineFor(ID3D12Device& device, Root& root, Primitive primitive, Cull cull, const Pass& pass);
-    Microsoft::WRL::ComPtr<ID3DBlob> m_vs, m_itemVs, m_ps;
+    Microsoft::WRL::ComPtr<ID3DBlob> m_vs, m_itemVs, m_ps, m_vertexColorPs;
     std::vector<Root> m_roots;
     std::array<game_shadow12::FrameStructuredUpload, GameDx12NativeFrame12::kFrameCount> m_slots;
     std::array<game_shadow12::FrameStructuredUpload, GameDx12NativeFrame12::kFrameCount> m_itemSlots;

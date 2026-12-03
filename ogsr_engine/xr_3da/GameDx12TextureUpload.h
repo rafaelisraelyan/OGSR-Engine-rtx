@@ -25,18 +25,19 @@ inline bool Layout(ID3D12Device& device, const XrayTextureData12& dds, UploadLay
     plan.image.Width = dds.width;
     plan.image.Height = dds.height;
     plan.image.MipLevels = static_cast<UINT16>(dds.mipCount);
-    plan.image.DepthOrArraySize = 1;
+    plan.image.DepthOrArraySize = static_cast<UINT16>(dds.arraySize);
     plan.image.SampleDesc.Count = 1;
     plan.image.Format = dds.format;
     plan.srgb = dds.format;
-    plan.mips.resize(dds.mipCount);
-    plan.rows.resize(dds.mipCount);
-    std::vector<UINT64> rowBytes(dds.mipCount);
-    device.GetCopyableFootprints(&plan.image, 0, dds.mipCount, 0,
+    const auto subresources = static_cast<UINT>(dds.mips.size());
+    plan.mips.resize(subresources);
+    plan.rows.resize(subresources);
+    std::vector<UINT64> rowBytes(subresources);
+    device.GetCopyableFootprints(&plan.image, 0, subresources, 0,
         plan.mips.data(), plan.rows.data(), rowBytes.data(), &plan.bytes);
     if (plan.bytes == UINT64_MAX || plan.bytes > (std::numeric_limits<size_t>::max)() ||
         !ValidateXrayTextureCopy(dds, plan.mips.data(), plan.rows.data(), rowBytes.data(),
-            dds.mipCount, plan.bytes, nullptr))
+            subresources, plan.bytes, nullptr))
         return false;
     switch (dds.format)
     {
@@ -79,7 +80,7 @@ inline bool RecordUpload(ID3D12GraphicsCommandList& list, ID3D12Resource& image,
     if (!mapped || base % D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT != 0 ||
         base > capacity || layout.bytes > capacity - base)
         return false;
-    for (uint32_t mip = 0; mip < dds.mipCount; ++mip)
+    for (uint32_t mip = 0; mip < dds.mips.size(); ++mip)
     {
         const auto& source = dds.mips[mip];
         D3D12_TEXTURE_COPY_LOCATION from{};

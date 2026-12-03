@@ -7,6 +7,7 @@
 #include "GameDx12AuxGeometry.h"
 #include "GameDx12J2ABatch.h"
 #include "GameDx12Lighting.h"
+#include "GameDx12LegacySky.h"
 #include "GameDx12LocalShadowAllocator.h"
 #include "GameDx12NativeFrame.h"
 #include "GameDx12ScreenSequence.h"
@@ -275,12 +276,16 @@ public:
         const gamewater12::Frame& water;
         const gameparticle12::RenderInput* particles = nullptr;
         const gamehud12::EmissiveFrame* hudEmissive = nullptr;
+        const gamesky12::Frame* sky = nullptr;
     };
 
     game_shadow12::ShadowDescriptors* ShadowPageDescriptors() const noexcept
     {
         return m_shadowDescriptors.get();
     }
+
+    bool PrepareLegacySky(const GameDx12StaticSceneOwner12& owner, const std::array<const char*, 2>& source,
+                          uint64_t frame, gamesky12::Frame& sky, std::string& reason);
 
     bool RegisterMeshes(const GameDx12StaticSceneOwner12& owner,
                         std::span<const gameaux12::Mesh* const> sources,
@@ -442,6 +447,8 @@ private:
     void CompleteParticleUploads(GameDx12NativeFrame12::ParticleUploadOutcome outcome) noexcept;
     gameparticle12::TextureBinding ParticleTextureBinding(uint32_t descriptor) const noexcept;
     gameparticle12::LiveTextureBindings LiveParticleTextures() const noexcept;
+    gamesky12::Renderer m_legacySky;
+    std::unordered_map<std::string, uint64_t> m_legacySkyRetry;
     gameparticle12::Renderer m_particleRenderer;
     std::array<ParticleTransfer, GameDx12NativeFrame12::kFrameCount> m_particleTransfers{};
     uint32_t m_particleUploadSlot = 0;

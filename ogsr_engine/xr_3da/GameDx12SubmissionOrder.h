@@ -137,11 +137,19 @@ struct Step
 // Предварительная проверка целого набора. Native fallback доступен до
 // записи любых смешанных команд, в том числе до первой копии воды.
 inline bool Build(std::span<const SelectedSurface> selected, std::span<const NativeSurface> native,
-    std::span<const ParticleRange> particles, std::vector<Step>& out)
+    std::span<const ParticleRange> particles, std::vector<Step>& out, const char** rejection = nullptr)
 {
+    const auto reject = [rejection](const char* reason)
+    {
+        if (rejection)
+            *rejection = reason;
+        return false;
+    };
+    if (rejection)
+        *rejection = nullptr;
     out.clear();
     if (selected.size() != native.size())
-        return false;
+        return reject("surface_count");
     struct KeyHash
     {
         size_t operator()(const SurfaceKey& key) const noexcept
@@ -158,7 +166,7 @@ inline bool Build(std::span<const SelectedSurface> selected, std::span<const Nat
         if (key.part == UINT32_MAX || surface.image.empty() ||
             (surface.dynamic && (!key.objectGeneration || key.objectId == UINT32_MAX || surface.visualId != UINT32_MAX)) ||
             !indices.try_emplace(key, &surface).second)
-            return false;
+            return reject("native_surface_identity");
     }
     std::vector<Step> result;
     result.reserve(selected.size() + particles.size());
@@ -170,24 +178,27 @@ inline bool Build(std::span<const SelectedSurface> selected, std::span<const Nat
             dynamic != (draw.instance != 0) ||
             (draw.phase != Phase::ForwardStrict &&
                 draw.phase != (dynamic ? Phase::ForwardDynamic : Phase::ForwardStatic)))
-            return false;
+            return reject("selected_surface_order");
         SurfaceKey key{UINT32_MAX, 0, draw.levelVisualId};
         if (dynamic)
         {
             if (!entry.dynamic->objectGeneration || draw.objectId == UINT32_MAX ||
                 draw.levelVisualId != UINT32_MAX)
-                return false;
+                return reject("selected_dynamic_identity");
             key = {draw.objectId, entry.dynamic->objectGeneration, entry.dynamic->childOrdinal};
         }
         auto found = indices.find(key);
-        if (found == indices.end() || found->second->surface != entry.surface || found->second->image != entry.image ||
-            std::memcmp(draw.placement.data(), found->second->placement.data(), sizeof(draw.placement)) != 0)
-            return false;
+        if (found == indices.end())
+            return reject("selected_to_native_identity");
+        if (found->second->surface != entry.surface || found->second->image != entry.image)
+            return reject("surface_kind_or_image");
+        if (std::memcmp(draw.placement.data(), found->second->placement.data(), sizeof(draw.placement)) != 0)
+            return reject("surface_placement");
         std::optional<gameaux12::IndexWindow> window;
         if (dynamic)
         {
             if (!found->second->dynamic || !found->second->dynamic->Matches(entry.dynamic->window))
-                return false;
+                return reject("dynamic_index_window");
             window = entry.dynamic->window.geometry;
         }
         result.push_back({draw, found->second->index, 1, false, window});
@@ -198,7 +209,7 @@ inline bool Build(std::span<const SelectedSurface> selected, std::span<const Nat
     {
         if (!Valid(entry.draw) || entry.draw.phase == Phase::Opaque || !entry.count ||
             entry.first != nextBatch || entry.count > SIZE_MAX - nextBatch)
-            return false;
+            return reject("particle_batch_range");
         nextBatch += entry.count;
         result.push_back({entry.draw, entry.first, entry.count, true, {}});
     }
@@ -209,7 +220,7 @@ inline bool Build(std::span<const SelectedSurface> selected, std::span<const Nat
         const auto& b = result[i].draw;
         if (!Precedes(a, b) || (a.phase == Phase::ForwardStrict && b.phase == Phase::ForwardStrict &&
             a.squaredDistance < b.squaredDistance))
-            return false;
+            return reject("mixed_draw_order");
     }
     out = std::move(result);
     return true;

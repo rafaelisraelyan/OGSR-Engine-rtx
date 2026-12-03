@@ -94,7 +94,7 @@ int main()
         return 12;
     constexpr float ratio = 1.5f;
     for (const Pixel pixel : {Pixel::Modulate, Pixel::Font, Pixel::InvertedAlpha, Pixel::Multiply2,
-            Pixel::Multiply4, Pixel::MaskAlpha, Pixel::Movie})
+            Pixel::Multiply4, Pixel::MaskAlpha, Pixel::Movie, Pixel::VertexColor})
     {
         if (ScaleScreenCoordinate(-.5f, ratio, pixel) != -.5f ||
             ScaleScreenCoordinate(1279.5f, ratio, pixel) != 1919.5f ||
@@ -105,6 +105,15 @@ int main()
     if (ScaleScreenCoordinate(-.5f, ratio, Pixel::Scope) != -.75f ||
         ScaleScreenCoordinate(1279.5f, ratio, Pixel::Scope) != 1919.25f)
         return 14;
+    // hud_crosshair.s: Color.bgra в VS, simple_color PS читает только цвет.
+    state.sampler = {};
+    if (ConvertScreenPass("hud_crosshair", "simple_color", state, nullptr, result) != PassStatus::Ready ||
+        result.pixel != Pixel::VertexColor || result.texture || result.depthTest || result.depthWrite ||
+        result.src != D3D12_BLEND_SRC_ALPHA || result.dst != D3D12_BLEND_INV_SRC_ALPHA ||
+        ConvertScreenPass("hud_crosshair", "simple_color", state, "ui\\unexpected", result) != PassStatus::Binding ||
+        ConvertScreenPass("hud_crosshair", "simple_color", state, nullptr, result, Domain::World) != PassStatus::Shader ||
+        ConvertScreenPass("stub_notransform_t", "stub_default", state, nullptr, result) != PassStatus::Binding)
+        return 15;
     std::puts("PASS stock scope TL viewport mapping with explicit hud_scope control");
     std::printf("PASS production TL/LIT conversion and HUD scope UV: %.4f, %.4f, %.4f\n",
         strip[0].u, std::lerp(strip[0].u, strip[1].u, .25f), strip[1].u);

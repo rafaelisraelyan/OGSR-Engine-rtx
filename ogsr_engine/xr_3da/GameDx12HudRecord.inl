@@ -32,8 +32,13 @@ HRESULT GameDx12StaticScene12::RecordHudParts(const GameDx12NativeFrame12::Recor
     const auto heap = m_textureHeap->GetGPUDescriptorHandleForHeapStart();
     const auto rawFirst = HudSelflightRawFirst();
     const auto heapCapacity = m_textureHeap->GetDesc().NumDescriptors;
-    const bool emissiveCurrent = emissive && emissive->Matches(LevelSession(), LevelEpoch(), Generation(), deviceFrame) &&
-        std::isfinite(emissive->inputs->selflightAccumulatorAlpha);
+    const char* emissiveRejection = nullptr;
+    if (!emissive)
+        emissiveRejection = "emissive_frame_missing";
+    else if (!emissive->Matches(LevelSession(), LevelEpoch(), Generation(), deviceFrame))
+        emissiveRejection = "emissive_identity";
+    else if (!std::isfinite(emissive->inputs->selflightAccumulatorAlpha))
+        emissiveRejection = "emissive_brightness";
     const ObjectGeometryView<AuxMesh> geometry(extras.objectMeshes, m_auxMeshes, extras.poses.size());
     gamescene12::DetailBindings detailBindings(heap, bindings.terrain, m_textureDescriptorSize);
     ID3D12RootSignature* boundRoot = nullptr;
@@ -67,7 +72,7 @@ HRESULT GameDx12StaticScene12::RecordHudParts(const GameDx12NativeFrame12::Recor
                 ++unresolved;
             continue;
         }
-        const auto emissiveParts = emissiveCurrent ?
+        const auto emissiveParts = !emissiveRejection ?
             emissive->Parts(object.firstHudEmissivePart, object.hudEmissivePartCount) :
             std::span<const gamehud12::EmissivePart>{};
         for (const auto handle : *parts)
@@ -89,42 +94,77 @@ HRESULT GameDx12StaticScene12::RecordHudParts(const GameDx12NativeFrame12::Recor
             const bool selflight = mesh->surface == SurfaceMode::HudSelflightOnly;
             if (selflight)
             {
-                const auto reject = [&]
+                const auto reject = [&](const char* reason, bool skipped = true)
                 {
-                    if (!prepass)
+                    if (prepass)
+                        return;
+                    if (skipped)
                     {
                         ++unresolved;
                         ++stats.hudSelflightRejected;
                     }
+                    if (deviceFrame % 120 == 0)
+                        Msg("ph_dx12_hud_selflight: frame=%u session=%llu epoch=%llu registry=%llu "
+                            "source_frame=%u source_session=%llu source_epoch=%llu source_registry=%llu "
+                            "owner=%u owner_generation=%llu visual=%u child=%u mesh=%u reason=%s",
+                            deviceFrame, static_cast<unsigned long long>(extras.session),
+                            static_cast<unsigned long long>(extras.epoch),
+                            static_cast<unsigned long long>(extras.registryGeneration),
+                            emissive && emissive->inputs ? emissive->inputs->deviceFrame : UINT32_MAX,
+                            emissive ? static_cast<unsigned long long>(emissive->session) : 0ull,
+                            emissive ? static_cast<unsigned long long>(emissive->epoch) : 0ull,
+                            emissive ? static_cast<unsigned long long>(emissive->registryGeneration) : 0ull,
+                            static_cast<unsigned>(object.id), static_cast<unsigned long long>(object.generation),
+                            object.visual, mesh->childOrdinal, handle, reason);
                 };
                 const auto selected = std::find_if(emissiveParts.begin(), emissiveParts.end(),
                     [&](const gamehud12::EmissivePart& part) { return part.mesh == handle; });
                 gamehud12::SelflightPipelineKey key;
-                if (selected == emissiveParts.end() || selected->ownerId != object.id ||
-                    selected->ownerGeneration != object.generation || selected->ownerVisual != object.visual ||
-                    std::find_if(selected + 1, emissiveParts.end(),
-                        [&](const gamehud12::EmissivePart& part) { return part.mesh == handle; }) != emissiveParts.end() ||
-                    mesh->childOrdinal >= 64 || selected->source.childOrdinal != mesh->childOrdinal ||
-                    selected->source.normal.texture != selected->source.special.texture ||
-                    !gamehud12::ResolveSelflightPipelineKey(selected->source, contact, key))
+                const char* reason = emissiveRejection;
+                if (!reason)
                 {
-                    reject();
+                    if (selected == emissiveParts.end())
+                        reason = "selected_part_missing";
+                    else if (selected->ownerId != object.id || selected->ownerGeneration != object.generation ||
+                        selected->ownerVisual != object.visual)
+                        reason = "selected_owner_identity";
+                    else if (std::find_if(selected + 1, emissiveParts.end(),
+                        [&](const gamehud12::EmissivePart& part) { return part.mesh == handle; }) != emissiveParts.end())
+                        reason = "selected_part_duplicate";
+                    else if (mesh->childOrdinal >= 64 || selected->source.childOrdinal != mesh->childOrdinal)
+                        reason = "selected_child";
+                    else if (selected->source.normal.texture != selected->source.special.texture)
+                        reason = "selected_textures_differ";
+                    else
+                        gamehud12::ResolveSelflightPipelineKey(selected->source, contact, key, &reason);
+                }
+                if (reason)
+                {
+                    reject(reason);
                     continue;
                 }
 
                 const auto texture = m_textureKeys.find(selected->source.special.texture);
-                if (texture == m_textureKeys.end() || texture->second >= m_textures.size() ||
-                    mesh->descriptor != texture->second + 1)
+                if (texture == m_textureKeys.end() || texture->second >= m_textures.size())
                 {
-                    reject();
+                    reject("texture_registry");
+                    continue;
+                }
+                if (mesh->descriptor != texture->second + 1)
+                {
+                    reject("texture_descriptor");
                     continue;
                 }
                 const auto& resident = m_textures[texture->second];
-                if (!resident.image || resident.hudRawFormat == DXGI_FORMAT_UNKNOWN ||
-                    resident.hudRawDescriptor != rawFirst + texture->second ||
+                if (!resident.image || resident.hudRawFormat == DXGI_FORMAT_UNKNOWN)
+                {
+                    reject(resident.image ? "texture_raw_format" : "texture_not_resident");
+                    continue;
+                }
+                if (resident.hudRawDescriptor != rawFirst + texture->second ||
                     resident.hudRawDescriptor >= m_screenDescriptorFirst || resident.hudRawDescriptor >= heapCapacity)
                 {
-                    reject();
+                    reject("texture_raw_descriptor");
                     continue;
                 }
 
@@ -132,6 +172,7 @@ HRESULT GameDx12StaticScene12::RecordHudParts(const GameDx12NativeFrame12::Recor
                 const auto binding = m_hudSelflight.Find(*recording.device, key);
                 if (!binding.root || !binding.pipeline)
                 {
+                    reject("pipeline_creation", false);
                     bindRoot(*m_rootSignature.Get());
                     const auto deviceStatus = recording.device->GetDeviceRemovedReason();
                     return FAILED(deviceStatus) ? deviceStatus : E_FAIL;

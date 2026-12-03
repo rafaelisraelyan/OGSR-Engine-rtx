@@ -262,8 +262,11 @@ float4 ShadeWater(PSInput input, float4 baseColor)
         : float3(0.0f, 0.0f, 0.0f);
 
     const float edge = puddle ? saturate((1.0f - max(abs(input.uv.x), abs(input.uv.y))) * 18.0f) : 1.0f;
-    const float coverage = shore * edge * (puddle ? WaterSky.a : 1.0f);
-    const float3 composite = lerp(refracted, reflected, fresnel) + directSpecular;
+    // Копия сцены уже содержит туман. Затухает только вклад поверхности воды.
+    const float visibility = 1.0f - DistanceFog(input.world);
+    const float coverage = shore * edge * (puddle ? WaterSky.a * visibility : visibility * visibility);
+    const float3 composite = lerp(FogColor.rgb,
+        lerp(refracted, reflected, fresnel) + directSpecular, visibility);
     [branch]
     if (coverage >= 1.0f)
         return float4(ToDisplay(composite), 1.0f);

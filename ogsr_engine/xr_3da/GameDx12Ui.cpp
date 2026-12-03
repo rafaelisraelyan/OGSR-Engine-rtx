@@ -44,6 +44,7 @@ V vertex_item(float3 position : POSITION, uint color : COLOR, float2 uv : TEXCOO
     v.position = mul(float4(position, 1), worldViewProjection);
     return v;
 }
+float4 pixel_color(V v) : SV_Target { return v.color; }
 float4 pixel(V v) : SV_Target
 {
     const float4 texel = image.Sample(materialSampler, v.uv);
@@ -121,8 +122,9 @@ public:
                 if (const auto snapshot = ReadMovieFrame(*movieBinding))
                     image = textures.ScreenMovieTexture(recording, pass.texture, *snapshot);
         }
-        else
+        else if (pass.pixel != Pixel::VertexColor)
             image = textures.ScreenTexture(recording, pass.texture);
+        state.textured = pass.pixel != Pixel::VertexColor;
         state.material = image.handle;
         state.alphaRef = pass.alphaRef;
         state.cull = pass.cull;
@@ -155,11 +157,6 @@ public:
             failure = E_INVALIDARG;
             return;
         }
-        if (point == pttTL)
-        {
-            x = ScaleScreenCoordinate(x, scaleX, pass.pixel);
-            y = ScaleScreenCoordinate(y, scaleY, pass.pixel);
-        }
         pending.push_back({x, y, z, color, u, v});
     }
     void StartPrimitive(u32 max, ePrimitiveType p, ePointType domain) override
@@ -178,7 +175,7 @@ public:
     {
         if (FAILED(failure))
             return;
-        if (!command.material.id)
+        if (command.textured && !command.material.id)
         {
             ++unsupported;
             return;
@@ -200,7 +197,16 @@ public:
         else if (pass.pixel == Pixel::Scope && !TransformScopeUv(pending, scopeAspect))
             ++unsupported;
         else
+        {
+            // В R4 SetShader может идти после PushPoint. Используем проход на момент draw.
+            if (point == pttTL)
+                for (auto& vertex : pending)
+                {
+                    vertex.x = ScaleScreenCoordinate(vertex.x, scaleX, pass.pixel);
+                    vertex.y = ScaleScreenCoordinate(vertex.y, scaleY, pass.pixel);
+                }
             Add(state, pass, static_cast<Primitive>(primitive), pending);
+        }
         pending.clear();
         primitive = ptNone;
         point = pttNone;
@@ -249,6 +255,7 @@ public:
             std::vector<Vertex> vertices;
         } batch{*this, state, material, {sx, sy}, {}};
         batch.state.material = atlas.handle;
+        batch.state.textured = true;
         batch.state.alphaRef = material.alphaRef;
         batch.state.cull = material.cull;
         font.VisitGlyphFragments(shadows, &batch,
@@ -307,7 +314,7 @@ bool CapturedMovieTexture(CTexture*& movie) noexcept
 HRESULT Renderer::Initialize(bool item)
 {
     auto& vertex = item ? m_itemVs : m_vs;
-    if (vertex && m_ps)
+    if (vertex && m_ps && (item || m_vertexColorPs))
         return S_OK;
     Microsoft::WRL::ComPtr<ID3DBlob> errors;
     HRESULT hr = vertex ? S_OK : D3DCompile(uiShaderSource, sizeof(uiShaderSource) - 1, "OGSR UI", nullptr, nullptr,
@@ -315,15 +322,18 @@ HRESULT Renderer::Initialize(bool item)
     if (SUCCEEDED(hr) && !m_ps)
         hr = D3DCompile(uiShaderSource, sizeof(uiShaderSource) - 1, "OGSR UI", nullptr, nullptr,
             "pixel", "ps_5_0", 0, 0, m_ps.ReleaseAndGetAddressOf(), &errors);
+    if (SUCCEEDED(hr) && !item && !m_vertexColorPs)
+        hr = D3DCompile(uiShaderSource, sizeof(uiShaderSource) - 1, "OGSR UI", nullptr, nullptr,
+            "pixel_color", "ps_5_0", 0, 0, m_vertexColorPs.ReleaseAndGetAddressOf(), &errors);
     if (FAILED(hr) && errors)
         Msg("ph_dx12_ui: shader error %s", static_cast<const char*>(errors->GetBufferPointer()));
     return hr;
 }
 
-Renderer::Root* Renderer::RootFor(ID3D12Device& device, const gamepass12::Sampler& sampler, bool item)
+Renderer::Root* Renderer::RootFor(ID3D12Device& device, const gamepass12::Sampler& sampler, bool item, bool textured)
 {
     for (auto& root : m_roots)
-        if (root.sampler == sampler && root.item == item)
+        if (root.item == item && root.textured == textured && (!textured || root.sampler == sampler))
             return &root;
     D3D12_DESCRIPTOR_RANGE range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 0};
     D3D12_ROOT_PARAMETER params[3]{};
@@ -336,11 +346,12 @@ Renderer::Root* Renderer::RootFor(ID3D12Device& device, const gamepass12::Sample
     params[2].Constants = {1, 0, 16};
     params[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
     const auto desc = sampler.Static();
-    const D3D12_ROOT_SIGNATURE_DESC root{item ? 3u : 2u, params, 1, &desc,
+    const D3D12_ROOT_SIGNATURE_DESC root{item ? 3u : (textured ? 2u : 1u), params, textured ? 1u : 0u,
+        textured ? &desc : nullptr,
         D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
     Microsoft::WRL::ComPtr<ID3DBlob> serialized, errors;
     HRESULT hr = D3D12SerializeRootSignature(&root, D3D_ROOT_SIGNATURE_VERSION_1, &serialized, &errors);
-    Root entry{sampler, item, {}, {}};
+    Root entry{sampler, item, textured, {}, {}};
     if (SUCCEEDED(hr))
         hr = device.CreateRootSignature(0, serialized->GetBufferPointer(), serialized->GetBufferSize(), IID_PPV_ARGS(&entry.signature));
     if (FAILED(hr))
@@ -371,7 +382,8 @@ ID3D12PipelineState* Renderer::PipelineFor(ID3D12Device& device, Root& root, Pri
     desc.pRootSignature = root.signature.Get();
     const auto& vertex = root.item ? m_itemVs : m_vs;
     desc.VS = {vertex->GetBufferPointer(), vertex->GetBufferSize()};
-    desc.PS = {m_ps->GetBufferPointer(), m_ps->GetBufferSize()};
+    const auto& pixel = root.textured ? m_ps : m_vertexColorPs;
+    desc.PS = {pixel->GetBufferPointer(), pixel->GetBufferSize()};
     desc.InputLayout = {input, static_cast<UINT>(std::size(input))};
     desc.SampleMask = UINT_MAX;
     desc.SampleDesc.Count = 1;
@@ -467,9 +479,11 @@ HRESULT Renderer::Render(GameDx12StaticScene12& textures, const GameDx12NativeFr
         {
             const auto& item = frame.draws[i];
             const auto& pass = commands.passes[i];
-            if (!textures.LiveScreenTexture(item.state.material))
+            const bool textured = item.state.textured;
+            if (textured != (pass.pixel != Pixel::VertexColor) ||
+                (textured && !textures.LiveScreenTexture(item.state.material)))
                 return E_UNEXPECTED;
-            auto* root = RootFor(*rec.device, pass.sampler, itemPass);
+            auto* root = RootFor(*rec.device, pass.sampler, itemPass, textured);
             if (!root)
                 return E_FAIL;
             auto* pso = PipelineFor(*rec.device, *root, item.primitive, item.state.cull, pass);
@@ -485,9 +499,12 @@ HRESULT Renderer::Render(GameDx12StaticScene12& textures, const GameDx12NativeFr
             const auto r = ClipRect(item.state, frame.width, frame.height);
             const D3D12_RECT scissor{r.left, r.top, r.right, r.bottom};
             list.RSSetScissorRects(1, &scissor);
-            auto srv = heap->GetGPUDescriptorHandleForHeapStart();
-            srv.ptr += item.state.material.id * textures.TextureDescriptorSize();
-            list.SetGraphicsRootDescriptorTable(1, srv);
+            if (textured)
+            {
+                auto srv = heap->GetGPUDescriptorHandleForHeapStart();
+                srv.ptr += item.state.material.id * textures.TextureDescriptorSize();
+                list.SetGraphicsRootDescriptorTable(1, srv);
+            }
             const struct
             {
                 float inverseWidth, inverseHeight;
@@ -524,6 +541,7 @@ void Renderer::Reset() noexcept
     m_vs.Reset();
     m_itemVs.Reset();
     m_ps.Reset();
+    m_vertexColorPs.Reset();
 }
 
 void Renderer::Quarantine() noexcept
@@ -539,6 +557,7 @@ void Renderer::Quarantine() noexcept
     m_vs.Reset();
     m_itemVs.Reset();
     m_ps.Reset();
+    m_vertexColorPs.Reset();
 }
 }
 #endif

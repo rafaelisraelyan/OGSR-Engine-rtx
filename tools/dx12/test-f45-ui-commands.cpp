@@ -76,5 +76,21 @@ int main()
     assert(f.draws.back().state.material.id == 100000);
     ++f.draws.back().firstVertex; assert(!Validate(f, 1, 2)); --f.draws.back().firstVertex;
     f.draws.back().primitive = static_cast<Primitive>(99); assert(!Validate(f, 1, 2));
+    Frame untextured{.deviceEpoch = 1, .serial = 3, .width = 2560, .height = 1570};
+    State solid;
+    assert(Append(untextured, solid, Primitive::LineList, v) == AppendResult::Invalid);
+    solid.textured = false;
+    solid.domain = Domain::World;
+    assert(Append(untextured, solid, Primitive::LineList, v) == AppendResult::Invalid);
+    solid.domain = Domain::Screen;
+    solid.material = {4, 9};
+    assert(Append(untextured, solid, Primitive::LineList, v) == AppendResult::Invalid);
+    solid.material = {};
+    v[0] = {1280.5f, 784.5f, 0.f, 0x7f19aeED, 0.f, 0.f};
+    assert(Append(untextured, solid, Primitive::LineList, v) == AppendResult::Added);
+    assert(Append(untextured, solid, Primitive::LineStrip, v) == AppendResult::Added);
+    assert(Append(untextured, solid, Primitive::TriList, v) == AppendResult::Added);
+    assert(Validate(untextured, 1, 3) && untextured.draws[0].vertexCount == 6);
+    assert(untextured.vertices[0].argb == v[0].argb && untextured.vertices[0].x == v[0].x);
     std::cout << "PASS: native frame modes, 100003 ordered draws, 600019 vertices, state, clipping, identity and malformed inputs\n";
 }

@@ -429,6 +429,14 @@ void GameDx12CaptureHudEmissiveSources(IRenderVisual& visual, uint64_t visible,
         source.childOrdinal = ordinal;
         source.normal.texture = normalTexture;
         source.special.texture = specialTexture;
+        if (Device.dwFrame % 120 == 0)
+            Msg("ph_dx12_hud_emissive_source: frame=%u child=%u normal='%s/%s' special='%s/%s' "
+                "base='%s' special_base='%s' special_stencil=%u compare=%u pass_op=%u",
+                Device.dwFrame, ordinal, normalPass->vs->cName.c_str(), normalPass->ps->cName.c_str(),
+                specialPass->vs->cName.c_str(), specialPass->ps->cName.c_str(), normalTexture, specialTexture,
+                static_cast<unsigned>(source.special.state.depth.StencilEnable),
+                static_cast<unsigned>(source.special.state.depth.FrontFace.StencilFunc),
+                static_cast<unsigned>(source.special.state.depth.FrontFace.StencilPassOp));
         sources.push_back(std::move(source));
     }
 }
@@ -1096,8 +1104,8 @@ void CRender::OnCameraUpdated(bool from_actor)
     ::Render->ViewBase.CreateFromMatrix(Device.mFullTransform, FRUSTUM_P_LRTB + FRUSTUM_P_FAR);
 
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
-    if (Device.bNativeDx12Viewport && GameDx12UseR4ParticleSubmissions())
-        return; // Тот же обход выполнит поток владельца с готовой камерой кадра.
+    if (Device.bNativeDx12Viewport)
+        return; // Native использует один owner-обход до TTAPI/GR, в том числе без частиц.
 #endif
     if (from_actor)
     {

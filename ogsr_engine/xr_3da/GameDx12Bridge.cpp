@@ -19,6 +19,7 @@
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 #include "GameDx12Hud.h"
 #include "GameDx12ParticlePreparation.h"
+#include "GameDx12WorldSubmissions.h"
 #include "GameDx12Ui.h"
 #include "Render.h"
 #include "x_ray.h"
@@ -104,7 +105,7 @@ struct BridgeStateData
     bool runtimeChecked = false;
     bool nativeRequested = false;
     bool nativeFailed = false;
-    bool nativeGameplayStarted = false;
+    bool nativeCameraLogged = false;
     bool disabledLogged = false;
     bool gpuWorkSubmitted = false;
     bool gpuUnknown = false;
@@ -245,6 +246,7 @@ struct BridgeStateData
         float position[3]{};
         gamelight12::FrameSnapshot lighting{};
         gamewater12::Frame water{};
+        gamesky12::Frame sky{};
         std::optional<gameparticle12::RenderInput> particles;
         GameDx12StaticScene12::SunFrame sun;
         double prepareMs = 0.0;
@@ -270,6 +272,7 @@ struct BridgeStateData
     uint32_t width = 0;
     uint32_t height = 0;
     uint32_t lastGameFrame = 0;
+    uint64_t lastLevelCameraFrame = std::numeric_limits<uint64_t>::max();
     uint64_t lastMatrixHash = 0;
     BridgeDiagnosticsVerdict diagnosticsVerdict =
         BridgeDiagnosticsVerdict::Unverified;
@@ -2186,7 +2189,10 @@ gamelight12::FrameSnapshot CaptureLighting(BridgeStateData& state,
     snapshot.frame = identity.frame;
     const auto* env = source.Resolve(identity);
     if (env)
+    {
         snapshot.ambient = env->ambient;
+        snapshot.fog = env->fog;
+    }
     if (!env || !env->lightingReady)
     {
         CaptureLocalLights(state, viewProjection, position, snapshot);
@@ -2366,25 +2372,27 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
         else
             std::memcpy(&pending.viewProjection, fullTransform.m, sizeof(pending.viewProjection));
 
-        if (pending.recording.width != state.width || pending.recording.height != state.height)
-        {
-            const float sourceAspect = static_cast<float>(state.width) / state.height;
-            const float clientAspect = static_cast<float>(pending.recording.width) / pending.recording.height;
-            for (auto& row : pending.viewProjection.m)
-                row[0] *= sourceAspect / clientAspect;
-        }
+        gameparticle12::CaptureViewport viewport{pending.recording.width, pending.recording.height};
+        viewport.horizontalScale = gameparticle12::CaptureViewport::HorizontalScale(
+            state.width, state.height, viewport.width, viewport.height);
+        for (auto& row : pending.viewProjection.m)
+            row[0] *= viewport.horizontalScale;
+        std::memcpy(viewport.worldViewProjection.data(), &pending.viewProjection, sizeof(pending.viewProjection));
         try
         {
             const GameDx12StaticSceneOwner12 upload{
                 state.device.Get(), state.queue.Get(), state.fence.Get(), state.fenceEvent,
                 state.allocator.Get(), state.list.Get(), &state.fenceValue};
+            std::vector<gameaux12::WorldDraw> worldDraws;
             if (!pending.flyCamera)
             {
                 static const bool drawParticles = LightingFlag("OGSR_DX12_GAME_PARTICLES");
                 static const bool inspectParticles = LightingFlag("OGSR_DX12_GAME_PARTICLE_CAPTURE");
                 const bool sample = inspectParticles && pending.gameFrame % 120 == 0;
+                const bool captureWorld = !menu && Device.dwPrecacheFrame == 0;
+                gameaux12::WorldDrawCapture capture(worldDraws, captureWorld);
                 pending.particles = CaptureNativeParticles(pending.session, pending.epoch, pending.gameFrame,
-                    state.staticScene.Generation(), drawParticles, sample, pending.recording.width, pending.recording.height);
+                    state.staticScene.Generation(), drawParticles, sample, captureWorld, viewport);
             }
             const auto captureStart = state.native.Measuring() ? FrameClock::now() : FrameClock::time_point{};
             std::vector<gamehud12::OwnerDraw> hudDraws;
@@ -2417,8 +2425,39 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
                     static_cast<unsigned long long>(pending.lighting.frame));
             }
             pending.water = CaptureWater(state, environmentSource);
-            pending.captureOk = state.gameVisuals.Prepare(*g_pGameLevel, pending.position, state.staticScene, upload,
-                pending.reason, hudDraws);
+            bool skyReady = true;
+            if (environmentOwner && environmentOwner->CurrentEnv && environmentOwner->Current[0] &&
+                environmentOwner->Current[1])
+            {
+                const auto& weather = *environmentOwner->CurrentEnv;
+                const auto quantize = [](float value)
+                {
+                    return std::floor(std::clamp(value, 0.0f, 1.0f) * 255.0f) / 255.0f;
+                };
+                if (std::isfinite(weather.sky_rotation) && std::isfinite(weather.weight) &&
+                    std::isfinite(weather.sky_color.x) && std::isfinite(weather.sky_color.y) &&
+                    std::isfinite(weather.sky_color.z))
+                {
+                    pending.sky.rotation = weather.sky_rotation;
+                    pending.sky.weight = quantize(weather.weight);
+                    pending.sky.tint = {1.7f * quantize(weather.sky_color.x), 1.7f * quantize(weather.sky_color.y),
+                        1.7f * quantize(weather.sky_color.z)};
+                    const std::array sources{environmentOwner->Current[0]->sky_texture_name.c_str(),
+                        environmentOwner->Current[1]->sky_texture_name.c_str()};
+                    skyReady = state.staticScene.PrepareLegacySky(upload, sources, pending.gameFrame,
+                        pending.sky, pending.reason);
+                    if (pending.gameFrame % 120 == 0)
+                        Msg("ph_dx12_sky: frame=%llu session=%llu epoch=%llu descriptor_a=%u descriptor_b=%u "
+                            "source_a='%s' source_b='%s' rotation=%.6f weight=%.6f",
+                            static_cast<unsigned long long>(pending.gameFrame),
+                            static_cast<unsigned long long>(pending.session), static_cast<unsigned long long>(pending.epoch),
+                            pending.sky.descriptors[0], pending.sky.descriptors[1],
+                            sources[0] ? sources[0] : "", sources[1] ? sources[1] : "",
+                            pending.sky.rotation, pending.sky.weight);
+                }
+            }
+            pending.captureOk = skyReady && state.gameVisuals.Prepare(*g_pGameLevel, pending.position, state.staticScene, upload,
+                pending.reason, viewport.horizontalScale, hudDraws, worldDraws);
             if (pending.captureOk)
             {
                 pending.sun = state.staticScene.CaptureSunFrame(pending.recording, pending.viewProjection,
@@ -2634,7 +2673,7 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
                     recording, owner, state.nativeMemoryAdapter.Get(),
                     {pending.viewProjection, pending.position, state.gameVisuals.Snapshot(), pending.sun,
                         lighting, pending.water, pending.particles ? &*pending.particles : nullptr,
-                        &state.gameVisuals.HudEmissiveSnapshot()}, sceneStats, auxDraws, reason))
+                        &state.gameVisuals.HudEmissiveSnapshot(), &pending.sky}, sceneStats, auxDraws, reason))
                 hr = E_FAIL;
             else
             {
@@ -2719,8 +2758,10 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
     const bool gameplay = ogsr_telemetry::CountsScenePresent(accepted && hr == S_OK, sceneRecorded,
         draws, pending.gameplayEligible);
     const bool diagnostic = hr == S_OK && pending.m23Valid && draws != 0;
-    if (gameplay)
-        ++state.nativeScenePresents;
+    if (gameplay && ++state.nativeScenePresents == 1)
+        Msg("ph_dx12_start: event=first_gameplay_present frame=%llu session=%llu epoch=%llu present=%llu",
+            static_cast<unsigned long long>(pending.gameFrame), static_cast<unsigned long long>(pending.session),
+            static_cast<unsigned long long>(pending.epoch), static_cast<unsigned long long>(count));
     if (pending.sun.solarProbe)
     {
         auto& solar = state.solarControl;
@@ -3817,7 +3858,8 @@ void GameDx12Bridge_OnLevelReady(const char* levelName)
     state.capturedFrames = 0;
     state.rejectedFrames = 0;
     state.cameraLogged = false;
-    state.nativeGameplayStarted = false;
+    state.nativeCameraLogged = false;
+    state.lastLevelCameraFrame = std::numeric_limits<uint64_t>::max();
     state.nativeScenePresents = 0;
     state.nativeDiagnosticPresents = 0;
     state.dynamicInventoryLogged = false;
@@ -4245,18 +4287,6 @@ static void GameDx12Bridge_RunLegacyOrCapture(bool splitNative, bool& nativePrep
         ReportSolarWait(state, "viewport_unavailable");
         return;
     }
-    if (state.nativeRequested && !gameui12::Enabled() && !state.nativeGameplayStarted)
-    {
-        state.nativeGameplayStarted = true;
-        // В этом preview меню R4 не выводится. Startup -start может
-        // оставить его активным после загрузки и убрать уровень из seqFrame.
-        if (IsMainMenuActive())
-        {
-            Msg("ph_dx12_native: releasing startup menu after level load");
-            Console->Execute("main_menu off");
-            Console->Hide();
-        }
-    }
     if (state.lastGameFrame == Device.dwFrame)
         return;
 
@@ -4280,7 +4310,9 @@ static void GameDx12Bridge_RunLegacyOrCapture(bool splitNative, bool& nativePrep
     CopyMatrix(Device.mProject, projection);
     CopyMatrix(Device.mFullTransform, fullTransform);
 
-    if (!FiniteVector(Device.vCameraPosition) ||
+    const bool awaitingLevelCamera = state.nativeRequested && !state.nativeCameraLogged &&
+        state.lastLevelCameraFrame != Device.dwFrame && !IsMainMenuActive() && !Device.Paused();
+    if (awaitingLevelCamera || !FiniteVector(Device.vCameraPosition) ||
         !ValidView(view) || !ValidProjection(projection) ||
         !FiniteMatrix(fullTransform) ||
         UninitializedCamera(view, Device.vCameraPosition))
@@ -4289,11 +4321,22 @@ static void GameDx12Bridge_RunLegacyOrCapture(bool splitNative, bool& nativePrep
         if (state.rejectedFrames == 1 ||
             (state.rejectedFrames % 60) == 0)
         {
+            const auto registered = [](const auto& queue, auto* level)
+            {
+                return std::ranges::any_of(queue.R, [level](const auto& entry)
+                {
+                    return entry.Object == level && entry.Prio != REG_PRIORITY_INVALID;
+                });
+            };
             Msg("ph_dx12_bridge: invalid camera rejected count=%llu "
-                "frame=%u position=(%.3f,%.3f,%.3f) view_det=%.9g "
-                "proj_23=%.9g proj_33=%.9g",
-                static_cast<unsigned long long>(state.rejectedFrames),
-                Device.dwFrame, Device.vCameraPosition.x,
+                "frame=%u session=%llu epoch=%llu waiting_camera=%d menu=%d paused=%d "
+                "precache=%u level_seq_frame=%d level_seq_render=%d "
+                "position=(%.3f,%.3f,%.3f) view_det=%.9g proj_23=%.9g proj_33=%.9g",
+                static_cast<unsigned long long>(state.rejectedFrames), Device.dwFrame,
+                static_cast<unsigned long long>(state.levelSession), static_cast<unsigned long long>(state.captureEpoch),
+                awaitingLevelCamera, IsMainMenuActive(), Device.Paused() != FALSE, Device.dwPrecacheFrame,
+                registered(Device.seqFrame, g_pGameLevel), registered(Device.seqRender, g_pGameLevel),
+                Device.vCameraPosition.x,
                 Device.vCameraPosition.y, Device.vCameraPosition.z,
                 view.m[0][0] * (view.m[1][1] * view.m[2][2] -
                                 view.m[1][2] * view.m[2][1]) -
@@ -4312,6 +4355,14 @@ static void GameDx12Bridge_RunLegacyOrCapture(bool splitNative, bool& nativePrep
     state.lastMatrixHash = hash;
     if (state.nativeRequested)
     {
+        if (!state.nativeCameraLogged && state.lastLevelCameraFrame == Device.dwFrame &&
+            !IsMainMenuActive() && !Device.Paused())
+        {
+            state.nativeCameraLogged = true;
+            Msg("ph_dx12_start: event=first_level_camera frame=%u session=%llu epoch=%llu matrix_hash=%016llX",
+                Device.dwFrame, static_cast<unsigned long long>(state.levelSession),
+                static_cast<unsigned long long>(state.captureEpoch), static_cast<unsigned long long>(hash));
+        }
         if (BeginNativeFrameCapture(state, fullTransform, uiMode))
         {
             if (splitNative)
@@ -4697,6 +4748,13 @@ bool GameDx12Bridge_RequestSolarProbe(bool hotkey)
     Msg("ph_dx12_solar_control: status=queued source=%s mode=%s budget=%u frame=%u",
         source, options.fixed ? "fixed" : "moving", options.frames, Device.dwFrame);
     return true;
+}
+
+void GameDx12Bridge_OnLevelCameraApplied()
+{
+    auto& state = State();
+    if (state.levelActive && g_pGameLevel && g_pGameLevel->bReady)
+        state.lastLevelCameraFrame = Device.dwFrame;
 }
 
 bool GameDx12Bridge_BeginFrameCapture()

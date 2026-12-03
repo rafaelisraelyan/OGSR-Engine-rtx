@@ -7,6 +7,7 @@
 #include "GameDx12HudEmissive.h"
 #include "GameDx12LevelDetails.h"
 #include "GameDx12StaticScene.h"
+#include "GameDx12WorldSubmissions.h"
 
 #include <memory>
 #include <string_view>
@@ -27,7 +28,8 @@ public:
 
     bool Prepare(IGame_Level& level, const float eye[3], GameDx12StaticScene12& scene,
                  const GameDx12StaticSceneOwner12& owner, std::string& reason,
-                 std::span<const gamehud12::OwnerDraw> hud = {});
+                 float hudHorizontalScale, std::span<const gamehud12::OwnerDraw> hud,
+                 std::span<const WorldDraw> world);
     void Reset();
     void InvalidateFrame(uint64_t epoch);
     const Frame& Snapshot() const { return m_frame; }

@@ -62,7 +62,9 @@ try {
         '}'
         (Slice $grSource 'bool GameDx12GR_RunRanges(' '#endif // OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE')
     ) | Set-Content -LiteralPath 'gr-ranges-source.inc' -Encoding utf8NoBOM
-    (Slice $prepSource "namespace`n{" 'std::optional<gameparticle12::RenderInput> CaptureNativeParticles') |
+    # Extract the packet builders. Owner diagnostics depend on live Device state.
+    (@('namespace {', 'using namespace gameparticle12;',
+        (Slice $prepSource 'const char* PrepareGeometry(' 'std::optional<gameparticle12::RenderInput> CaptureNativeParticles')) -join "`n") |
         Set-Content -LiteralPath 'particle-preparation-source.inc' -Encoding utf8NoBOM
     $manifest.extractedInputs = @(Get-FileHash -LiteralPath 'gr-ranges-source.inc','particle-preparation-source.inc' | Select-Object Path, Hash)
     & $compiler @flags /Bv /showIncludes $fixture @jobSources /Fe:world-hud-gr.exe *> build.log

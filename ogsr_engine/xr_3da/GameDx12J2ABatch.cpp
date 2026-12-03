@@ -254,7 +254,7 @@ void GameDx12J2ABatch_ReadTextures(
 void GameDx12J2ABatch_ReadTextureNames(
     const std::vector<std::string>& names,
     std::vector<GameDx12SceneTexture12>& textures,
-    GameDx12TextureReadStats12& stats, uint64_t maxTotalBytes) noexcept
+    GameDx12TextureReadStats12& stats, uint64_t maxTotalBytes, bool expectCube) noexcept
 {
     stats = GameDx12TextureReadStats12{};
     textures.clear();
@@ -314,7 +314,7 @@ void GameDx12J2ABatch_ReadTextureNames(
                     entry.name.c_str(), retryable, rejectedSize);
                 continue;
             }
-            if (!DecodeXrayDds12(bytes, entry.dds, &reason, true))
+            if (!DecodeXrayDds12(bytes, entry.dds, &reason, true, expectCube))
             {
                 --stats.decoded;
                 ++stats.unsupported;
@@ -325,7 +325,7 @@ void GameDx12J2ABatch_ReadTextureNames(
             totalBytes += entry.dds.data.size();
             const std::string thmName = entry.name + ".thm";
             std::vector<uint8_t> thm;
-            if (ReadVfsFile("THM", thmName.c_str(), 16384, thm, error, openMs,
+            if (!expectCube && ReadVfsFile("THM", thmName.c_str(), 16384, thm, error, openMs,
                             copyMs, fsgame::game_textures))
                 entry.alphaTest = BinaryAlphaFromThm(thm, entry.dds);
         }

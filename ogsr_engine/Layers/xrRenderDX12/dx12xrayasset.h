@@ -38,6 +38,7 @@ struct XrayTextureData12
     DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
     std::vector<uint8_t> data;
     std::vector<XrayTextureMip12> mips;
+    uint32_t arraySize = 1; // DDS subresources in face-major order.
 };
 
 struct XrayAssetData12
@@ -69,7 +70,8 @@ bool LoadXrayDds12(const std::wstring& path,
                    XrayTextureData12& texture,
                    const char** reason);
 bool DecodeXrayDds12(std::span<const uint8_t> file,
-                     XrayTextureData12& texture, const char** reason, bool allowBc3 = false);
+                     XrayTextureData12& texture, const char** reason, bool allowBc3 = false,
+                     bool expectCube = false);
 
 // CPU-only validation used both by the DDS loader and by the owner-side GPU
 // upload. It checks actual source bytes, BC1 mip geometry and copy footprints

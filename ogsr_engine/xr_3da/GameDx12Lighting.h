@@ -135,6 +135,13 @@ LocalRejection ReadWorldLight(const IRender_Light& source, LocalLight& output) n
 
 struct FrameSnapshot
 {
+    struct Fog
+    {
+        Vec3 color{};
+        float nearDistance = 0.0f;
+        float inverseRange = 0.0f;
+    };
+
     uint64_t levelSession = 0;
     uint64_t levelEpoch = 0;
     uint64_t frame = 0;
@@ -145,6 +152,7 @@ struct FrameSnapshot
     Vec3 sunDirection; // Направление солнечных лучей в мировом пространстве.
     Vec3 sunColor;
     Vec3 ambient;
+    Fog fog;
     Vec3 hemi; // Оттенок среды из R4 phase_combine, до декодирования.
     bool hemiEnabled = false;
     std::vector<LocalLight> localLights;

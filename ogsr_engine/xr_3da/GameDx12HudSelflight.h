@@ -38,10 +38,19 @@ struct SelflightPipelineKey
     bool operator==(const SelflightPipelineKey&) const = default;
 };
 
-inline bool ResolveSelflightPipelineKey(const EmissiveSource& source, bool contact, SelflightPipelineKey& key) noexcept
+inline bool ResolveSelflightPipelineKey(const EmissiveSource& source, bool contact, SelflightPipelineKey& key,
+    const char** rejection = nullptr) noexcept
 {
-    if (source.family != EmissiveFamily::Selflight)
+    const auto reject = [rejection](const char* reason)
+    {
+        if (rejection)
+            *rejection = reason;
         return false;
+    };
+    if (rejection)
+        *rejection = nullptr;
+    if (source.family != EmissiveFamily::Selflight)
+        return reject("pass_family");
     const auto& normal = source.normal.state;
     const auto& special = source.special.state;
     // Native D32 воспроизводит одно покрытие для строго выбранной пары.
@@ -60,25 +69,43 @@ inline bool ResolveSelflightPipelineKey(const EmissiveSource& source, bool conta
             !desc.DepthBias && desc.DepthBiasClamp == 0 && desc.SlopeScaledDepthBias == 0 &&
             !desc.ScissorEnable && !desc.MultisampleEnable && !desc.AntialiasedLineEnable;
     };
-    const auto& front = normal.depth.FrontFace;
-    if (!normalColor(normal) || !normalColor(special) ||
-        !compatibleRaster(normal.raster) || !compatibleRaster(special.raster) ||
+    if (!normalColor(normal) || !normalColor(special))
+        return reject("pass_blend");
+    if (!compatibleRaster(normal.raster) || !compatibleRaster(special.raster) ||
         normal.raster.CullMode != special.raster.CullMode ||
         normal.raster.FrontCounterClockwise != special.raster.FrontCounterClockwise ||
-        normal.raster.DepthClipEnable != special.raster.DepthClipEnable ||
-        !normal.depth.DepthEnable || normal.depth.DepthWriteMask != D3D11_DEPTH_WRITE_MASK_ALL ||
+        normal.raster.DepthClipEnable != special.raster.DepthClipEnable)
+        return reject("pass_raster");
+    if (!normal.depth.DepthEnable || normal.depth.DepthWriteMask != D3D11_DEPTH_WRITE_MASK_ALL ||
         (normal.depth.DepthFunc != D3D11_COMPARISON_LESS && normal.depth.DepthFunc != D3D11_COMPARISON_LESS_EQUAL) ||
-        !normal.depth.StencilEnable || normal.stencilReference != 1 ||
-        normal.depth.StencilReadMask != 255 || normal.depth.StencilWriteMask != 127 ||
-        front.StencilFunc != D3D11_COMPARISON_ALWAYS || front.StencilPassOp != D3D11_STENCIL_OP_REPLACE ||
-        front.StencilFailOp != D3D11_STENCIL_OP_KEEP || front.StencilDepthFailOp != D3D11_STENCIL_OP_KEEP ||
         !special.depth.DepthEnable || special.depth.DepthWriteMask != D3D11_DEPTH_WRITE_MASK_ZERO ||
-        special.depth.DepthFunc != D3D11_COMPARISON_LESS_EQUAL || special.depth.StencilEnable)
-        return false;
+        special.depth.DepthFunc != D3D11_COMPARISON_LESS_EQUAL)
+        return reject("pass_depth");
+
+    const auto normalStencil = [](const D3D11_DEPTH_STENCILOP_DESC& face)
+    {
+        return face.StencilFunc == D3D11_COMPARISON_ALWAYS && face.StencilPassOp == D3D11_STENCIL_OP_REPLACE &&
+            face.StencilFailOp == D3D11_STENCIL_OP_KEEP && face.StencilDepthFailOp == D3D11_STENCIL_OP_KEEP;
+    };
+    if (!normal.depth.StencilEnable || normal.stencilReference != 1 ||
+        normal.depth.StencilReadMask != 255 || normal.depth.StencilWriteMask != 127 ||
+        !normalStencil(normal.depth.FrontFace) || !normalStencil(normal.depth.BackFace))
+        return reject("normal_stencil");
+
+    // models\\selflightl l_special оставляет исходный D3D11 stencil в ALWAYS/KEEP.
+    // Это состояние не фильтрует пиксели и ничего не записывает.
+    const auto noStencilEffect = [](const D3D11_DEPTH_STENCILOP_DESC& face)
+    {
+        return face.StencilFunc == D3D11_COMPARISON_ALWAYS && face.StencilPassOp == D3D11_STENCIL_OP_KEEP &&
+            face.StencilFailOp == D3D11_STENCIL_OP_KEEP && face.StencilDepthFailOp == D3D11_STENCIL_OP_KEEP;
+    };
+    if (special.depth.StencilEnable &&
+        (!noStencilEffect(special.depth.FrontFace) || !noStencilEffect(special.depth.BackFace)))
+        return reject("special_stencil");
     gamepass12::Sampler sampler, specialSampler;
     if (!gamepass12::ConvertSampler(normal.sampler, sampler) ||
         !gamepass12::ConvertSampler(special.sampler, specialSampler) || sampler != specialSampler)
-        return false;
+        return reject("pass_sampler");
     key = {sampler, static_cast<D3D12_CULL_MODE>(normal.raster.CullMode),
         static_cast<D3D12_COMPARISON_FUNC>(normal.depth.DepthFunc), normal.raster.FrontCounterClockwise != 0,
         normal.raster.DepthClipEnable != 0, contact};

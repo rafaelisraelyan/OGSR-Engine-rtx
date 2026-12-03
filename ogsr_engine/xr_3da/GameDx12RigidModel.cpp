@@ -318,24 +318,17 @@ bool ReadVertices(Bytes bytes, uint32_t boneCount, Mesh& mesh, std::string& reas
         break;
     case 2:
     case OGF_VERTEXFORMAT_FVF_2L:
-        if (mesh.skinned)
-            ok = ReadVertexRecords<vertBoned2W>(bytes, count, boneCount, mesh, reason);
-        else
-            return Fail(reason, "ogf_weighted_vertices");
+        // MT_SKELETON_RIGID не имеет собственного motion player, но его
+        // листья используют те же индексы и веса костей, что MT_SKELETON_ANIM.
+        ok = ReadVertexRecords<vertBoned2W>(bytes, count, boneCount, mesh, reason);
         break;
     case 3:
     case OGF_VERTEXFORMAT_FVF_3L:
-        if (mesh.skinned)
-            ok = ReadVertexRecords<vertBoned3W>(bytes, count, boneCount, mesh, reason);
-        else
-            return Fail(reason, "ogf_weighted_vertices");
+        ok = ReadVertexRecords<vertBoned3W>(bytes, count, boneCount, mesh, reason);
         break;
     case 4:
     case OGF_VERTEXFORMAT_FVF_4L:
-        if (mesh.skinned)
-            ok = ReadVertexRecords<vertBoned4W>(bytes, count, boneCount, mesh, reason);
-        else
-            return Fail(reason, "ogf_weighted_vertices");
+        ok = ReadVertexRecords<vertBoned4W>(bytes, count, boneCount, mesh, reason);
         break;
     default:
         return Fail(reason, "ogf_vertex_format");

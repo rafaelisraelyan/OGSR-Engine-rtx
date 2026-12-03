@@ -410,6 +410,15 @@ void CGamePersistent::start_logo_intro()
     if (!allow_intro())
     {
         m_intro_event = nullptr;
+        // При -start CApplication уже создал уровень и закрыл меню.
+        // Повторное открытие здесь ставит игру на паузу и снимает callbacks уровня.
+        if (g_pGameLevel)
+        {
+            if (Device.bNativeDx12Viewport)
+                Msg("ph_dx12_start: event=startup_menu_skipped reason=level_exists frame=%u loading=%d",
+                    Device.dwFrame, !g_loading_events.empty());
+            return;
+        }
         Console->Show();
         Console->Execute("main_menu on");
         return;
