@@ -189,6 +189,8 @@ void VerifyCache(ID3D12Device& device, const D3D12_GRAPHICS_PIPELINE_STATE_DESC&
     Cache cache;
     auto other = key;
     other.cull = D3D12_CULL_MODE_FRONT;
+    other.sampler.address[0] = key.sampler.address[0] == D3D12_TEXTURE_ADDRESS_MODE_WRAP
+        ? D3D12_TEXTURE_ADDRESS_MODE_CLAMP : D3D12_TEXTURE_ADDRESS_MODE_WRAP;
     std::optional<Stage> failAt;
     HRESULT simulatedFailure = E_OUTOFMEMORY;
     std::array<unsigned, 4> calls{};
@@ -198,7 +200,27 @@ void VerifyCache(ID3D12Device& device, const D3D12_GRAPHICS_PIPELINE_STATE_DESC&
         return failAt == stage ? simulatedFailure : create();
     };
     const auto find = [&](auto& requested) { return Access::Find(cache, device, requested, intercept); };
-    const auto configure = [&] { cache.Configure(blueprint, serialized, vertex, pixel); };
+    const auto configure = [&] { cache.Configure(blueprint, serialized, vertex, pixel, &pixel); };
+
+    configure();
+    const auto normal = find(key);
+    Require(both(normal), "cold normal pipeline");
+    auto contactKey = key;
+    contactKey.contact = true;
+    contactKey.cull = key.cull == D3D12_CULL_MODE_FRONT ? D3D12_CULL_MODE_BACK : D3D12_CULL_MODE_FRONT;
+    failAt = Stage::Root;
+    calls.fill(0);
+    const auto contact = find(contactKey);
+    Require(both(contact) && contact.root == normal.root && contact.pipeline != normal.pipeline &&
+            calls == std::array<unsigned, 4>{0, 0, 0, 1},
+        "same sampler must reuse root and create only the distinct PSO");
+    failAt.reset();
+    calls.fill(0);
+    const auto distinct = find(other);
+    Require(both(distinct) && distinct.root != normal.root && calls == std::array<unsigned, 4>{1, 1, 1, 1},
+        "different sampler inherited another root");
+    cache.Reset();
+    std::puts("cache same_sampler_root_reuse=PASS different_sampler_isolated=PASS");
 
     for (size_t step = 0; step < std::size(names); ++step)
     {

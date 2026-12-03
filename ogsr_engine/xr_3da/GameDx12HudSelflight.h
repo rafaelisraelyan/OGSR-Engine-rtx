@@ -41,8 +41,8 @@ struct SelflightPipelineKey
     bool operator==(const SelflightPipelineKey&) const = default;
 };
 
-inline bool ResolveSelflightPipelineKey(const EmissiveSource& source, bool contact, SelflightPipelineKey& key,
-    const char** rejection = nullptr) noexcept
+inline bool ResolveEmissivePipelineKey(const gamepass12::State& normal, const gamepass12::State& special,
+    bool contact, SelflightPipelineKey& key, const char** rejection = nullptr) noexcept
 {
     const auto reject = [rejection](const char* reason)
     {
@@ -52,10 +52,6 @@ inline bool ResolveSelflightPipelineKey(const EmissiveSource& source, bool conta
     };
     if (rejection)
         *rejection = nullptr;
-    if (source.family != EmissiveFamily::Selflight)
-        return reject("pass_family");
-    const auto& normal = source.normal.state;
-    const auto& special = source.special.state;
     // Native D32 воспроизводит одно покрытие для строго выбранной пары.
     // Несовпадающие draw states требуют отдельного двухпроходного consumer.
     const auto normalColor = [](const gamepass12::State& pass)
@@ -113,6 +109,18 @@ inline bool ResolveSelflightPipelineKey(const EmissiveSource& source, bool conta
         static_cast<D3D12_COMPARISON_FUNC>(normal.depth.DepthFunc), normal.raster.FrontCounterClockwise != 0,
         normal.raster.DepthClipEnable != 0, contact};
     return true;
+}
+
+inline bool ResolveSelflightPipelineKey(const EmissiveSource& source, bool contact, SelflightPipelineKey& key,
+    const char** rejection = nullptr) noexcept
+{
+    if (source.family != EmissiveFamily::Selflight)
+    {
+        if (rejection)
+            *rejection = "pass_family";
+        return false;
+    }
+    return ResolveEmissivePipelineKey(source.normal.state, source.special.state, contact, key, rejection);
 }
 
 class SelflightPipelineCache
@@ -203,41 +211,49 @@ private:
             return SUCCEEDED(result);
         };
         Entry entry{key, {}, {}};
-        Microsoft::WRL::ComPtr<ID3D12RootSignatureDeserializer> deserializer;
-        if (!check(create(CreateStage::Deserialize, [&]
+        // Десериализованный layout тот же. Root отличается только static sampler.
+        const auto sameSampler = std::find_if(m_entries.begin(), m_entries.end(),
+            [&](const Entry& cached) { return cached.key.sampler == key.sampler; });
+        if (sameSampler != m_entries.end())
+            entry.root = sameSampler->root;
+        else
         {
-            return D3D12CreateRootSignatureDeserializer(m_serialized->GetBufferPointer(),
-                m_serialized->GetBufferSize(), IID_PPV_ARGS(deserializer.GetAddressOf()));
-        })))
-            return {};
-        auto desc = *deserializer->GetRootSignatureDesc();
-        if (!desc.NumStaticSamplers)
-        {
-            m_rejected.push_back(key);
-            return {};
-        }
-        std::vector<D3D12_STATIC_SAMPLER_DESC> samplers(desc.pStaticSamplers,
-            desc.pStaticSamplers + desc.NumStaticSamplers);
-        const auto base = std::find_if(samplers.begin(), samplers.end(),
-            [](const auto& sampler) { return sampler.ShaderRegister == 0 && sampler.RegisterSpace == 0; });
-        if (base == samplers.end())
-        {
-            m_rejected.push_back(key);
-            return {};
-        }
-        *base = key.sampler.Static();
-        desc.pStaticSamplers = samplers.data();
+            Microsoft::WRL::ComPtr<ID3D12RootSignatureDeserializer> deserializer;
+            if (!check(create(CreateStage::Deserialize, [&]
+            {
+                return D3D12CreateRootSignatureDeserializer(m_serialized->GetBufferPointer(),
+                    m_serialized->GetBufferSize(), IID_PPV_ARGS(deserializer.GetAddressOf()));
+            })))
+                return {};
+            auto desc = *deserializer->GetRootSignatureDesc();
+            if (!desc.NumStaticSamplers)
+            {
+                m_rejected.push_back(key);
+                return {};
+            }
+            std::vector<D3D12_STATIC_SAMPLER_DESC> samplers(desc.pStaticSamplers,
+                desc.pStaticSamplers + desc.NumStaticSamplers);
+            const auto base = std::find_if(samplers.begin(), samplers.end(),
+                [](const auto& sampler) { return sampler.ShaderRegister == 0 && sampler.RegisterSpace == 0; });
+            if (base == samplers.end())
+            {
+                m_rejected.push_back(key);
+                return {};
+            }
+            *base = key.sampler.Static();
+            desc.pStaticSamplers = samplers.data();
 
-        Blob signature;
-        if (!check(create(CreateStage::Serialize, [&]
-        {
-            return D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, signature.GetAddressOf(), nullptr);
-        })) || !check(create(CreateStage::Root, [&]
-        {
-            return device.CreateRootSignature(0, signature->GetBufferPointer(), signature->GetBufferSize(),
-                IID_PPV_ARGS(entry.root.GetAddressOf()));
-        })))
-            return {};
+            Blob signature;
+            if (!check(create(CreateStage::Serialize, [&]
+            {
+                return D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, signature.GetAddressOf(), nullptr);
+            })) || !check(create(CreateStage::Root, [&]
+            {
+                return device.CreateRootSignature(0, signature->GetBufferPointer(), signature->GetBufferSize(),
+                    IID_PPV_ARGS(entry.root.GetAddressOf()));
+            })))
+                return {};
+        }
 
         auto pso = m_blueprint;
         pso.pRootSignature = entry.root.Get();
