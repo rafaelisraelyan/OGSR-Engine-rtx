@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "GameDx12ParticlePreparation.h"
 #include "GameDx12ParticleCapture.h"
+#include "GameDx12Hud.h"
 #include "GameDx12J2ABatch.h"
 #include "GameDx12J2APreparation.h"
 #include "IGame_Persistent.h"
@@ -15,6 +16,109 @@
 #include <new>
 #include <stdexcept>
 #include "Environment.h"
+
+namespace
+{
+using namespace gameparticle12;
+
+const char* PrepareGeometry(const Snapshot& source, bool parallel, bool verify,
+    Prepared& prepared, GameDx12GRRangeStats12& gr, std::string& detail)
+{
+    if (!ValidLayout(source))
+        return "invalid_snapshot";
+    std::vector<uint8_t> valid(source.quads.size(), 255u);
+    const uint32_t count = static_cast<uint32_t>(valid.size());
+    const auto classify = [&](uint32_t first, uint32_t last, uint32_t)
+    {
+        ClassifyRange(source.quads, valid, first, last);
+    };
+    if (parallel && count)
+    {
+        if (!GameDx12GR_RunRanges(count, 256, classify, gr, detail))
+            return "gr_failure";
+    }
+    else
+        classify(0, count, 0);
+    if (!BuildPackets(source, source.session, source.epoch, valid, prepared))
+        return "packet_validation";
+    if (verify)
+    {
+        std::vector<uint8_t> serial(count);
+        ClassifyRange(source.quads, serial, 0, count);
+        Prepared reference;
+        if (serial != valid || !BuildPackets(source, source.session, source.epoch, serial, reference) ||
+            !(reference == prepared))
+            return "gr_verify_mismatch";
+    }
+    return nullptr;
+}
+
+std::vector<MaterialKey> BuildKeys(const Snapshot& snapshot, const MaterialInventory& inventory,
+    std::span<const SelectedDraw> selected)
+{
+    std::vector<MaterialKey> keys(snapshot.emitters.size());
+    for (size_t i = 0; i < snapshot.emitters.size(); ++i)
+    {
+        const auto& binding = inventory.bindings[i];
+        if (binding.texture == UINT32_MAX)
+            continue;
+        keys[i] = {snapshot.emitters[i].shader, inventory.names[binding.texture],
+            binding.source.blendId, binding.source.priority, snapshot.emitters[i].cull,
+            binding.source.clamp, binding.source.strictSorting};
+        if (!selected.empty())
+            keys[i].selectedSampler = selected[i].sampler;
+    }
+    return keys;
+}
+
+std::optional<HudRenderInput> PrepareHud(HudCapture& capture, const gameorder12::Frame& world, bool parallel, bool verify)
+{
+    const auto& snapshot = capture.snapshot;
+    const auto& selected = capture.submitted.particles;
+    if (selected.size() != snapshot.emitters.size())
+    {
+        Msg("ph_dx12_particles: domain=hud state=rejected reason=emitter_count");
+        return std::nullopt;
+    }
+    if (selected.empty())
+        return std::nullopt;
+    if (!MatchesHudParticleView(capture.submitted.view, snapshot, world) ||
+        !std::ranges::all_of(selected, gameorder12::Valid, &SelectedDraw::order) ||
+        std::adjacent_find(selected.begin(), selected.end(), [](const SelectedDraw& a, const SelectedDraw& b)
+        {
+            return !gameorder12::Precedes(a.order, b.order);
+        }) != selected.end())
+    {
+        Msg("ph_dx12_particles: domain=hud state=rejected reason=view_or_selected_order");
+        return std::nullopt;
+    }
+
+    HudRenderInput input;
+    GameDx12GRRangeStats12 gr{};
+    std::string detail;
+    if (const char* failure = PrepareGeometry(snapshot, parallel, verify, input.geometry, gr, detail))
+    {
+        Msg("ph_dx12_particles: domain=hud state=rejected reason=%s detail='%s'", failure, detail.c_str());
+        return std::nullopt;
+    }
+    if (!BuildIndexedMaterialInventory(snapshot,
+        [&](size_t index, const std::string&, ClassicMaterialSource& out)
+        {
+            out = selected[index].material;
+            return true;
+        }, input.inventory))
+    {
+        Msg("ph_dx12_particles: domain=hud state=rejected reason=material_inventory");
+        return std::nullopt;
+    }
+    input.keys = BuildKeys(snapshot, input.inventory, selected);
+    input.submitted = std::move(capture.submitted);
+    if (snapshot.frame % 120 == 0)
+        Msg("ph_dx12_particles: domain=hud state=cpu_ready frame=%llu emitters=%zu quads=%zu",
+            static_cast<unsigned long long>(snapshot.frame), input.keys.size(), input.geometry.indices.size() / 6);
+    return input;
+}
+}
 
 std::optional<gameparticle12::RenderInput> CaptureNativeParticles(uint64_t session, uint64_t epoch,
     uint64_t frame, uint64_t sceneGeneration, bool render, bool diagnostics, uint32_t width, uint32_t height)
@@ -32,10 +136,12 @@ std::optional<gameparticle12::RenderInput> CaptureNativeParticles(uint64_t sessi
         const bool submitted = render && GameDx12UseR4ParticleSubmissions();
         snapshot.mode = submitted ? CaptureMode::Submitted : render ? CaptureMode::Native : CaptureMode::Diagnostic;
         std::optional<WorldSubmissions> captured;
+        HudCapture hudCapture;
+        auto* hud = submitted && gamehud12::Enabled() ? &hudCapture : nullptr;
         if (submitted)
         {
             captured.emplace().frame = {session, epoch, frame, sceneGeneration};
-            if (!GameDx12CaptureR4ParticleSubmissions(snapshot, *captured, width, height) ||
+            if (!GameDx12CaptureR4ParticleSubmissions(snapshot, *captured, hud, width, height) ||
                 captured->particles.size() != snapshot.emitters.size())
             {
                 Msg("ph_dx12_particles: state=rejected source=r4_submissions reason=admission");
@@ -61,49 +167,17 @@ std::optional<gameparticle12::RenderInput> CaptureNativeParticles(uint64_t sessi
             PS::CaptureNativeParticleRoots(roots, snapshot);
         }
         const auto prepareStart = std::chrono::steady_clock::now();
-        if (!ValidLayout(snapshot))
-        {
-            Msg("ph_dx12_particles: state=rejected reason=invalid_snapshot");
-            return std::nullopt;
-        }
-        std::vector<uint8_t> valid(snapshot.quads.size(), 255u);
-        const uint32_t count = static_cast<uint32_t>(valid.size());
+        const uint32_t count = static_cast<uint32_t>(snapshot.quads.size());
         const char* requested = std::getenv("OGSR_DX12_GAME_GR");
         const bool verify = requested && std::strcmp(requested, "verify") == 0;
         const bool parallel = verify || (requested && std::strcmp(requested, "parallel") == 0);
         GameDx12GRRangeStats12 gr{};
         std::string reason;
-        if (parallel && count)
-        {
-            const auto classify = [&](uint32_t first, uint32_t last, uint32_t)
-            {
-                ClassifyRange(snapshot.quads, valid, first, last);
-            };
-            if (!GameDx12GR_RunRanges(count, 256, classify, gr, reason))
-            {
-                Msg("ph_dx12_particles: state=rejected reason=gr_failure detail='%s'", reason.c_str());
-                return std::nullopt;
-            }
-        }
-        else
-            ClassifyRange(snapshot.quads, valid, 0, count);
         Prepared prepared;
-        if (!BuildPackets(snapshot, session, epoch, valid, prepared))
+        if (const char* failure = PrepareGeometry(snapshot, parallel, verify, prepared, gr, reason))
         {
-            Msg("ph_dx12_particles: state=rejected reason=packet_validation");
+            Msg("ph_dx12_particles: state=rejected reason=%s detail='%s'", failure, reason.c_str());
             return std::nullopt;
-        }
-        if (verify)
-        {
-            std::vector<uint8_t> serial(count);
-            ClassifyRange(snapshot.quads, serial, 0, count);
-            Prepared reference;
-            if (serial != valid || !BuildPackets(snapshot, session, epoch, serial, reference) ||
-                !(reference == prepared))
-            {
-                Msg("ph_dx12_particles: state=rejected reason=gr_verify_mismatch");
-                return std::nullopt;
-            }
         }
         const auto& c = snapshot.counts;
         if (diagnostics) Msg("ph_dx12_particles: state=captured_only source=%s session=%llu epoch=%llu frame=%llu active=%u "
@@ -162,18 +236,10 @@ std::optional<gameparticle12::RenderInput> CaptureNativeParticles(uint64_t sessi
                     return std::nullopt;
                 output.worldSoft = surface;
             }
-            output.keys.resize(snapshot.emitters.size());
-            for (size_t i = 0; i < snapshot.emitters.size(); ++i)
-            {
-                const auto& binding = inventory.bindings[i];
-                if (binding.texture == UINT32_MAX)
-                    continue;
-                output.keys[i] = {snapshot.emitters[i].shader, inventory.names[binding.texture],
-                    binding.source.blendId, binding.source.priority, snapshot.emitters[i].cull,
-                    binding.source.clamp, binding.source.strictSorting};
-                if (captured)
-                    output.keys[i].selectedSampler = captured->particles[i].sampler;
-            }
+            output.keys = BuildKeys(snapshot, inventory,
+                captured ? std::span<const SelectedDraw>(captured->particles) : std::span<const SelectedDraw>());
+            if (hud)
+                output.hud = PrepareHud(*hud, captured->frame, parallel, verify);
             output.counts = c;
             using Milliseconds = std::chrono::duration<double, std::milli>;
             output.captureMs = Milliseconds(prepareStart - captureStart).count();

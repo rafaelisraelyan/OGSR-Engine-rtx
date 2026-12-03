@@ -6,6 +6,12 @@
 
 #include "../../xr_3da/fmesh.h"
 #include "FSkinned.h"
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+#include "../../xr_3da/GameDx12IndexWindow.h"
+
+#include <climits>
+#include <cmath>
+#endif
 #include "SkeletonX.h"
 #include "../xrRenderDX10/dx10BufferUtils.h"
 #include "../../xr_3da/EnnumerateVertices.h"
@@ -295,10 +301,14 @@ void CSkeletonX_ST::Copy(dxRender_Visual* P)
 }
 
 //////////////////////////////////////////////////////////////////////
+int CSkeletonX_PM::LodIndex(float lod) const
+{
+    return iFloor((1.f - clampr(lod, 0.f, 1.f)) * static_cast<float>(nSWI.count - 1) + 0.5f);
+}
+
 void CSkeletonX_PM::Render(CBackend& cmd_list, float lod, bool)
 {
-    const int lod_id = iFloor((1.f - clampr(lod, 0.f, 1.f)) * static_cast<float>(nSWI.count - 1) + 0.5f);
-    
+    const int lod_id = LodIndex(lod);
     VERIFY(lod_id >= 0 && lod_id < int(nSWI.count));
     const FSlideWindow& SW = nSWI.sw[lod_id];
 
@@ -309,6 +319,30 @@ void CSkeletonX_ST::Render(CBackend& cmd_list, float, bool)
 {
     _Render(cmd_list, rm_geom, vCount, 0, dwPrimitives);
 }
+
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+bool CSkeletonX_PM::CaptureIndexWindow(float lod, uint32_t& index, gameaux12::IndexWindow& window) const noexcept
+{
+    // Используем то же окно, которое выберет реальный R4 Render.
+    if (!std::isfinite(lod) || !nSWI.sw || !nSWI.count || nSWI.count > INT_MAX)
+        return false;
+    const int selected = LodIndex(lod);
+    if (selected < 0 || static_cast<uint32_t>(selected) >= nSWI.count)
+        return false;
+    const auto& sw = nSWI.sw[selected];
+    index = static_cast<uint32_t>(selected);
+    window = {sw.offset, uint32_t(sw.num_tris) * 3u, sw.num_verts};
+    return gameaux12::IndexWindowFits(window, iCount, vCount);
+}
+
+bool CSkeletonX_ST::CaptureIndexWindow(gameaux12::IndexWindow& window) const noexcept
+{
+    if (dwPrimitives > iCount / 3u)
+        return false;
+    window = {0, dwPrimitives * 3u, vCount};
+    return true;
+}
+#endif
 
 //////////////////////////////////////////////////////////////////////
 void CSkeletonX_PM::Release()

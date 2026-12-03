@@ -19,6 +19,7 @@ enum class SurfaceMode : uint8_t
     OverlayMultiply,
     Translucent,
     Unsupported,
+    HudSelflightOnly,
 };
 
 inline constexpr bool IsOverlay(SurfaceMode surface)
@@ -81,7 +82,7 @@ inline constexpr SurfacePassPolicy DescribeSurfacePasses(SurfaceMode surface)
 
     // Допуск материала при загрузке и маршрут уже зарегистрированной сетки — разные проверки.
     return {IsOverlay(surface) || IsBlended(surface) ? ColorPacketRoute::Deferred : ColorPacketRoute::Immediate,
-        shadowDepth, cutout, surface != SurfaceMode::Unsupported};
+        shadowDepth, cutout, surface != SurfaceMode::Unsupported && surface != SurfaceMode::HudSelflightOnly};
 }
 
 inline constexpr char MaterialLowerAscii(char value)
@@ -205,6 +206,7 @@ inline constexpr const char* SurfaceModeName(SurfaceMode mode)
     case SurfaceMode::OverlayMultiply: return "overlay_multiply";
     case SurfaceMode::Translucent: return "translucent";
     case SurfaceMode::Unsupported: return "unsupported";
+    case SurfaceMode::HudSelflightOnly: return "hud_selflight_only";
     }
     return "unsupported";
 }

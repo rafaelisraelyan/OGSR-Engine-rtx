@@ -320,7 +320,10 @@ void ValidateDetector(Bytes ogf, Bytes omf, Bytes config, std::wstring_view mode
     const bool success = gameaux12::ParseSkeletalModel(ogf, true, parsed, reason);
     Check(success, reason.c_str());
     Check(parsed.boneCount == 5 && parsed.parts.size() == 2, "detector part membership");
-    Check(parsed.parts[0].mesh.shader == "models\\selflightl" && !parsed.parts[0].materialRejection.empty(),
+    Check(parsed.parts[0].mesh.shader == "models\\selflightl" && parsed.parts[0].materialRejection.empty() &&
+          parsed.parts[0].mesh.surface == gameaux12::SurfaceMode::HudSelflightOnly &&
+          !gameaux12::DescribeSurfacePasses(parsed.parts[0].mesh.surface).colorMaterialSupported &&
+          !gameaux12::CastsSunShadow(parsed.parts[0].mesh.surface),
           "detector emissive screen material boundary changed");
     const auto motion = ReadMotion(ogf, omf, "dev_detector_3_draw", {10, 30});
     const size_t cover = BoneIndex(motion.bones, "cover");
@@ -361,7 +364,7 @@ void ValidateDetector(Bytes ogf, Bytes omf, Bytes config, std::wstring_view mode
             Check(std::abs(clip[axis] - oracle[axis]) < .000002f, "detector relative item clip");
         if (frame > 0)
             Check(Difference(actual, previous) > .0001f, "detector non-degenerate animated locator");
-        std::printf("detector sample=%zu cover=%zu clip=%.7f,%.7f,%.7f,%.7f screen=models/selflightl(unsupported)\n",
+        std::printf("detector sample=%zu cover=%zu clip=%.7f,%.7f,%.7f,%.7f screen=models/selflightl(hud_only)\n",
              frame, cover, clip[0], clip[1], clip[2], clip[3]);
         previous = actual;
     }

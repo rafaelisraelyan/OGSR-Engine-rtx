@@ -47,14 +47,17 @@ gameparticle12::LiveTextureBindings GameDx12StaticScene12::LiveParticleTextures(
 
 HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Recording& recording,
     IDXGIAdapter3* adapter, const gameparticle12::RenderInput& input, uint32_t capacity,
-    uint64_t uploadBudget, gameparticle12::RenderFrame& frame)
+    uint64_t uploadBudget, gameparticle12::RenderFrame& frame, gameparticle12::RenderFrame* hudFrame)
 {
     using namespace gameparticle12;
     static_assert(Renderer::SlotCount == GameDx12NativeFrame12::kFrameCount);
     const auto& inventory = input.inventory;
+    const auto* hud = hudFrame && input.hud && !input.hud->geometry.packets.empty() ? &*input.hud : nullptr;
     if (!recording.device || !recording.list || recording.slot >= m_particleTransfers.size() ||
         m_gpuUnknown || !m_textureHeap || !m_textureDescriptorSize || inventory.session != LevelSession() ||
-        inventory.epoch != LevelEpoch())
+        inventory.epoch != LevelEpoch() ||
+        (hud && (!input.worldSoft || hud->inventory.session != inventory.session ||
+            hud->inventory.epoch != inventory.epoch || hud->inventory.frame != inventory.frame)))
         return E_INVALIDARG;
 
     auto& device = *recording.device;
@@ -71,8 +74,10 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
         features.ResourceBindingTier < D3D12_RESOURCE_BINDING_TIER_1)
         return E_NOTIMPL;
     capacity = (std::min)(capacity, heapDesc.NumDescriptors - 1);
-    std::vector<TextureBinding> bindings(inventory.names.size());
-    if (input.geometry.packets.empty())
+    const size_t worldCount = inventory.names.size();
+    const size_t hudCount = hud ? hud->inventory.names.size() : 0;
+    std::vector<TextureBinding> bindings(worldCount + hudCount);
+    if (input.geometry.packets.empty() && !hud)
         return m_particleRenderer.Prepare(device, recording.slot, Generation(), input, bindings, frame);
 
     auto hr = m_particleRenderer.Initialize(device, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_D32_FLOAT, input.worldSoft.has_value());
@@ -99,9 +104,9 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
     // её пределами остаются в очереди исходного порядка на следующий кадр.
     constexpr uint32_t readsPerFrame = 16;
     uint32_t reads = 0;
-    for (size_t i = 0; i < inventory.names.size(); ++i)
+    for (size_t i = 0; i < bindings.size(); ++i)
     {
-        const auto& name = inventory.names[i];
+        const auto& name = i < worldCount ? inventory.names[i] : hud->inventory.names[i - worldCount];
         auto& binding = bindings[i];
         const auto existing = m_textureKeys.find(name);
         if (existing != m_textureKeys.end())
@@ -213,7 +218,10 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
         unsupported += binding.state == Residency::Unsupported;
         pending += binding.state == Residency::Pending;
     }
-    hr = m_particleRenderer.Prepare(device, recording.slot, Generation(), input, bindings, frame);
+    const std::span<const TextureBinding> views(bindings);
+    hr = m_particleRenderer.Prepare(device, recording.slot, Generation(), input, views.first(worldCount), frame);
+    if (SUCCEEDED(hr) && hud)
+        hr = m_particleRenderer.PrepareHud(device, recording.slot, Generation(), *hud, views.subspan(worldCount), *hudFrame);
     if (uploads || pending || inventory.frame % 120 == 0)
         Msg("ph_dx12_particles: frame=%llu slot=%u hit=%u miss=%u reads=%u uploads=%u missing=%u unsupported=%u "
             "pending=%u read_retry=%u alloc_retry=%u descriptors=%zu/%u upload_bytes=%llu allocated_bytes=%llu resident_bytes=%llu "
@@ -224,6 +232,41 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
             static_cast<unsigned long long>(requestedBytes), static_cast<unsigned long long>(m_particleResidentBytes),
             static_cast<unsigned long long>(m_particleRenderer.GeometryCapacity(recording.slot)), recording.slotFenceWaitMs);
     return hr;
+}
+
+HRESULT GameDx12StaticScene12::RecordHudParticles(const GameDx12NativeFrame12::Recording& recording,
+    const gameparticle12::RenderInput& input, const gameparticle12::RenderFrame& hudFrame,
+    uint32_t firstDepthDescriptor, gameparticle12::RecordedParticles& recorded)
+{
+    recorded = {};
+    if (hudFrame.plan.batches.empty())
+        return S_FALSE;
+    if (!input.hud || !input.worldSoft || !recording.device || !recording.list || !m_textureHeap ||
+        !firstDepthDescriptor || firstDepthDescriptor >= m_screenDescriptorFirst ||
+        m_screenDescriptorFirst - firstDepthDescriptor < 2)
+        return E_INVALIDARG;
+    auto* hudDepth = recording.BeginHudParticleDepth();
+    if (!hudDepth)
+        return E_UNEXPECTED;
+    // Два SRV текущего слота остаются валидны до fence NativeFrame.
+    auto cpu = m_textureHeap->GetCPUDescriptorHandleForHeapStart();
+    cpu.ptr += static_cast<SIZE_T>(firstDepthDescriptor) * m_textureDescriptorSize;
+    D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+    view.Format = DXGI_FORMAT_R32_FLOAT;
+    view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    view.Texture2D.MipLevels = 1;
+    recording.device->CreateShaderResourceView(recording.depth, &view, cpu);
+    cpu.ptr += m_textureDescriptorSize;
+    recording.device->CreateShaderResourceView(hudDepth, &view, cpu);
+    recorded = m_particleRenderer.Record(*recording.list, hudFrame, false, *m_textureHeap.Get(),
+        m_textureDescriptorSize, LiveParticleTextures(), nullptr, 0.0f, &*input.worldSoft,
+        firstDepthDescriptor, 0, SIZE_MAX, &input.hud->submitted.view);
+    recording.EndHudParticleDepth();
+    if (hudFrame.plan.frame % 120 == 0)
+        Msg("ph_dx12_particles: domain=hud frame=%llu recorded_draws=%u recorded_quads=%u",
+            static_cast<unsigned long long>(hudFrame.plan.frame), recorded.draws, recorded.quads);
+    return S_OK;
 }
 
 void GameDx12StaticScene12::CompleteParticleUploads(GameDx12NativeFrame12::ParticleUploadOutcome outcome) noexcept

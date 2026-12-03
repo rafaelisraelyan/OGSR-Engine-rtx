@@ -115,6 +115,10 @@ public:
         void EndWater() const noexcept;
         bool BeginHudDepth() const noexcept;
         void EndHudDepth() const noexcept;
+        ID3D12Resource* BeginHudParticleDepth() const noexcept;
+        void EndHudParticleDepth() const noexcept;
+        ID3D12Resource* BeginHudContactDepth() const noexcept;
+        void SampleHudContactDepth(bool sample) const noexcept;
         void SetParticleDepthSampling(bool enabled) const noexcept;
         void TraceWaterGraph(uint64_t frameId) const noexcept;
     };
@@ -175,8 +179,9 @@ public:
     ~GameDx12NativeFrame12();
 
     HRESULT Initialize(HWND window, IDXGIFactory2& factory, const Owner& owner);
+    enum class ClearMode { Scene, ScreenOnly };
     HRESULT Begin(HWND window, const Owner& owner, Recording& recording,
-        uint32_t timingViews = 0);
+        uint32_t timingViews = 0, ClearMode clearMode = ClearMode::Scene);
     // Owner only, after all scene/color work, before Present. Borrowed list
     // is valid only until Cancel/Present. Never use the initial Recording
     // after BeginColorList has switched the active command list.
@@ -263,6 +268,7 @@ private:
     Ptr<ID3D12DescriptorHeap> m_dsv;
     Ptr<ID3D12Resource> m_depth;
     Ptr<ID3D12Resource> m_hudDepth;
+    Ptr<ID3D12Resource> m_hudContactDepth;
     Ptr<ID3D12Resource> m_captureReadback;
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT m_captureLayout{};
     wchar_t m_capturePath[MAX_PATH]{};

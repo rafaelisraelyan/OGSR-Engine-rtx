@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "xrtheora_surface.h"
 #include "xrtheora_stream.h"
+#include "xrTheoraPackedFrame.h"
 
 CTheoraSurface::CTheoraSurface()
 {
@@ -14,7 +15,6 @@ CTheoraSurface::CTheoraSurface()
     // controls
     playing = FALSE;
     looped = FALSE;
-    prefetch = -2;
 }
 
 CTheoraSurface::~CTheoraSurface()
@@ -30,57 +30,82 @@ void CTheoraSurface::Reset()
     if (m_alpha)
         m_alpha->Reset();
     tm_play = 0;
+    ++m_playbackRevision;
+    m_frameRevision = 0;
 }
 
 BOOL CTheoraSurface::Valid() { return ready; }
 
 void CTheoraSurface::Play(BOOL _looped, u32 _time)
 {
+    Reset();
     playing = TRUE;
     looped = _looped;
     tm_start = _time;
-    prefetch = -2;
+    m_rebaseClock = false;
+    m_paused = false;
+}
+
+void CTheoraSurface::PlayOnFirstUpdate(BOOL loop)
+{
+    Play(loop, 0);
+    m_rebaseClock = true;
+}
+
+void CTheoraSurface::Pause(BOOL pause)
+{
+    if (pause && playing)
+    {
+        playing = FALSE;
+        m_paused = true;
+    }
+    else if (!pause && m_paused)
+    {
+        playing = TRUE;
+        m_paused = false;
+        m_rebaseClock = true;
+    }
 }
 
 BOOL CTheoraSurface::Update(u32 _time)
 {
-    VERIFY(Valid());
-    BOOL redraw = FALSE;
+    if (!ready || !playing)
+        return FALSE;
 
-    if (prefetch < 0) // fake. first updated frame is data loading
+    if (m_rebaseClock)
     {
-        ++prefetch;
-        if (prefetch == 0)
-            tm_start = _time;
-
-        tm_play = 0;
+        tm_start = _time - tm_play;
+        m_rebaseClock = false;
     }
-    else
+    const auto elapsed = int32_t(_time - tm_start);
+    u32 next = elapsed > 0 ? u32(elapsed) : 0;
+    if (next >= tm_total)
     {
-        if (playing)
-            tm_play = _time - tm_start;
-    }
-    if (playing)
-    {
-        if (tm_play >= tm_total)
+        if (!looped)
         {
-            if (looped)
-            {
-                tm_start = tm_start + tm_total;
-                Reset();
-            }
-            else
-            {
-                Stop();
-                return FALSE;
-            }
+            Stop();
+            return FALSE;
         }
-        if (m_rgb)
-            redraw |= m_rgb->Decode(tm_play);
-        if (m_alpha)
-            redraw |= m_alpha->Decode(tm_play);
+        next %= tm_total;
+        tm_start = _time - next;
+        Reset();
     }
+    else if (next < tm_play)
+        Reset();
 
+    tm_play = next;
+    BOOL redraw = m_rgb->Decode(tm_play);
+    if (m_alpha)
+        redraw |= m_alpha->Decode(tm_play);
+    if (!m_rgb->CurrentFrame().y || (m_alpha && !m_alpha->CurrentFrame().y))
+    {
+        if (m_frameRevision)
+            ++m_playbackRevision;
+        m_frameRevision = 0;
+        return FALSE;
+    }
+    if (redraw)
+        ++m_frameRevision;
     return redraw;
 }
 
@@ -91,7 +116,7 @@ BOOL CTheoraSurface::Load(const char* fname)
     BOOL res = m_rgb->Load(fname);
     if (res)
     {
-        string_path alpha, ext;
+        string_path alpha, ext{};
         strcpy_s(alpha, fname);
         pstr pext = strext(alpha);
         if (pext)
@@ -109,18 +134,14 @@ BOOL CTheoraSurface::Load(const char* fname)
     }
     if (res)
     {
-#ifdef DEBUG
-        if (m_alpha)
-        {
-            VERIFY(m_rgb->tm_total == m_alpha->tm_total);
-            VERIFY(m_rgb->t_info.frame_width == m_alpha->t_info.frame_width);
-            VERIFY(m_rgb->t_info.frame_height == m_alpha->t_info.frame_height);
-            VERIFY(m_rgb->t_info.pixelformat == m_alpha->t_info.pixelformat);
-        }
-#endif
-        //.		VERIFY3			(btwIsPow2(m_rgb->t_info.frame_width)&&btwIsPow2(m_rgb->t_info.frame_height),"Invalid size.",fname);
+        const auto& rgb = m_rgb->t_info;
+        res = rgb.pixelformat == OC_PF_420 && (!m_alpha ||
+            (m_rgb->tm_total == m_alpha->tm_total && rgb.frame_width == m_alpha->t_info.frame_width &&
+                rgb.frame_height == m_alpha->t_info.frame_height));
+    }
+    if (res)
+    {
         tm_total = m_rgb->tm_total;
-        VERIFY(0 != tm_total);
         // reset playback
         Reset();
         // open SDL video
@@ -138,7 +159,7 @@ BOOL CTheoraSurface::Load(const char* fname)
     return res;
 }
 
-u32 CTheoraSurface::Width(bool bRealSize)
+u32 CTheoraSurface::Width(bool bRealSize) const
 {
     //	return				m_rgb->t_info.frame_width;
 
@@ -148,7 +169,7 @@ u32 CTheoraSurface::Width(bool bRealSize)
         return btwPow2_Ceil((u32)m_rgb->t_info.frame_width);
 }
 
-u32 CTheoraSurface::Height(bool bRealSize)
+u32 CTheoraSurface::Height(bool bRealSize) const
 {
     //	return				m_rgb->t_info.frame_height;
 
@@ -159,110 +180,31 @@ u32 CTheoraSurface::Height(bool bRealSize)
     ;
 }
 
-void CTheoraSurface::DecompressFrame(u32* data, u32 _width, int& _pos)
+bool CTheoraSurface::CopyFrame(std::span<uint8_t> dst, size_t pitch) const noexcept
 {
-    VERIFY(m_rgb);
-    yuv_buffer* yuv_rgb = m_rgb->CurrentFrame();
-    yuv_buffer* yuv_alpha = m_alpha ? m_alpha->CurrentFrame() : 0;
-
-    u32 width = Width(true);
-    u32 height = Height(true);
-
-    constexpr float K = 0.256788f + 0.504129f + 0.097906f;
-
-    // rgb
-    if (yuv_rgb)
+    if (!ready || !m_frameRevision)
+        return false;
+    const auto& rgb = m_rgb->t_info;
+    const auto& planes = m_rgb->CurrentFrame();
+    const auto x = rgb.offset_x, y = rgb.offset_y;
+    const auto Y = xrvideo::Plane{planes.y, planes.y_width, planes.y_height, planes.y_stride}.Crop(x, y);
+    const auto U = xrvideo::Plane{planes.u, planes.uv_width, planes.uv_height, planes.uv_stride}.Crop(x / 2, y / 2);
+    const auto V = xrvideo::Plane{planes.v, planes.uv_width, planes.uv_height, planes.uv_stride}.Crop(x / 2, y / 2);
+    xrvideo::Plane A;
+    if (m_alpha)
     {
-        yuv_buffer& yuv = *yuv_rgb;
-
-        u32 pos = 0;
-
-        if constexpr (false) //(!bShaderYUV2RGB)
-        {
-            for (u32 h = 0; h < height; ++h)
-            {
-                u32 uv_stride_add = yuv.uv_stride * (h >> 1);
-                u8* Y = yuv.y + yuv.y_stride * h;
-                u8* U = yuv.u + uv_stride_add;
-                u8* V = yuv.v + uv_stride_add;
-
-                for (u32 w = 0; w < width; ++w)
-                {
-                    u32 uv_idx = w >> 1;
-                    u8 y = Y[w];
-                    u8 u = U[uv_idx];
-                    u8 v = V[uv_idx];
-
-                    int C = y - 16;
-                    int D = u - 128;
-                    int E = v - 128;
-
-                    int R = clampr((298 * C + 409 * E + 128) >> 8, 0, 255);
-                    int G = clampr((298 * C - 100 * D - 208 * E + 128) >> 8, 0, 255);
-                    int B = clampr((298 * C + 516 * D + 128) >> 8, 0, 255);
-
-                    data[pos] = color_rgba(R, G, B, 255);
-
-                    pos++;
-                }
-                pos += _width;
-            }
-        }
-        else
-        {
-            u32 buff_step = width + _width;
-            u32 buff_double_step = buff_step << 1;
-
-            for (u32 y_h = 0, uv_h = 0; y_h < height; y_h += 2, ++uv_h, pos += buff_double_step)
-            {
-                u32 uv_stride_add = yuv.uv_stride * uv_h;
-                u8* Y0 = yuv.y + yuv.y_stride * y_h;
-                u8* U = yuv.u + uv_stride_add;
-                u8* Y1 = Y0 + yuv.y_stride;
-                u8* V = yuv.v + uv_stride_add;
-
-                for (u32 y_w = 0, uv_w = 0; y_w < width; y_w += 2, ++uv_w)
-                {
-                    u32 y00 = Y0[y_w] << 16;
-                    u32 y01 = Y0[y_w + 1] << 16;
-
-                    u32 y10 = Y1[y_w] << 16;
-                    u32 y11 = Y1[y_w + 1] << 16;
-
-                    u8 u = U[uv_w];
-                    u8 v = V[uv_w];
-
-                    u32 idx = pos + y_w;
-
-                    u32 common_part = 255 << 24 | u << 8 | v;
-
-                    data[idx] = (common_part | y00);
-                    data[idx + 1] = (common_part | y01);
-
-                    idx += buff_step;
-
-                    data[idx] = (common_part | y10);
-                    data[idx + 1] = (common_part | y11);
-                }
-            }
-        }
-        _pos = pos;
+        const auto& alpha = m_alpha->CurrentFrame();
+        const auto& info = m_alpha->t_info;
+        A = xrvideo::Plane{alpha.y, alpha.y_width, alpha.y_height, alpha.y_stride}.Crop(info.offset_x, info.offset_y);
     }
+    return xrvideo::Pack420(dst, pitch, rgb.frame_width, rgb.frame_height, Y, U, V,
+        m_alpha ? &A : nullptr, x % 2, y % 2);
+}
 
-    // alpha
-    if (yuv_alpha)
-    {
-        yuv_buffer& yuv = *yuv_alpha;
-        u32 pos = 0;
-        for (u32 h = 0; h < height; ++h)
-        {
-            u8* Y = yuv.y + yuv.y_stride * h;
-            for (u32 w = 0; w < width; ++w)
-            {
-                u8 y = Y[w];
-                u32& clr = data[++pos];
-                clr = subst_alpha(clr, iFloor(float((y - 16)) / K));
-            }
-        }
-    }
+u32 CTheoraSurface::FrameTime() const noexcept
+{
+    if (!m_frameRevision)
+        return 0;
+    const auto& info = m_rgb->t_info;
+    return u32(uint64_t(m_rgb->d_frame) * 1000 * info.fps_denominator / info.fps_numerator);
 }

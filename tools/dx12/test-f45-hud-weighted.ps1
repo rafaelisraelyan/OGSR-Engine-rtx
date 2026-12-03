@@ -47,6 +47,7 @@ $inputs = @(
     'ogsr_engine/xr_3da/GameDx12GameVisuals.cpp',
     'ogsr_engine/xr_3da/GameDx12GameVisuals.h',
     'ogsr_engine/xr_3da/GameDx12RigidModel.cpp',
+    'ogsr_engine/xr_3da/GameDx12Surface.h',
     'ogsr_engine/xr_3da/GameDx12AuxGeometry.h',
     'ogsr_engine/xr_3da/GameDx12AnimatedBounds.h',
     'ogsr_engine/xr_3da/SkeletonMotions.cpp',

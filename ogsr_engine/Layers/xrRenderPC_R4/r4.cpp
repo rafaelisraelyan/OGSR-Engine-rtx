@@ -2,6 +2,7 @@
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 #include "../../xr_3da/GameDx12ParticleCapture.h"
 #include "../../xr_3da/GameDx12Hud.h"
+#include "../../xr_3da/GameDx12HudEmissive.h"
 #include "../../xr_3da/xr_object.h"
 #endif
 #include "r4.h"
@@ -10,6 +11,9 @@
 #include "../../xr_3da/igame_persistent.h"
 #include "../../xr_3da/environment.h"
 #include "../xrRender/SkeletonCustom.h"
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+#include "../xrRender/SkeletonX.h"
+#endif
 #include "../xrRender/LightTrack.h"
 #include "../xrRender/dxRenderDeviceRender.h"
 #include "../xrRender/dxWallMarkArray.h"
@@ -367,6 +371,66 @@ thread_local HudCapture* hudCapture = nullptr;
 bool GameDx12CaptureHudSubmissions(std::vector<gamehud12::OwnerDraw>& out)
 {
     return RImplementation.CaptureHudSubmissions(out);
+}
+
+void GameDx12CaptureHudEmissiveSources(IRenderVisual& visual, uint64_t visible,
+    std::vector<gamehud12::EmissiveSource>& sources)
+{
+    sources.clear();
+    extern bool Is3dssZoomed;
+    if (Is3dssZoomed || !Device.OnMainThread())
+        return;
+    auto* skeleton = smart_cast<CKinematics*>(&visual);
+    if (!skeleton)
+        return;
+
+    // Те же HQ/E[4] и правила выбора HUD emissive, что в R4 dsgraph.
+    for (auto* child : skeleton->children)
+    {
+        auto* skin = smart_cast<CSkeletonX*>(child);
+        if (!skin || !child->shader)
+            continue;
+        const auto ordinal = skin->OriginalChildIndex();
+        if (ordinal >= 64 || !(visible & (uint64_t{1} << ordinal)))
+            continue;
+
+        const auto* normal = child->shader->E[SE_R2_NORMAL_HQ]._get();
+        const auto* special = child->shader->E[4]._get();
+        if (!normal || !normal->flags.bEmissive || normal->flags.bStrictB2F || normal->flags.iScopeLense ||
+            !special || normal->passes.size() != 1 || special->passes.size() != 1)
+            continue;
+        const auto* normalPass = normal->passes[0]._get();
+        const auto* specialPass = special->passes[0]._get();
+        if (!normalPass || !specialPass || !normalPass->vs || !normalPass->ps || !specialPass->vs || !specialPass->ps)
+            continue;
+
+        gamehud12::EmissiveSource source;
+        source.family = gamehud12::SelectedEmissiveFamily(normalPass->vs->cName.c_str(), normalPass->ps->cName.c_str(),
+            specialPass->vs->cName.c_str(), specialPass->ps->cName.c_str());
+        if (source.family == gamehud12::EmissiveFamily::None)
+            continue;
+        if (source.family == gamehud12::EmissiveFamily::Selflight &&
+            normalPass->constants && normalPass->constants->get("s_detail"))
+            continue;
+        const char* normalTexture = nullptr;
+        const char* specialTexture = nullptr;
+        if (!gamepass12::Read(*normalPass, "smp_base", false, source.normal.state, normalTexture) ||
+            !gamepass12::Read(*specialPass, "smp_base", false, source.special.state, specialTexture))
+            continue;
+        if (source.family == gamehud12::EmissiveFamily::Detector3)
+        {
+            gamepass12::State numbersState;
+            const char* numbers = nullptr;
+            if (!gamepass12::Read(*specialPass, "smp_linear", false, numbersState, numbers, nullptr, "s_numbers") ||
+                !gamepass12::ConvertSampler(numbersState.sampler, source.numbersSampler))
+                continue;
+            source.numbersTexture = numbers;
+        }
+        source.childOrdinal = ordinal;
+        source.normal.texture = normalTexture;
+        source.special.texture = specialTexture;
+        sources.push_back(std::move(source));
+    }
 }
 
 bool CRender::CaptureHudSubmissions(std::vector<gamehud12::OwnerDraw>& out)

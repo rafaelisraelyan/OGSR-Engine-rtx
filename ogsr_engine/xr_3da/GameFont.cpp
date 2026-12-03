@@ -58,7 +58,7 @@ void CGameFont::Initialize(LPCSTR cShader, LPCSTR cTextureName, const char* sect
     else
         xr_strcpy(cTexture, sizeof(cTexture), cTextureName);
 
-    uFlags &= ~fsValid;
+    uFlags &= ~(fsValid | fsMultibyte);
     vTS.set(1.f, 1.f); // обязательно !!!
 
     eCurrentAlignment = alLeft;
@@ -244,8 +244,13 @@ u32 CGameFont::SmartLength(const char* S) { return (IsMultibyte() ? mbhMulti2Wid
 
 void CGameFont::OnRender()
 {
+    // Новый вызов producer после отмены кадра формирует текст заново.
+    struct ClearQueue
+    {
+        CGameFont& font;
+        ~ClearQueue() { font.Clear(); }
+    } clear{*this};
     pFontRender->OnRender(*this);
-    strings.clear();
 }
 
 void CGameFont::SetGlyphAtlasSize(int width, int height)

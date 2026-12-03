@@ -216,10 +216,13 @@ bool ReadMaterial(Bytes bytes, uint16_t levelShaderId, SkeletalPartSource& part,
     auto& mesh = part.mesh;
     mesh.shader.assign(shader);
     mesh.surface = ClassifySurface(shader);
+    if (CanonicalShaderName(shader) == "models_selflightl")
+        mesh.surface = SurfaceMode::HudSelflightOnly;
     mesh.texture = SurfaceBaseTextureName(shader, textures);
     const auto passes = DescribeSurfacePasses(mesh.surface);
     mesh.cutout = passes.colorCutout;
-    if (!passes.colorMaterialSupported || (mesh.skinned && mesh.surface == SurfaceMode::Auto))
+    if ((!passes.colorMaterialSupported && mesh.surface != SurfaceMode::HudSelflightOnly) ||
+        (mesh.skinned && mesh.surface == SurfaceMode::Auto))
         part.materialRejection = "ogf_unsupported_material: " + mesh.shader;
     else if (mesh.texture.empty() || mesh.texture.size() > 180)
         part.materialRejection = "ogf_material_texture";
@@ -357,7 +360,7 @@ bool ReadIndices(Bytes bytes, Mesh& mesh, std::string& reason)
     return true;
 }
 
-bool SelectHighestLod(Bytes bytes, Mesh& mesh, std::string& reason)
+bool ReadLodWindows(Bytes bytes, Mesh& mesh, std::string& reason)
 {
     constexpr size_t reservedSize = 4 * sizeof(uint32_t);
     if (bytes.size() < reservedSize)
@@ -367,27 +370,44 @@ bool SelectHighestLod(Bytes bytes, Mesh& mesh, std::string& reason)
     if (!Read(bytes, count) || count == 0 || count > maxWindows ||
         bytes.size() != count * sizeof(FSlideWindow))
         return Fail(reason, "ogf_slide_windows");
-    FSlideWindow selected{};
+    mesh.indexWindows.reserve(count);
+    const auto indices = std::span<const uint16_t>(mesh.indices);
+    // Окна часто перекрываются. Кешируем максимум полных блоков, чтобы
+    // каждый такой блок проверялся по вершинам только один раз.
+    constexpr size_t blockSize = 256;
+    std::vector<int> blockMaximums(indices.size() / blockSize, -1);
     for (uint32_t index = 0; index < count; ++index)
     {
         FSlideWindow window{};
-        if (!Read(bytes, window) || window.offset > mesh.indices.size() ||
-            static_cast<size_t>(window.num_tris) * 3 > mesh.indices.size() - window.offset ||
-            window.num_verts > mesh.vertices.size())
+        if (!Read(bytes, window))
             return Fail(reason, "ogf_slide_window_bounds");
-        if (index == 0)
-            selected = window;
+        const IndexWindow range{window.offset, uint32_t(window.num_tris) * 3u, window.num_verts};
+        if (!IndexWindowFits(range, indices.size(), mesh.vertices.size()))
+            return Fail(reason, "ogf_slide_window_bounds");
+        if (index == 0 && range.indexCount == 0)
+            return Fail(reason, "ogf_empty_slide_window");
+        const size_t end = size_t(range.firstIndex) + range.indexCount;
+        for (size_t at = range.firstIndex; at < end;)
+        {
+            uint32_t greatest = indices[at];
+            if (at % blockSize == 0 && end - at >= blockSize)
+            {
+                int& maximum = blockMaximums[at / blockSize];
+                if (maximum < 0)
+                {
+                    const auto block = indices.subspan(at, blockSize);
+                    maximum = *std::max_element(block.begin(), block.end());
+                }
+                greatest = static_cast<uint32_t>(maximum);
+                at += blockSize;
+            }
+            else
+                ++at;
+            if (greatest >= range.vertexCount)
+                return Fail(reason, "ogf_slide_window_index");
+        }
+        mesh.indexWindows.push_back(range);
     }
-    const size_t size = static_cast<size_t>(selected.num_tris) * 3;
-    if (size == 0 || selected.num_verts == 0)
-        return Fail(reason, "ogf_empty_slide_window");
-    const auto first = mesh.indices.begin() + selected.offset;
-    const auto last = first + size;
-    if (std::any_of(first, last, [&selected](uint16_t index) { return index >= selected.num_verts; }))
-        return Fail(reason, "ogf_slide_window_index");
-    mesh.indices.erase(last, mesh.indices.end());
-    mesh.indices.erase(mesh.indices.begin(), first);
-    mesh.vertices.resize(selected.num_verts);
     return true;
 }
 
@@ -448,17 +468,14 @@ bool ParseSkeletalModel(Bytes source, bool skinned, SkeletalModelSource& model, 
             return Fail(reason, "ogf_shared_slide_windows");
         SkeletalPartSource part;
         auto& mesh = part.mesh;
+        mesh.childOrdinal = static_cast<uint32_t>(parsed.parts.size());
         mesh.skinned = skinned;
         if (!ReadMaterial(chunks[OGF_TEXTURE], header.shader_id, part, reason) ||
             !ReadVertices(chunks[OGF_VERTICES], boneCount, mesh, reason) ||
             !ReadIndices(chunks[OGF_INDICES], mesh, reason))
             return false;
-        if (header.type == MT_SKELETON_GEOMDEF_PM)
-        {
-            if (!SelectHighestLod(chunks[OGF_SWIDATA], mesh, reason))
-                return false;
-            BuildBoneLocalBounds(boneCount, mesh);
-        }
+        if (header.type == MT_SKELETON_GEOMDEF_PM && !ReadLodWindows(chunks[OGF_SWIDATA], mesh, reason))
+            return false;
         parsed.parts.push_back(std::move(part));
     }
     if (parsed.parts.empty())

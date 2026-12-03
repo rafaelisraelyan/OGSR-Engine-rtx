@@ -1,5 +1,6 @@
 #pragma once
 #include "GameDx12Ui.h"
+#include "xrTheoraCpuFrame.h"
 
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 
@@ -8,8 +9,10 @@
 #include "GameDx12Lighting.h"
 #include "GameDx12LocalShadowAllocator.h"
 #include "GameDx12NativeFrame.h"
+#include "GameDx12ScreenSequence.h"
 #include "GameDx12ParticleRenderer.h"
 #include "GameDx12ObjectDrawPackets.h"
+#include "GameDx12HudSelflight.h"
 #include "GameDx12AdaptiveShadowRuntime.h"
 #include "GameDx12FrameStructuredUpload.h"
 #include "GameDx12DetailShadowSnapshot.h"
@@ -93,6 +96,8 @@ public:
     static constexpr uint32_t kNullDescriptor = 0;
     HRESULT BeginScreenTextures(const GameDx12NativeFrame12::Recording& recording);
     gameui12::Image ScreenTexture(const GameDx12NativeFrame12::Recording& recording, const char* name);
+    gameui12::Image ScreenMovieTexture(const GameDx12NativeFrame12::Recording& recording, const char* name,
+        const xrvideo::CpuFrame& frame);
     bool LiveScreenTexture(gameui12::Material handle) const noexcept;
     ID3D12DescriptorHeap* SharedTextureHeap() const noexcept { return m_textureHeap.Get(); }
     uint32_t TextureDescriptorSize() const noexcept { return m_textureDescriptorSize; }
@@ -267,6 +272,7 @@ public:
         const gamelight12::FrameSnapshot& lighting;
         const gamewater12::Frame& water;
         const gameparticle12::RenderInput* particles = nullptr;
+        const gamehud12::EmissiveFrame* hudEmissive = nullptr;
     };
 
     game_shadow12::ShadowDescriptors* ShadowPageDescriptors() const noexcept
@@ -396,7 +402,9 @@ private:
         ComPtr<ID3D12Resource> upload;
         uint64_t footprintBytes = 0;
         DXGI_FORMAT srvFormat = DXGI_FORMAT_UNKNOWN;
+        DXGI_FORMAT hudRawFormat = DXGI_FORMAT_UNKNOWN;
         bool alphaTest = false;
+        uint32_t hudRawDescriptor = kNullDescriptor;
         uint64_t particleVersion = 0;
     };
 
@@ -407,7 +415,10 @@ private:
     };
     HRESULT PrepareParticles(const GameDx12NativeFrame12::Recording& recording, IDXGIAdapter3* adapter,
         const gameparticle12::RenderInput& input, uint32_t capacity, uint64_t uploadBudget,
-        gameparticle12::RenderFrame& frame);
+        gameparticle12::RenderFrame& frame, gameparticle12::RenderFrame* hudFrame = nullptr);
+    HRESULT RecordHudParticles(const GameDx12NativeFrame12::Recording& recording,
+        const gameparticle12::RenderInput& input, const gameparticle12::RenderFrame& hudFrame,
+        uint32_t firstDepthDescriptor, gameparticle12::RecordedParticles& recorded);
     void CompleteParticleUploads(GameDx12NativeFrame12::ParticleUploadOutcome outcome) noexcept;
     gameparticle12::TextureBinding ParticleTextureBinding(uint32_t descriptor) const noexcept;
     gameparticle12::LiveTextureBindings LiveParticleTextures() const noexcept;
@@ -432,6 +443,13 @@ private:
         bool wallmarkClamp = false;
         gameaux12::TransparentMaterial transparency = gameaux12::TransparentMaterial::None;
         bool skinned = false;
+        std::vector<gameaux12::IndexWindow> indexWindows;
+        uint32_t childOrdinal = UINT32_MAX;
+
+        uint32_t DefaultStartIndex() const noexcept
+        {
+            return indexWindows.empty() ? 0 : indexWindows.front().firstIndex;
+        }
     };
 
     struct DeferredPipelines
@@ -488,10 +506,21 @@ private:
     std::vector<TextureGpu12> m_textures;
     // Device-scope записи общего реестра. В m_textureKeys ключи разделены
     // областью, а диапазоны heap не пересекаются с level/shadow slots.
-    std::vector<TextureGpu12> m_screenTextures;
+    struct ScreenTextureGpu12 : TextureGpu12
+    {
+        uint32_t movieSlot = UINT32_MAX;
+        uint64_t movieResidentVersion = 0;
+        xrvideo::Stamp movieResident;
+        xrvideo::Stamp moviePending;
+    };
+    std::vector<ScreenTextureGpu12> m_screenTextures;
+    std::unordered_map<std::string, gameui12::ScreenSequence> m_screenSources;
+    std::vector<uint32_t> m_screenMoviePending;
+    std::array<std::vector<uint32_t>, GameDx12NativeFrame12::kFrameCount> m_screenMovieActive;
     gameui12::Renderer m_screenRenderer;
     std::array<ParticleTransfer, GameDx12NativeFrame12::kFrameCount> m_screenTransfers{};
     uint32_t m_screenUploadSlot = UINT32_MAX;
+    uint32_t m_screenContinualTime = 0;
     uint32_t m_screenDescriptorFirst = 0, m_screenDescriptorCount = 0;
     std::vector<DrawSource12> m_draws;
     std::array<ShadowCasterTree, 2> m_shadowCasters;
@@ -514,6 +543,9 @@ private:
     ComPtr<ID3D12PipelineState> m_pipelineUv24;
     ComPtr<ID3D12PipelineState> m_pipelineUv24Cutout;
     ComPtr<ID3D12PipelineState> m_pipelineSkeletal;
+    ComPtr<ID3D12PipelineState> m_hudContactPrepass;
+    ComPtr<ID3D12PipelineState> m_hudContactShaded;
+    gamehud12::SelflightPipelineCache m_hudSelflight;
     ComPtr<ID3D12PipelineState> m_pipelineDetail;
     ComPtr<ID3D12PipelineState> m_pipelinePuddle;
     std::array<ComPtr<ID3D12PipelineState>, 3> m_waterPipelines;

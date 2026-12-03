@@ -1,0 +1,190 @@
+#pragma once
+
+#include "GameDx12HudEmissive.h"
+
+#include <d3d12.h>
+#include <wrl/client.h>
+#include <algorithm>
+#include <utility>
+#include <vector>
+
+namespace gamehud12
+{
+constexpr uint32_t kSelflightMaterial = 262144u;
+
+inline constexpr const char* kHudSelflightMathHlsl = R"(
+float3 DecodeHudSelflight(float3 encoded)
+{
+    // R4 accum_emissivel: преобразование после фильтрации UNORM.
+    return pow(max(encoded, 0.0f), 2.2f);
+}
+
+float3 ComposeHudSelflight(float3 nativeLit, float3 sourceLinear, float accumulatorAlpha)
+{
+    // У выбранного материала оба прохода используют тот же s_base и sampler.
+    return nativeLit + sourceLinear + accumulatorAlpha * sourceLinear;
+}
+)";
+
+struct SelflightPipelineKey
+{
+    gamepass12::Sampler sampler;
+    D3D12_CULL_MODE cull = D3D12_CULL_MODE_BACK;
+    D3D12_COMPARISON_FUNC depth = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+    bool counterClockwise = false;
+    bool depthClip = true;
+    bool contact = false;
+    bool operator==(const SelflightPipelineKey&) const = default;
+};
+
+inline bool ResolveSelflightPipelineKey(const EmissiveSource& source, bool contact, SelflightPipelineKey& key) noexcept
+{
+    if (source.family != EmissiveFamily::Selflight)
+        return false;
+    const auto& normal = source.normal.state;
+    const auto& special = source.special.state;
+    // Native D32 воспроизводит одно покрытие для строго выбранной пары.
+    // Несовпадающие draw states требуют отдельного двухпроходного consumer.
+    const auto normalColor = [](const gamepass12::State& pass)
+    {
+        return !pass.blend.AlphaToCoverageEnable && !pass.blend.IndependentBlendEnable &&
+            !pass.blend.RenderTarget[0].BlendEnable &&
+            pass.blend.RenderTarget[0].RenderTargetWriteMask == D3D11_COLOR_WRITE_ENABLE_ALL &&
+            pass.alphaReference == 0;
+    };
+    const auto compatibleRaster = [](const D3D11_RASTERIZER_DESC& desc)
+    {
+        return desc.FillMode == D3D11_FILL_SOLID &&
+            desc.CullMode >= D3D11_CULL_NONE && desc.CullMode <= D3D11_CULL_BACK &&
+            !desc.DepthBias && desc.DepthBiasClamp == 0 && desc.SlopeScaledDepthBias == 0 &&
+            !desc.ScissorEnable && !desc.MultisampleEnable && !desc.AntialiasedLineEnable;
+    };
+    const auto& front = normal.depth.FrontFace;
+    if (!normalColor(normal) || !normalColor(special) ||
+        !compatibleRaster(normal.raster) || !compatibleRaster(special.raster) ||
+        normal.raster.CullMode != special.raster.CullMode ||
+        normal.raster.FrontCounterClockwise != special.raster.FrontCounterClockwise ||
+        normal.raster.DepthClipEnable != special.raster.DepthClipEnable ||
+        !normal.depth.DepthEnable || normal.depth.DepthWriteMask != D3D11_DEPTH_WRITE_MASK_ALL ||
+        (normal.depth.DepthFunc != D3D11_COMPARISON_LESS && normal.depth.DepthFunc != D3D11_COMPARISON_LESS_EQUAL) ||
+        !normal.depth.StencilEnable || normal.stencilReference != 1 ||
+        normal.depth.StencilReadMask != 255 || normal.depth.StencilWriteMask != 127 ||
+        front.StencilFunc != D3D11_COMPARISON_ALWAYS || front.StencilPassOp != D3D11_STENCIL_OP_REPLACE ||
+        front.StencilFailOp != D3D11_STENCIL_OP_KEEP || front.StencilDepthFailOp != D3D11_STENCIL_OP_KEEP ||
+        !special.depth.DepthEnable || special.depth.DepthWriteMask != D3D11_DEPTH_WRITE_MASK_ZERO ||
+        special.depth.DepthFunc != D3D11_COMPARISON_LESS_EQUAL || special.depth.StencilEnable)
+        return false;
+    gamepass12::Sampler sampler, specialSampler;
+    if (!gamepass12::ConvertSampler(normal.sampler, sampler) ||
+        !gamepass12::ConvertSampler(special.sampler, specialSampler) || sampler != specialSampler)
+        return false;
+    key = {sampler, static_cast<D3D12_CULL_MODE>(normal.raster.CullMode),
+        static_cast<D3D12_COMPARISON_FUNC>(normal.depth.DepthFunc), normal.raster.FrontCounterClockwise != 0,
+        normal.raster.DepthClipEnable != 0, contact};
+    return true;
+}
+
+class SelflightPipelineCache
+{
+    using Blob = Microsoft::WRL::ComPtr<ID3DBlob>;
+    using Root = Microsoft::WRL::ComPtr<ID3D12RootSignature>;
+    using Pso = Microsoft::WRL::ComPtr<ID3D12PipelineState>;
+
+public:
+    struct Binding
+    {
+        ID3D12RootSignature* root = nullptr;
+        ID3D12PipelineState* pipeline = nullptr;
+    };
+
+    void Configure(const D3D12_GRAPHICS_PIPELINE_STATE_DESC& blueprint, ID3DBlob& serialized,
+        ID3DBlob& vertex, ID3DBlob& pixel, ID3DBlob* contact = nullptr)
+    {
+        m_blueprint = blueprint;
+        m_serialized = &serialized;
+        m_vertex = &vertex;
+        m_pixel = &pixel;
+        m_contact = contact;
+    }
+
+    Binding Find(ID3D12Device& device, const SelflightPipelineKey& key)
+    {
+        if (!m_serialized || !m_vertex || !m_pixel || (key.contact && !m_contact))
+            return {};
+        const auto found = std::find_if(m_entries.begin(), m_entries.end(),
+            [&](const Entry& entry) { return entry.key == key; });
+        if (found != m_entries.end())
+            return {found->root.Get(), found->pipeline.Get()};
+
+        auto& entry = m_entries.emplace_back();
+        entry.key = key;
+        Microsoft::WRL::ComPtr<ID3D12RootSignatureDeserializer> deserializer;
+        if (FAILED(D3D12CreateRootSignatureDeserializer(m_serialized->GetBufferPointer(),
+            m_serialized->GetBufferSize(), IID_PPV_ARGS(deserializer.GetAddressOf()))))
+            return {};
+        auto desc = *deserializer->GetRootSignatureDesc();
+        std::vector<D3D12_STATIC_SAMPLER_DESC> samplers(desc.pStaticSamplers,
+            desc.pStaticSamplers + desc.NumStaticSamplers);
+        const auto base = std::find_if(samplers.begin(), samplers.end(),
+            [](const auto& sampler) { return sampler.ShaderRegister == 0 && sampler.RegisterSpace == 0; });
+        if (base == samplers.end())
+            return {};
+        *base = key.sampler.Static();
+        desc.pStaticSamplers = samplers.data();
+
+        Blob signature;
+        if (FAILED(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1,
+                signature.GetAddressOf(), nullptr)) ||
+            FAILED(device.CreateRootSignature(0, signature->GetBufferPointer(), signature->GetBufferSize(),
+                IID_PPV_ARGS(entry.root.GetAddressOf()))))
+            return {};
+
+        auto pso = m_blueprint;
+        auto* ps = (key.contact ? m_contact : m_pixel).Get();
+        pso.pRootSignature = entry.root.Get();
+        pso.VS = {m_vertex->GetBufferPointer(), m_vertex->GetBufferSize()};
+        pso.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
+        pso.RasterizerState.CullMode = key.cull;
+        pso.RasterizerState.FrontCounterClockwise = key.counterClockwise;
+        pso.RasterizerState.DepthClipEnable = key.depthClip;
+        pso.DepthStencilState.DepthFunc = key.depth;
+        if (FAILED(device.CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(entry.pipeline.GetAddressOf()))))
+        {
+            entry.root.Reset();
+            return {};
+        }
+        return {entry.root.Get(), entry.pipeline.Get()};
+    }
+
+    void Reset() noexcept
+    {
+        m_entries.clear();
+        m_serialized.Reset();
+        m_vertex.Reset();
+        m_pixel.Reset();
+        m_contact.Reset();
+        m_blueprint = {};
+    }
+
+    void Quarantine() noexcept
+    {
+        for (auto& entry : m_entries)
+        {
+            entry.pipeline.Detach();
+            entry.root.Detach();
+        }
+        Reset();
+    }
+
+private:
+    struct Entry
+    {
+        SelflightPipelineKey key;
+        Root root;
+        Pso pipeline;
+    };
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC m_blueprint{};
+    Blob m_serialized, m_vertex, m_pixel, m_contact;
+    std::vector<Entry> m_entries;
+};
+}

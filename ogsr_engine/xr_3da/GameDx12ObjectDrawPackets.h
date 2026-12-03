@@ -48,8 +48,10 @@ bool VisitObjectColorPackets(const ObjectGeometryView<Mesh>& geometry, const Obj
         const auto* mesh = geometry.Resolve(handle, object);
         if (!mesh)
             continue;
-        const auto route = DescribeSurfacePasses(mesh->surface).colorRoute;
-        emit(handle, *mesh, route == ColorPacketRoute::Deferred);
+        const auto pass = DescribeSurfacePasses(mesh->surface);
+        if (!pass.colorMaterialSupported)
+            continue;
+        emit(handle, *mesh, pass.colorRoute == ColorPacketRoute::Deferred);
         submitted = true;
     }
     return submitted;

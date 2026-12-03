@@ -27,6 +27,12 @@ V vertex(float3 position : POSITION, uint color : COLOR, float2 uv : TEXCOORD)
     V v;
     v.position = float4(((position.xy + 0.5) * inverseOutput * 2 - 1) * float2(1,-1), 0, 1);
     v.color = float4((color >> 16) & 255, (color >> 8) & 255, color & 255, color >> 24) / 255.0;
+    // hud_scope.vs сохраняет исходные координаты и BGRA из R4 TL input layout.
+    if (pixelMode == 7)
+    {
+        v.position = float4((position.xy * inverseOutput * 2 - 1) * float2(1,-1), 0.0001, 0.9999);
+        v.color = v.color.bgra;
+    }
     if (pixelMode == 3) v.color = float4(v.color.rgb * 2, 1);
     if (pixelMode == 4) v.color = float4(v.color.rgb * 4, 1);
     v.uv = uv;
@@ -50,6 +56,15 @@ float4 pixel(V v) : SV_Target
         color.rgb = lerp(v.color.rgb, texel.rgb, color.a);
         clip(color.a - 0.0000001);
     }
+    // hud_movie.s -> yuv2rgb.ps: RGBA8 хранит V,U,Y, а итоговую
+    // alpha задаёт TL-вершина. Матрица совпадает с R4.
+    if (pixelMode == 6)
+    {
+        const float3 y = float3(1.16406f, 1.16406f, 1.16406f) * texel.z;
+        const float3 u = float3(0, -0.390625f, 2.01562f) * texel.y;
+        const float3 v6 = float3(1.59765f, -0.8125f, 0) * texel.x;
+        return float4(y + u + v6 + float3(-0.86961f, 0.53076f, -1.0786f), v.color.a);
+    }
     return color;
 }
 )HLSL";
@@ -60,6 +75,7 @@ class Capture final : public IUIRender
     const GameDx12NativeFrame12::Recording& recording;
     IUIRender* legacy;
     Pass pass{};
+    CTexture* movieBinding = nullptr;
     Image image{};
     State state{};
     std::vector<Vertex> pending;
@@ -67,6 +83,7 @@ class Capture final : public IUIRender
     ePrimitiveType primitive = ptNone;
     u32 maxVertices = 0;
     float scaleX, scaleY;
+    const float scopeAspect;
 
 public:
     Frame frame;
@@ -79,7 +96,8 @@ public:
         uint64_t serial, Domain domain)
         : textures(owner), recording(rec), legacy(UIRender),
           scaleX(static_cast<float>(rec.width) / std::max(1u, Device.dwWidth)),
-          scaleY(static_cast<float>(rec.height) / std::max(1u, Device.dwHeight))
+          scaleY(static_cast<float>(rec.height) / std::max(1u, Device.dwHeight)),
+          scopeAspect(Device.fASPECT)
     {
         frame.deviceEpoch = epoch;
         frame.serial = serial;
@@ -92,14 +110,24 @@ public:
     void SetShader(IUIShader& input) override
     {
         pass = {};
+        image = {};
         const auto status = ReadPass(input, pass, state.domain);
+        movieBinding = std::exchange(pass.movieTexture, nullptr);
         if (status != PassStatus::Ready)
             rejectedPasses |= 1u << static_cast<unsigned>(status);
-        image = status == PassStatus::Ready ? textures.ScreenTexture(recording, pass.texture) : Image{};
+        else if (pass.pixel == Pixel::Movie)
+        {
+            if (movieBinding)
+                if (const auto snapshot = ReadMovieFrame(*movieBinding))
+                    image = textures.ScreenMovieTexture(recording, pass.texture, *snapshot);
+        }
+        else
+            image = textures.ScreenTexture(recording, pass.texture);
         state.material = image.handle;
         state.alphaRef = pass.alphaRef;
         state.cull = pass.cull;
     }
+    CTexture* CurrentMovie() const noexcept { return movieBinding; }
     void SetAlphaRef(int value) override { state.alphaRef = static_cast<uint8_t>(std::clamp(value, 0, 255)); }
     void SetScissor(Irect* rect) override
     {
@@ -129,8 +157,8 @@ public:
         }
         if (point == pttTL)
         {
-            x *= scaleX;
-            y *= scaleY;
+            x = ScaleScreenCoordinate(x, scaleX, pass.pixel);
+            y = ScaleScreenCoordinate(y, scaleY, pass.pixel);
         }
         pending.push_back({x, y, z, color, u, v});
     }
@@ -168,6 +196,8 @@ public:
         if (primitive == ptNone)
             failure = E_INVALIDARG;
         else if (point != (state.domain == Domain::Screen ? pttTL : pttLIT))
+            ++unsupported;
+        else if (pass.pixel == Pixel::Scope && !TransformScopeUv(pending, scopeAspect))
             ++unsupported;
         else
             Add(state, pass, static_cast<Primitive>(primitive), pending);
@@ -233,8 +263,11 @@ public:
                         for (unsigned index : {0u, 1u, 2u, 3u, 2u, 1u})
                         {
                             const auto& v = quad[index];
-                            target.vertices.push_back({v.x * target.capture.scaleX, v.y * target.capture.scaleY,
-                                0, v.color, v.u, v.v});
+                            // CGameFont вычитает полпикселя в координатах Device.
+                            // Шейдер прибавляет полпикселя уже в координатах выхода.
+                            const float x = (v.x + 0.5f) * target.capture.scaleX - 0.5f;
+                            const float y = (v.y + 0.5f) * target.capture.scaleY - 0.5f;
+                            target.vertices.push_back({x, y, 0, v.color, v.u, v.v});
                         }
                     });
                 data.capture.Add(data.state, data.pass, Primitive::TriList, data.vertices);
@@ -260,6 +293,14 @@ bool DrawFont(CGameFont& font, const Shader* shader, float sx, float sy, bool sh
     if (!captureScope)
         return false;
     captureScope->Font(font, shader, sx, sy, shadows);
+    return true;
+}
+
+bool CapturedMovieTexture(CTexture*& movie) noexcept
+{
+    if (!captureScope)
+        return false;
+    movie = captureScope->CurrentMovie();
     return true;
 }
 

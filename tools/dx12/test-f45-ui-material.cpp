@@ -56,5 +56,56 @@ int main()
         ConvertScreenPass("stub_notransform_t", "stub_default", state, "ui\\detector", result, Domain::World) != PassStatus::Shader ||
         ConvertScreenPass("stub_default", "stub_default", state, "ui\\detector", result) != PassStatus::Shader)
         return 7;
-    std::puts("PASS production TL/LIT conversion, sampler, alpha, raster, depth and rejected shader domains");
+
+    // hud_scope.s: один TL pass, srcalpha/invsrcalpha, глубина отключена.
+    state.depth.DepthEnable = FALSE;
+    state.depth.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+    state.alphaReference = 0;
+    state.sampler.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
+    if (ConvertScreenPass("hud_scope", "hud_scope", state, "wpn\\wpn_crosshair", result) != PassStatus::Ready ||
+        result.pixel != Pixel::Scope || result.depthTest || result.depthWrite ||
+        result.src != D3D12_BLEND_SRC_ALPHA || result.dst != D3D12_BLEND_INV_SRC_ALPHA ||
+        ConvertScreenPass("hud_scope", "stub_default", state, "wpn\\wpn_crosshair", result) != PassStatus::Shader ||
+        ConvertScreenPass("hud_scope", "hud_scope", state, "wpn\\wpn_crosshair", result, Domain::World) != PassStatus::Shader ||
+        ConvertScreenPass("3dss_reticle", "3dss_reticle", state, "wpn\\wpn_crosshair", result) != PassStatus::Shader)
+        return 8;
+    constexpr float cameraHeightOverWidth = .5f; // Ширина render target не участвует в ogse_c_screen.y.
+    Vertex a{-2.f, 10.f, 0.f, 0x14642ECB, 0.f, .25f};
+    Vertex b{18.f, 10.f, 0.f, 0x14642ECB, 1.f, .25f};
+    std::array strip{a, b};
+    if (TransformScopeUv(strip, 0.f) || TransformScopeUv(strip, std::numeric_limits<float>::infinity()) ||
+        strip[0].u != a.u || strip[1].u != b.u || !TransformScopeUv(strip, cameraHeightOverWidth))
+        return 9;
+    // По hud_scope.ps при aspect=.5: коэффициент 1.25, смещение -.125.
+    // Середина и четверти проверяют перенос линейного преобразования до интерполяции.
+    if (strip[0].u != -.125f || strip[1].u != 1.125f ||
+        std::lerp(strip[0].u, strip[1].u, .5f) != .5f ||
+        std::lerp(strip[0].u, strip[1].u, .25f) != .1875f ||
+        strip[0].x != a.x || strip[1].y != b.y || strip[0].v != a.v || strip[0].argb != a.argb)
+        return 10;
+    // В штатном scopes.xml CUIStaticItem отдаёт TL координату -0.5
+    // для начала экрана. Shader stock hud\default прибавляет 0.5.
+    state.sampler.AddressU = state.sampler.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+    if (ConvertScreenPass("stub_notransform_t", "stub_default", state, "wpn\\wpn_crosshair", result) != PassStatus::Ready ||
+        result.pixel != Pixel::Modulate || result.depthTest || result.depthWrite ||
+        result.src != D3D12_BLEND_SRC_ALPHA || result.dst != D3D12_BLEND_INV_SRC_ALPHA || result.alphaRef != 0 ||
+        result.sampler.Static().AddressU != D3D12_TEXTURE_ADDRESS_MODE_CLAMP ||
+        result.sampler.Static().AddressV != D3D12_TEXTURE_ADDRESS_MODE_CLAMP)
+        return 12;
+    constexpr float ratio = 1.5f;
+    for (const Pixel pixel : {Pixel::Modulate, Pixel::Font, Pixel::InvertedAlpha, Pixel::Multiply2,
+            Pixel::Multiply4, Pixel::MaskAlpha, Pixel::Movie})
+    {
+        if (ScaleScreenCoordinate(-.5f, ratio, pixel) != -.5f ||
+            ScaleScreenCoordinate(1279.5f, ratio, pixel) != 1919.5f ||
+            ScaleScreenCoordinate(71.25f, 1.f, pixel) != 71.25f ||
+            ScaleScreenCoordinate(719.5f, .75f, pixel) != 539.5f)
+            return 13;
+    }
+    if (ScaleScreenCoordinate(-.5f, ratio, Pixel::Scope) != -.75f ||
+        ScaleScreenCoordinate(1279.5f, ratio, Pixel::Scope) != 1919.25f)
+        return 14;
+    std::puts("PASS stock scope TL viewport mapping with explicit hud_scope control");
+    std::printf("PASS production TL/LIT conversion and HUD scope UV: %.4f, %.4f, %.4f\n",
+        strip[0].u, std::lerp(strip[0].u, strip[1].u, .25f), strip[1].u);
 }

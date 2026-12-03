@@ -20,6 +20,8 @@
 #include <cstring>
 #include <iterator>
 
+bool GameDx12UsesR4DeferredWeaponBase(LPCSTR name);
+
 namespace gameaux12
 {
 struct GameVisuals::HemiScratch
@@ -280,6 +282,8 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
     m_frame.traceId = TraceId();
     m_frame.objects.clear();
     m_frame.hudObjects.clear();
+    m_hudEmissive.Invalidate(m_frame.epoch);
+    m_hudEmissive.session = m_frame.session;
     m_frame.objectMeshes.clear();
     m_frame.poses.clear();
     m_rigidCounts = {};
@@ -392,6 +396,7 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
     if (rigidEnabled || skinnedEnabled || !hud.empty())
     {
         m_objects = level.Objects.o_count();
+        std::vector<gamehud12::EmissiveSource> emissiveSources;
         auto enqueueCapture = [&](CObject* object, IRenderVisual* visual, const Model& modelData,
                                   bool skinned, Counts& counts,
                                   uint32_t levelIndex, const gamehud12::OwnerDraw* hudDraw)
@@ -475,6 +480,25 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
                 return;
             }
 
+            if (hudDraw)
+            {
+                GameDx12CaptureHudEmissiveSources(*visual, visibleChildren, emissiveSources);
+                if (emissiveSources.size() <= UINT32_MAX - m_hudEmissive.parts.size())
+                {
+                    entry.firstHudEmissivePart = static_cast<uint32_t>(m_hudEmissive.parts.size());
+                    for (auto& source : emissiveSources)
+                    {
+                        if (source.childOrdinal >= parts.size())
+                            continue;
+                        const auto& part = parts[source.childOrdinal];
+                        // У прохода может пока отсутствовать зарегистрированная native-геометрия.
+                        const auto mesh = part.requiredBones <= bones ? part.mesh : kInvalidMesh;
+                        m_hudEmissive.parts.push_back({mesh, std::move(source)});
+                        ++entry.hudEmissivePartCount;
+                    }
+                }
+            }
+
             const uint32_t rawBoneOffset = static_cast<uint32_t>(m_rawBones.size());
             m_rawBones.resize(rawBoneOffset + bones);
             for (uint16_t bone = 0; bone < bones; ++bone)
@@ -525,10 +549,21 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
             loadIoMs += ioTimer.ElapsedMs();
 
             uint64_t sourceBytes = 0;
-            for (const auto& part : source.parts)
+            for (auto& part : source.parts)
+            {
+                auto& mesh = part.mesh;
+                // R4 MODELEbB без Alpha-Blend выбирает тот же deferred base,
+                // что MODEL без alpha test. Проверяем библиотеку текущего runtime.
+                if (mesh.surface == SurfaceMode::Auto && CanonicalShaderName(mesh.shader) == "models_weapons" &&
+                    !mesh.texture.empty() && mesh.texture.size() <= 180 &&
+                    GameDx12UsesR4DeferredWeaponBase(mesh.shader.c_str()))
+                {
+                    mesh.surface = SurfaceMode::Opaque;
+                    part.materialRejection.clear();
+                }
                 if (part.materialRejection.empty())
-                    sourceBytes += part.mesh.vertices.size() * sizeof(Vertex) +
-                        part.mesh.indices.size() * sizeof(uint16_t);
+                    sourceBytes += mesh.vertices.size() * sizeof(Vertex) + mesh.indices.size() * sizeof(uint16_t);
+            }
             if (sourceBytes > kMaxBatchBytes)
                 rejected = "ogf_geometry_budget";
             else if (sourceBytes > kMaxBatchBytes - batchBytes)
@@ -751,11 +786,55 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
         std::memcpy(&m_frame.itemViewProjection, &Device.mFullTransform_hud, sizeof(Fmatrix));
         const auto firstHud = std::ranges::find(m_frame.objects, true, &ObjectDraw::hud);
         m_frame.hudObjects.assign(firstHud, m_frame.objects.end());
+        uint32_t nextEmissivePart = 0;
+        bool detector3Selected = false;
+        for (auto& draw : m_frame.hudObjects)
+        {
+            const auto first = draw.firstHudEmissivePart;
+            draw.firstHudEmissivePart = nextEmissivePart;
+            for (uint32_t part = first; part < first + draw.hudEmissivePartCount; ++part)
+            {
+                auto& source = m_hudEmissive.parts[part];
+                detector3Selected |= source.source.family == gamehud12::EmissiveFamily::Detector3;
+                if (nextEmissivePart != part)
+                    m_hudEmissive.parts[nextEmissivePart] = std::move(source);
+                ++nextEmissivePart;
+            }
+        }
+        m_hudEmissive.parts.resize(nextEmissivePart);
+        if (nextEmissivePart != 0)
+        {
+            const float pdaAffect = shader_exports.get_pda_params().x;
+            const float alpha = gamehud12::SelflightAccumulatorAlpha(pdaAffect);
+            if (Finite(pdaAffect) && Finite(alpha))
+            {
+                auto& inputs = m_hudEmissive.inputs.emplace();
+                inputs.deviceFrame = Device.dwFrame;
+                inputs.pdaAffect = pdaAffect;
+                inputs.selflightAccumulatorAlpha = alpha;
+                if (detector3Selected)
+                {
+                    gamehud12::Detector3Inputs detector3;
+                    detector3.timerZ = Device.fTimeGlobal / 10.0f;
+                    const auto detector = shader_exports.get_detector_params();
+                    detector3.detector = {detector.x, detector.y};
+                    bool finite = Finite(detector3.timerZ);
+                    for (uint32_t index = 0; index < detector3.artefacts.size(); ++index)
+                    {
+                        const auto& artefact = shader_exports.get_artefact_position(index);
+                        const auto& anomaly = shader_exports.get_anomaly_position(index);
+                        detector3.artefacts[index] = {artefact.x, artefact.y};
+                        detector3.anomalies[index] = {anomaly.x, anomaly.y};
+                        finite &= Finite(artefact.x) && Finite(artefact.y) && Finite(anomaly.x) && Finite(anomaly.y);
+                    }
+                    if (finite)
+                        inputs.detector3 = std::move(detector3);
+                }
+            }
+        }
         m_frame.objects.erase(firstHud, m_frame.objects.end());
         m_captureItems.resize(m_frame.objects.size());
         m_capturedObjects.resize(m_frame.objects.size());
-        if (Device.dwFrame % 120 == 0)
-            Msg("ph_dx12_hud: submitted_visuals=%zu captured_visuals=%zu", hud.size(), m_frame.hudObjects.size());
     }
     const uint32_t itemCount = static_cast<uint32_t>(m_frame.objects.size());
     poseBoundsMs = poseMs;
@@ -888,6 +967,15 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
             m_objects, static_cast<uint32_t>(m_frame.objects.size()),
             static_cast<uint32_t>(m_frame.poses.size()));
     }
+    m_hudEmissive.registryGeneration = m_frame.registryGeneration;
+    if (!hud.empty() && Device.dwFrame % 120 == 0)
+    {
+        const auto& emissive = HudEmissiveSnapshot();
+        const bool current = emissive.Matches(m_frame.session, m_frame.epoch, m_frame.registryGeneration, Device.dwFrame);
+        Msg("ph_dx12_hud: submitted_visuals=%zu captured_visuals=%zu emissive_parts=%zu emissive_inputs=%d detector3_inputs=%d",
+            hud.size(), m_frame.hudObjects.size(), emissive.parts.size(), current ? 1 : 0,
+            current && emissive.inputs->detector3 ? 1 : 0);
+    }
     return true;
 }
 
@@ -902,6 +990,7 @@ void GameVisuals::InvalidateFrame(uint64_t epoch)
     m_frame.registryGeneration = 0;
     m_frame.objects.clear();
     m_frame.hudObjects.clear();
+    m_hudEmissive.Invalidate(epoch);
     m_frame.objectMeshes.clear();
     m_frame.poses.clear();
     for (auto& group : m_frame.details)

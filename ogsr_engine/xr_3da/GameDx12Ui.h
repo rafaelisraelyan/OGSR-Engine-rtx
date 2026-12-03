@@ -1,23 +1,27 @@
 #pragma once
 
 #include "GameDx12UiCommands.h"
+#include "GameDx12UiFrameMode.h"
 #include "GameDx12FrameStructuredUpload.h"
 #include "GameDx12NativeFrame.h"
 #include "GameDx12SelectedPass.h"
 #include <DirectXMath.h>
 #include <d3d12.h>
+#include <memory>
 #include <string_view>
 
 class CGameFont;
+class CTexture;
 class GameDx12StaticScene12;
 struct Shader;
 class IUIShader;
-void GameDx12DrawGameScreenUi(bool menu, bool readyLevel);
+void GameDx12DrawGameScreenUi(bool readyLevel);
+namespace xrvideo { struct CpuFrame; }
 
 namespace gameui12
 {
 // Значения получены из активного элемента R4, включая Lua override.
-enum class Pixel : uint8_t { Modulate, Font, InvertedAlpha, Multiply2, Multiply4, MaskAlpha };
+enum class Pixel : uint8_t { Modulate, Font, InvertedAlpha, Multiply2, Multiply4, MaskAlpha, Movie, Scope };
 struct Pass
 {
     const char* texture = nullptr;
@@ -34,6 +38,7 @@ struct Pass
     D3D12_COMPARISON_FUNC depth = D3D12_COMPARISON_FUNC_ALWAYS;
     bool depthTest = false;
     bool depthWrite = false;
+    CTexture* movieTexture = nullptr; // Borrowed только для owner-thread SetShader.
 };
 enum class PassStatus { Ready, Shader, Binding, DepthStencil, Raster, Blend, Sampler };
 PassStatus ConvertScreenPass(std::string_view vs, std::string_view ps, const gamepass12::State& state,
@@ -48,6 +53,8 @@ bool Enabled() noexcept;
 PassStatus ReadPass(const Shader* shader, Pass& result, Domain domain = Domain::Screen);
 PassStatus ReadPass(IUIShader& shader, Pass& result, Domain domain = Domain::Screen);
 bool DrawFont(CGameFont& font, const Shader* shader, float sx, float sy, bool shadows);
+bool CapturedMovieTexture(CTexture*& movie) noexcept;
+std::shared_ptr<const xrvideo::CpuFrame> ReadMovieFrame(CTexture& movie);
 
 // Один сборщик и один upload на активный frame slot NativeFrame.
 class Renderer
@@ -81,13 +88,5 @@ private:
     std::array<game_shadow12::FrameStructuredUpload, GameDx12NativeFrame12::kFrameCount> m_itemSlots;
 };
 
-enum class FrameMode { Inactive, StartupMenu, Loading, Gameplay, PausedOverlay };
-constexpr FrameMode SelectMode(bool active, bool loading, bool readyLevel, bool menu, bool paused) noexcept
-{
-    if (!active) return FrameMode::Inactive;
-    if (loading) return FrameMode::Loading;
-    if (!readyLevel) return FrameMode::StartupMenu;
-    return menu || paused ? FrameMode::PausedOverlay : FrameMode::Gameplay;
-}
 }
 #include "GameDx12UiMaterial.inl"

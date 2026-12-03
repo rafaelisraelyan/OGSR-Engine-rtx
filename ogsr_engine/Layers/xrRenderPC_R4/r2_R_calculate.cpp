@@ -8,6 +8,8 @@
 #include "../../xr_3da/GameDx12ParticleCapture.h"
 #include "../../xr_3da/GameDx12ParticleRenderer.h"
 #include "../../xr_3da/xr_object.h"
+#include "../xrRender/FSkinned.h"
+#include "../xrRender/SkeletonCustom.h"
 #include <cstdlib>
 #include <cstring>
 #endif
@@ -424,13 +426,52 @@ bool GameDx12UseR4ParticleSubmissions() noexcept
 }
 
 bool GameDx12CaptureR4ParticleSubmissions(gameparticle12::Snapshot& snapshot, gameparticle12::WorldSubmissions& source,
-    uint32_t width, uint32_t height)
+    gameparticle12::HudCapture* hud, uint32_t width, uint32_t height)
 {
-    return RImplementation.CaptureParticleSubmissions(snapshot, source, width, height);
+    return RImplementation.CaptureParticleSubmissions(snapshot, source, hud, width, height);
+}
+
+namespace
+{
+std::optional<gameorder12::SelectedDynamicSurface> CaptureDynamicSurface(
+    CObject& object, dxRender_Visual& visual, float lod)
+{
+    const auto generation = object.Dx12Generation();
+    auto* skeleton = smart_cast<CKinematics*>(object.Visual());
+    auto* child = smart_cast<CSkeletonX*>(&visual);
+    if (!generation || !skeleton || !child ||
+        std::ranges::count(skeleton->children, &visual) != 1)
+        return std::nullopt;
+    const auto ordinal = child->OriginalChildIndex();
+    if (ordinal >= skeleton->children.size())
+        return std::nullopt;
+
+    gameorder12::SelectedWindow selection{};
+    if (auto* mesh = smart_cast<CSkeletonX_PM*>(&visual))
+    {
+        if (!mesh->CaptureIndexWindow(lod, selection.ordinal, selection.geometry))
+            return std::nullopt;
+    }
+    else if (auto* mesh = smart_cast<CSkeletonX_ST*>(&visual))
+    {
+        if (!mesh->CaptureIndexWindow(selection.geometry))
+            return std::nullopt;
+    }
+    else
+        return std::nullopt;
+    return gameorder12::SelectedDynamicSurface{generation, ordinal, selection};
+}
+
+bool MatchesSurfaceVertexProgram(std::string_view name, std::string_view program, bool dynamic) noexcept
+{
+    // VS скининга R4 имеет суффикс _0.._4. У статики ожидается базовое имя.
+    return name == program || (dynamic && name.size() == program.size() + 2 && name.starts_with(program) &&
+        name[program.size()] == '_' && name.back() >= '0' && name.back() <= '4');
+}
 }
 
 bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, gameparticle12::WorldSubmissions& source,
-    u32 width, u32 height)
+    gameparticle12::HudCapture* hud, u32 width, u32 height)
 {
     if (!Device.bNativeDx12Viewport || !g_SpatialSpace || !g_pGameLevel || !g_pGamePersistent ||
         snapshot.frame != Device.dwFrame || !source.frame.scene || source.frame.session != snapshot.session ||
@@ -446,6 +487,20 @@ bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, gam
         return true;
     if (std::exchange(m_bFirstFrameAfterReset, false))
         return true;
+
+    if (hud)
+    {
+        hud->snapshot.session = snapshot.session;
+        hud->snapshot.epoch = snapshot.epoch;
+        hud->snapshot.frame = snapshot.frame;
+        hud->snapshot.mode = gameparticle12::CaptureMode::Submitted;
+        auto& view = hud->submitted.view;
+        view.identity = source.frame;
+        view.identity.domain = gameorder12::Domain::Hud;
+        std::memcpy(view.identity.viewProjection.data(), &Device.mFullTransform_hud2, sizeof(Fmatrix));
+        const auto& projection = Device.mProject_hud2;
+        view.projectionDepth = {projection._33, projection._43, projection._34, projection._44};
+    }
 
     // Камера готова, TTAPI этого кадра ещё не запущен.
     r_main.sync();
@@ -505,7 +560,7 @@ bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, gam
         return table.try_emplace(key, static_cast<uint32_t>(table.size() + 1)).first->second;
     };
     const auto admit = [&](IRenderable* owner, dxRender_Visual* visual, const Fmatrix& placement, const SPass* pass,
-        gameorder12::Phase phase, uint8_t group, uint8_t passIndex, float squaredDistance)
+        gameorder12::Phase phase, uint8_t group, uint8_t passIndex, float squaredDistance, float lodSsa = 0.0f)
     {
         const auto drawOrdinal = ++ordinal;
         if (!visual || !pass || !pass->state || !pass->state->state)
@@ -534,16 +589,16 @@ bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, gam
         };
         if (visual->getType() != MT_PARTICLE_EFFECT)
         {
-            if (owner || phase == gameorder12::Phase::Opaque || phase == gameorder12::Phase::ForwardDynamic ||
-                passIndex || !pass->vs || !pass->ps)
+            if (phase == gameorder12::Phase::Opaque || passIndex || !pass->vs || !pass->ps)
             {
                 source.unmatchedTransparency = true;
                 return;
             }
             const std::string_view vs = pass->vs->cName.c_str(), ps = pass->ps->cName.c_str();
-            const bool water = vs == ps && (ps == "water_regular" || ps == "water_studen" ||
+            const bool matchingProgram = MatchesSurfaceVertexProgram(vs, ps, owner != nullptr);
+            const bool water = matchingProgram && (ps == "water_regular" || ps == "water_studen" ||
                 ps == "water_ryaska" || ps == "water_underground");
-            const bool glass = vs == "model_env_lq" && ps == "model_env_lq";
+            const bool glass = matchingProgram && ps == "model_env_lq";
             const char* texture = nullptr;
             gamepass12::State state;
             uint32_t blend = 0;
@@ -551,6 +606,26 @@ bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, gam
                 !gameparticle12::ReadSelectedSoftBlend(state, blend) || blend != 1)
             {
                 source.unmatchedTransparency = true;
+                return;
+            }
+            auto image = gameparticle12::ParticleTextureName(texture);
+            if (image.empty())
+            {
+                source.unmatchedTransparency = true;
+                return;
+            }
+            auto order = makeOrder();
+            const auto surface = water ? gameorder12::Surface::Water : gameorder12::Surface::Glass;
+            if (owner)
+            {
+                auto* object = smart_cast<CObject*>(owner);
+                const auto dynamic = object ? CaptureDynamicSurface(*object, *visual, calcLOD(lodSsa)) : std::nullopt;
+                if (!dynamic)
+                {
+                    source.unmatchedTransparency = true;
+                    return;
+                }
+                source.surfaces.push_back({order, surface, std::move(image), dynamic});
                 return;
             }
             if (levelIds.empty())
@@ -563,16 +638,13 @@ bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, gam
                         it->second = UINT32_MAX;
                 }
             const auto found = levelIds.find(visual);
-            auto image = gameparticle12::ParticleTextureName(texture);
-            if (found == levelIds.end() || found->second == UINT32_MAX || image.empty())
+            if (found == levelIds.end() || found->second == UINT32_MAX)
             {
                 source.unmatchedTransparency = true;
                 return;
             }
-            auto order = makeOrder();
             order.levelVisualId = found->second;
-            source.surfaces.push_back({order, water ? gameorder12::Surface::Water : gameorder12::Surface::Glass,
-                std::move(image)});
+            source.surfaces.push_back({order, surface, std::move(image), {}});
             return;
         }
         // Выход deffer_particle привязан к G-buffer. Переопределения
@@ -635,7 +707,8 @@ bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, gam
             for (const auto& entry : graph.mapMatrixPasses[group][passIndex])
                 for (const auto& item : *entry.second.items)
                     admit(item.pObject, item.pVisual, item.Matrix, entry.first,
-                        group ? gameorder12::Phase::ForwardDynamic : gameorder12::Phase::Opaque, group, passIndex, 0);
+                        group ? gameorder12::Phase::ForwardDynamic : gameorder12::Phase::Opaque,
+                        group, passIndex, 0, item.ssa);
     }
 
     // Right-node-left сохраняет порядок равных ключей исходного R4 графа.
@@ -654,14 +727,15 @@ bool CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot, gam
         const auto& element = node->second.se;
         if (element && !element->passes.empty())
             admit(node->second.pObject, node->second.pVisual, node->second.Matrix, element->passes[0]._get(),
-                gameorder12::Phase::ForwardStrict, static_cast<uint8_t>(element->flags.iPriority / 2), 0, node->first);
+                gameorder12::Phase::ForwardStrict, static_cast<uint8_t>(element->flags.iPriority / 2),
+                0, node->first, node->first);
         node = node->left;
     }
     std::vector<PS::OwnerParticleDraw> draws;
     draws.reserve(leaves.size());
     for (const auto& leaf : leaves)
         draws.push_back({leaf.visual, leaf.texture, &leaf.value});
-    PS::CaptureNativeParticleDraws(draws, snapshot, source);
+    PS::CaptureNativeParticleDraws(draws, snapshot, source, hud);
     return true;
 }
 #endif

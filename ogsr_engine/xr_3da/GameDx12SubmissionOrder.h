@@ -1,9 +1,13 @@
 #pragma once
 
+#include "GameDx12IndexWindow.h"
+
 #include <array>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -56,11 +60,54 @@ inline bool Precedes(const Draw& a, const Draw& b) noexcept
 }
 
 enum class Surface : uint8_t { Water, Glass };
+
+struct SurfaceKey
+{
+    uint32_t objectId = UINT32_MAX;
+    uint64_t objectGeneration = 0;
+    // original child ordinal для объекта, level visual ID для статики.
+    uint32_t part = UINT32_MAX;
+
+    bool operator==(const SurfaceKey&) const = default;
+};
+
+struct SelectedWindow
+{
+    uint32_t ordinal;
+    gameaux12::IndexWindow geometry;
+};
+
+struct SelectedDynamicSurface
+{
+    uint64_t objectGeneration;
+    uint32_t childOrdinal;
+    SelectedWindow window;
+};
+
 struct SelectedSurface
 {
     Draw draw;
     Surface surface;
     std::string image;
+    std::optional<SelectedDynamicSurface> dynamic{};
+};
+
+struct NativeDynamicSurface
+{
+    SurfaceKey key;
+    std::span<const gameaux12::IndexWindow> windows;
+    uint32_t indexCapacity;
+    uint32_t vertexCapacity;
+
+    bool Matches(SelectedWindow selected) const noexcept
+    {
+        const auto& range = selected.geometry;
+        if (!gameaux12::IndexWindowFits(range, indexCapacity, vertexCapacity))
+            return false;
+        if (windows.empty())
+            return selected.ordinal == 0 && range == gameaux12::IndexWindow{0, indexCapacity, vertexCapacity};
+        return selected.ordinal < windows.size() && windows[selected.ordinal] == range;
+    }
 };
 
 struct NativeSurface
@@ -69,6 +116,8 @@ struct NativeSurface
     Surface surface;
     std::string_view image;
     size_t index;
+    std::array<float, 16> placement{};
+    std::optional<NativeDynamicSurface> dynamic{};
 };
 
 struct ParticleRange
@@ -82,6 +131,7 @@ struct Step
     Draw draw;
     size_t first, count;
     bool particles;
+    std::optional<gameaux12::IndexWindow> indexWindow{};
 };
 
 // Предварительная проверка целого набора. Native fallback доступен до
@@ -92,23 +142,55 @@ inline bool Build(std::span<const SelectedSurface> selected, std::span<const Nat
     out.clear();
     if (selected.size() != native.size())
         return false;
-    std::unordered_map<uint32_t, const NativeSurface*> indices;
+    struct KeyHash
+    {
+        size_t operator()(const SurfaceKey& key) const noexcept
+        {
+            const auto part = (uint64_t(key.objectId) << 32) | key.part;
+            return std::hash<uint64_t>{}(part) ^ std::hash<uint64_t>{}(key.objectGeneration);
+        }
+    };
+    std::unordered_map<SurfaceKey, const NativeSurface*, KeyHash> indices;
+    indices.reserve(native.size());
     for (const auto& surface : native)
-        if (surface.visualId == UINT32_MAX || surface.image.empty() ||
-            !indices.try_emplace(surface.visualId, &surface).second)
+    {
+        const auto key = surface.dynamic ? surface.dynamic->key : SurfaceKey{UINT32_MAX, 0, surface.visualId};
+        if (key.part == UINT32_MAX || surface.image.empty() ||
+            (surface.dynamic && (!key.objectGeneration || key.objectId == UINT32_MAX || surface.visualId != UINT32_MAX)) ||
+            !indices.try_emplace(key, &surface).second)
             return false;
+    }
     std::vector<Step> result;
     result.reserve(selected.size() + particles.size());
     for (const auto& entry : selected)
     {
         const auto& draw = entry.draw;
-        if (!Valid(draw) || draw.instance || draw.passIndex || draw.phase == Phase::Opaque ||
-            draw.phase == Phase::ForwardDynamic)
+        const bool dynamic = entry.dynamic.has_value();
+        if (!Valid(draw) || draw.passIndex || draw.phase == Phase::Opaque ||
+            dynamic != (draw.instance != 0) ||
+            (draw.phase != Phase::ForwardStrict &&
+                draw.phase != (dynamic ? Phase::ForwardDynamic : Phase::ForwardStatic)))
             return false;
-        auto found = indices.find(draw.levelVisualId);
-        if (found == indices.end() || found->second->surface != entry.surface || found->second->image != entry.image)
+        SurfaceKey key{UINT32_MAX, 0, draw.levelVisualId};
+        if (dynamic)
+        {
+            if (!entry.dynamic->objectGeneration || draw.objectId == UINT32_MAX ||
+                draw.levelVisualId != UINT32_MAX)
+                return false;
+            key = {draw.objectId, entry.dynamic->objectGeneration, entry.dynamic->childOrdinal};
+        }
+        auto found = indices.find(key);
+        if (found == indices.end() || found->second->surface != entry.surface || found->second->image != entry.image ||
+            std::memcmp(draw.placement.data(), found->second->placement.data(), sizeof(draw.placement)) != 0)
             return false;
-        result.push_back({draw, found->second->index, 1, false});
+        std::optional<gameaux12::IndexWindow> window;
+        if (dynamic)
+        {
+            if (!found->second->dynamic || !found->second->dynamic->Matches(entry.dynamic->window))
+                return false;
+            window = entry.dynamic->window.geometry;
+        }
+        result.push_back({draw, found->second->index, 1, false, window});
         indices.erase(found);
     }
     size_t nextBatch = 0;
@@ -118,7 +200,7 @@ inline bool Build(std::span<const SelectedSurface> selected, std::span<const Nat
             entry.first != nextBatch || entry.count > SIZE_MAX - nextBatch)
             return false;
         nextBatch += entry.count;
-        result.push_back({entry.draw, entry.first, entry.count, true});
+        result.push_back({entry.draw, entry.first, entry.count, true, {}});
     }
     std::sort(result.begin(), result.end(), [](const Step& a, const Step& b) { return Precedes(a.draw, b.draw); });
     for (size_t i = 1; i < result.size(); ++i)

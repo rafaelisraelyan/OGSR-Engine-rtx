@@ -19,6 +19,11 @@ void dxUIShader::create(LPCSTR sh, LPCSTR tex, bool no_cache)
 
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 #include "../../xr_3da/GameDx12Ui.h"
+std::shared_ptr<const xrvideo::CpuFrame> gameui12::ReadMovieFrame(CTexture& movie)
+{
+    return movie.NativeVideoFrame();
+}
+
 gameui12::PassStatus gameui12::ReadPass(IUIShader& shader, Pass& result, Domain domain)
 {
     auto* native = smart_cast<dxUIShader*>(&shader);
@@ -39,9 +44,13 @@ gameui12::PassStatus gameui12::ReadPass(const Shader* shader, Pass& result, Doma
         return PassStatus::Shader;
     gamepass12::State state;
     const char* texture = nullptr;
+    CTexture* textureOwner = nullptr;
     if (!gamepass12::Read(*p, ps == "stub_default_ma" ? "smp_rtlinear" : "smp_base",
-        ::Render->ui_is_rendering, state, texture))
+        ::Render->ui_is_rendering, state, texture, &textureOwner))
         return PassStatus::Binding;
-    return ConvertScreenPass(vs, ps, state, texture, result, domain);
+    const auto status = ConvertScreenPass(vs, ps, state, texture, result, domain);
+    if (status == PassStatus::Ready && result.pixel == Pixel::Movie)
+        result.movieTexture = textureOwner;
+    return status;
 }
 #endif

@@ -92,14 +92,12 @@ void CTexture::apply_theora(u32 dwStage)
         rect.right = pTheora->Width(true);
         rect.bottom = pTheora->Height(true);
 
-        u32 _w = pTheora->Width(false);
-
         R_CHK(T2D->LockRect(0, &R, &rect, 0));
-        R_ASSERT(R.Pitch == int(pTheora->Width(false) * 4));
-        int _pos = 0;
-        pTheora->DecompressFrame((u32*)R.pBits, _w - rect.right, _pos);
-        VERIFY(u32(_pos) == rect.bottom * _w);
+        const auto pitch = size_t(R.Pitch);
+        const auto copied = pTheora->CopyFrame({static_cast<uint8_t*>(R.pBits), pitch * size_t(rect.bottom)}, pitch);
         R_CHK(T2D->UnlockRect(0));
+        if (!copied)
+            return;
     }
     CHK_DX(HW.pDevice->SetTexture(dwStage, pSurface));
 };
@@ -193,7 +191,7 @@ void CTexture::Load(const char* Name)
             {
                 flags.MemoryUsage = pTheora->Width(true) * pTheora->Height(true) * 4;
                 BOOL bstop_at_end = (0 != strstr(Name, "intro\\")) || (0 != strstr(Name, "outro\\"));
-                pTheora->Play(!bstop_at_end, RDEVICE.dwTimeContinual);
+                pTheora->PlayOnFirstUpdate(!bstop_at_end);
 
                 // Now create texture
                 ID3DTexture2D* pTexture = 0;
@@ -338,8 +336,13 @@ void CTexture::desc_update()
 
 void CTexture::video_Play(BOOL looped, u32 _time)
 {
-    if (pTheora)
-        pTheora->Play(looped, (_time != 0xFFFFFFFF) ? (m_play_time = _time) : RDEVICE.dwTimeContinual);
+    if (!pTheora)
+        return;
+    m_play_time = _time;
+    if (_time == u32(-1))
+        pTheora->PlayOnFirstUpdate(looped);
+    else
+        pTheora->Play(looped, _time);
 }
 
 void CTexture::video_Pause(BOOL state)

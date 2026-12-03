@@ -9,6 +9,9 @@
 #include "SkeletonX.h"
 
 struct SEnumVerticesCallback;
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+namespace gameaux12 { struct IndexWindow; }
+#endif
 
 class CSkeletonX_ext : public CSkeletonX // shared code for SkeletonX derivates
 {
@@ -36,6 +39,9 @@ public:
     virtual ~CSkeletonX_ST() {}
 
     void Render(CBackend& cmd_list, float lod, bool use_fast_geo) override;
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+    bool CaptureIndexWindow(gameaux12::IndexWindow& window) const noexcept;
+#endif
     virtual void Load(const char* N, IReader* data, u32 dwFlags);
     virtual void Copy(dxRender_Visual* pFrom);
     virtual void Release();
@@ -57,12 +63,16 @@ private:
 
 private:
     FSlideWindowItem nSWI;
+    int LodIndex(float lod) const;
 
 public:
     CSkeletonX_PM() {}
     virtual ~CSkeletonX_PM() {}
 
     void Render(CBackend& cmd_list, float lod, bool use_fast_geo) override;
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+    bool CaptureIndexWindow(float lod, uint32_t& index, gameaux12::IndexWindow& window) const noexcept;
+#endif
     virtual void Load(const char* N, IReader* data, u32 dwFlags);
     virtual void Copy(dxRender_Visual* pFrom);
     virtual void Release();

@@ -657,20 +657,26 @@ bool PS::VisitNativeParticleGroup(IRenderVisual* root, void* context, void (*lea
 
 namespace
 {
-    void CaptureEffect(IRenderVisual* visual, gameparticle12::Snapshot& snapshot, std::vector<FVF::LIT>& scratch,
+    PS::CParticleEffect* FindCaptureEffect(IRenderVisual* visual, gameparticle12::Snapshot& snapshot)
+    {
+        if (visual->getType() != MT_PARTICLE_EFFECT)
+        {
+            ++snapshot.counts.unsupported;
+            return nullptr;
+        }
+        auto* effect = dynamic_cast<PS::CParticleEffect*>(visual);
+        if (effect && effect->GetDefinition())
+            return effect;
+        ++snapshot.counts.invalid;
+        return nullptr;
+    }
+
+    void CaptureEffect(PS::CParticleEffect& effect, gameparticle12::Snapshot& snapshot, std::vector<FVF::LIT>& scratch,
         const char* selectedTexture)
     {
         using namespace gameparticle12;
         const bool diagnostic = snapshot.mode == CaptureMode::Diagnostic;
-        if (visual->getType() != MT_PARTICLE_EFFECT)
-        {
-            ++snapshot.counts.unsupported;
-            return;
-        }
-        auto* effect = dynamic_cast<PS::CParticleEffect*>(visual);
-        if (!effect || !effect->m_Def) { ++snapshot.counts.invalid; return; }
-        if (effect->GetHudMode()) { ++snapshot.counts.hud; return; }
-        const auto& def = *effect->m_Def;
+        const auto& def = *effect.GetDefinition();
         if (!def.m_Flags.is(PS::CPEDef::dfSprite)) { ++snapshot.counts.unsupported; return; }
         if (def.m_Flags.is(PS::CPEDef::dfFramed) &&
             (def.m_Frame.m_iFrameDimX <= 0 || def.m_Frame.m_iFrameCount <= 0 ||
@@ -681,7 +687,7 @@ namespace
         }
         PAPI::Particle* particles = nullptr;
         u32 count = 0;
-        PAPI::ParticleManager()->GetParticles(effect->GetHandleEffect(), particles, count);
+        PAPI::ParticleManager()->GetParticles(effect.GetHandleEffect(), particles, count);
         if (!count) { ++snapshot.counts.empty; return; }
         if (!particles) { ++snapshot.counts.invalid; return; }
         snapshot.counts.sourceQuads += count;
@@ -717,7 +723,7 @@ namespace
         {
             const uint32_t batch = (std::min)(Chunk, emitter.count - first);
             scratch.resize(batch * 4u);
-            ParticleRenderStream(*effect, particles, scratch.data(), first, first + batch);
+            ParticleRenderStream(effect, particles, scratch.data(), first, first + batch);
             for (uint32_t q = 0; q < batch; ++q)
             {
                 Quad quad{};
@@ -736,7 +742,7 @@ namespace
 
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 void PS::CaptureNativeParticleDraws(std::span<const OwnerParticleDraw> draws,
-    gameparticle12::Snapshot& snapshot, gameparticle12::WorldSubmissions& source)
+    gameparticle12::Snapshot& snapshot, gameparticle12::WorldSubmissions& source, gameparticle12::HudCapture* hud)
 {
     std::vector<FVF::LIT> scratch;
     for (const auto& draw : draws)
@@ -748,10 +754,26 @@ void PS::CaptureNativeParticleDraws(std::span<const OwnerParticleDraw> draws,
             continue;
         }
         ++snapshot.counts.visited;
-        const size_t before = snapshot.emitters.size();
-        CaptureEffect(draw.visual, snapshot, scratch, draw.texture);
-        if (snapshot.emitters.size() != before)
-            source.particles.push_back(*draw.selected);
+        auto* effect = FindCaptureEffect(draw.visual, snapshot);
+        if (!effect)
+            continue;
+        // CParticlesObject::Play помечает сам эффект. Корень IRenderable
+        // проходит обычный selected pass даже при последующем HUD2 draw.
+        const bool isHud = effect->GetHudMode();
+        if (isHud)
+        {
+            ++snapshot.counts.hud;
+            if (!hud)
+                continue;
+            ++hud->snapshot.counts.roots;
+            ++hud->snapshot.counts.visited;
+        }
+        auto& target = isHud ? hud->snapshot : snapshot;
+        auto& selected = isHud ? hud->submitted.particles : source.particles;
+        const size_t before = target.emitters.size();
+        CaptureEffect(*effect, target, scratch, draw.texture);
+        if (target.emitters.size() != before)
+            selected.push_back(*draw.selected);
     }
 }
 #endif
@@ -798,8 +820,13 @@ void PS::CaptureNativeParticleRoots(std::span<IRenderVisual* const> roots, gamep
                         else
                             ++snapshot.counts.invalid;
                     }
-                    else
-                        CaptureEffect(visual, snapshot, scratch, nullptr);
+                    else if (auto* effect = FindCaptureEffect(visual, snapshot))
+                    {
+                        if (effect->GetHudMode())
+                            ++snapshot.counts.hud;
+                        else
+                            CaptureEffect(*effect, snapshot, scratch, nullptr);
+                    }
                 }
             }
             if (diagnosticFull())

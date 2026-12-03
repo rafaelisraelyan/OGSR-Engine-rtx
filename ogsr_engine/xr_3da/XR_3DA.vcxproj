@@ -353,6 +353,7 @@
       <ExceptionHandling>Sync</ExceptionHandling>
     </ClCompile>
     <ClInclude Include="GameDx12Ui.h" />
+    <ClInclude Include="GameDx12UiFrameMode.h" />
     <ClInclude Include="GameDx12UiMaterial.inl" />
     <ClInclude Include="GameDx12SelectedPass.h" />
     <ClInclude Include="GameDx12SubmissionOrder.h" />
@@ -373,9 +374,11 @@
     <ClInclude Include="GameDx12Lighting.h" />
     <ClInclude Include="GameDx12Water.h" />
     <ClInclude Include="GameDx12WaterHlsl.h" />
+    <ClInclude Include="GameDx12WaterRecording.h" />
     <ClInclude Include="GameDx12Surface.h" />
     <ClInclude Include="GameDx12GameVisuals.h" />
     <ClInclude Include="GameDx12Hud.h" />
+    <ClInclude Include="GameDx12HudContact.h" />
     <ClInclude Include="GameDx12LevelDetails.h" />
     <ClInclude Include="GameDx12RigidModel.h" />
     <ClInclude Include="GameDx12Bridge.h" />

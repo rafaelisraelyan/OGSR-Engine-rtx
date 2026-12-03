@@ -273,7 +273,7 @@ class Fixture
         Hr(list_->Reset(allocator_.Get(), nullptr), "reset list");
     }
 public:
-    Fixture(ID3D12Device& device, DXGI_FORMAT format) : device_(device), format_(format)
+    Fixture(ID3D12Device& device, DXGI_FORMAT format, bool soft = false) : device_(device), format_(format)
     {
         const D3D12_COMMAND_QUEUE_DESC queueDesc{};
         Hr(device_.CreateCommandQueue(&queueDesc, IID_PPV_ARGS(queue_.GetAddressOf())), "queue");
@@ -285,7 +285,7 @@ public:
         Hr(device_.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator_.Get(), nullptr,
             IID_PPV_ARGS(list_.GetAddressOf())), "list");
         Hr(device_.CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(fence_.GetAddressOf())), "fence");
-        Hr(renderer_.Initialize(device_, format, DXGI_FORMAT_D32_FLOAT), "particle root/PSOs");
+        Hr(renderer_.Initialize(device_, format, DXGI_FORMAT_D32_FLOAT, soft), "particle root/PSOs");
         textures_ = Heap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 15, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE);
         step_ = device_.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         const auto textureStart = textures_->GetCPUDescriptorHandleForHeapStart();
@@ -330,6 +330,146 @@ public:
         readback_ = Resource(device_, D3D12_HEAP_TYPE_READBACK, Buffer(readbackBytes_), D3D12_RESOURCE_STATE_COPY_DEST);
         Submit();
         for (auto& upload : staging_) upload.Reset();
+    }
+
+    Color RenderHud(float worldDepth, float hudDepth, bool wrongDomain = false, bool joined = false)
+    {
+        Begin();
+        auto sourceDepth = Heap(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 4);
+        const auto dsvStep = device_.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+        const auto dsv = sourceDepth->GetCPUDescriptorHandleForHeapStart();
+        const D3D12_CPU_DESCRIPTOR_HANDLE hudDsv{dsv.ptr + dsvStep}, sampledHud{dsv.ptr + 2 * dsvStep},
+            sampledWorld{dsv.ptr + 3 * dsvStep};
+        const auto target = rtv_->GetCPUDescriptorHandleForHeapStart();
+        const auto depthImage = Image(DXGI_FORMAT_R32_TYPELESS, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+        auto world = Resource(device_, D3D12_HEAP_TYPE_DEFAULT, depthImage, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        auto hud = Resource(device_, D3D12_HEAP_TYPE_DEFAULT, depthImage, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        D3D12_DEPTH_STENCIL_VIEW_DESC depthView{};
+        depthView.Format = DXGI_FORMAT_D32_FLOAT;
+        depthView.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+        device_.CreateDepthStencilView(world.Get(), &depthView, dsv);
+        device_.CreateDepthStencilView(hud.Get(), &depthView, hudDsv);
+        depthView.Flags = D3D12_DSV_FLAG_READ_ONLY_DEPTH;
+        device_.CreateDepthStencilView(hud.Get(), &depthView, sampledHud);
+        device_.CreateDepthStencilView(world.Get(), &depthView, sampledWorld);
+        constexpr uint32_t depthTable = 11;
+        const auto textureStart = textures_->GetCPUDescriptorHandleForHeapStart();
+        const auto depthSrv = gametexture12::Srv(DXGI_FORMAT_R32_FLOAT, 1);
+        device_.CreateShaderResourceView(world.Get(), &depthSrv, {textureStart.ptr + depthTable * step_});
+        device_.CreateShaderResourceView(hud.Get(), &depthSrv, {textureStart.ptr + (depthTable + 1) * step_});
+        list_->ClearRenderTargetView(target, background.data(), 0, nullptr);
+        list_->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, worldDepth, 0, 0, nullptr);
+        list_->ClearDepthStencilView(hudDsv, D3D12_CLEAR_FLAG_DEPTH, hudDepth, 0, 0, nullptr);
+        const auto sampled = D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        Barrier(*list_.Get(), *world.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE,
+            joined ? sampled : D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        Barrier(*list_.Get(), *hud.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE,
+            sampled);
+        const D3D12_VIEWPORT viewport{0, 0, size, size, 0, 1};
+        const D3D12_RECT rect{0, 0, size, size};
+        list_->RSSetViewports(1, &viewport);
+        list_->RSSetScissorRects(1, &rect);
+
+        HudRenderInput input;
+        constexpr float q = 1.001f, nearHud = 0.1f;
+        auto& view = input.submitted.view;
+        view.identity = {4, 7, ++frame_, 3, gameorder12::Domain::Hud,
+            {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, q, 1, 0, 0, -q * nearHud, 0}};
+        view.projectionDepth = {q, -q * nearHud, 1, 0};
+        const WorldSoftSurface worldBasis{{q, -q * 0.3f, 1, 0}, {0, 0, 0, 1}};
+        gameorder12::Draw ordered;
+        ordered.phase = gameorder12::Phase::ForwardDynamic;
+        ordered.pass = ordered.part = 1;
+        ordered.ordinal = 1;
+        const ClassicMaterialSource material{1, 1, true, false};
+        const gamepass12::Sampler sampler;
+        input.submitted.particles.push_back({ordered, material, sampler});
+        input.inventory = {4, 7, frame_, {{material, 0}}, {"white"}};
+        input.keys.push_back({"particle/particle", "white", 1, 1, Cull::None, true, false, sampler});
+        input.geometry.session = 4;
+        input.geometry.epoch = 7;
+        input.geometry.frame = frame_;
+        const auto vertex = [](float x, float y) { return Vertex{x, y, 0.4f, 0xffffffff, 0.5f, 0.5f}; };
+        input.geometry.vertices = {vertex(-0.4f, 0.4f), vertex(0.4f, 0.4f), vertex(-0.4f, -0.4f), vertex(0.4f, -0.4f)};
+        input.geometry.indices.assign(QuadIndices.begin(), QuadIndices.end());
+        input.geometry.packets = {{0, 0, 6}};
+        const TextureBinding atlas{Residency::Ready, 1, 1, DXGI_FORMAT_BC3_UNORM};
+        const LiveTextureBindings live{&atlas, [](const void* source, uint32_t descriptor) noexcept
+        {
+            return descriptor == 1 ? *static_cast<const TextureBinding*>(source) : TextureBinding{};
+        }};
+        const auto slot = static_cast<uint32_t>(frame_ % 2);
+        RenderFrame worldFrame;
+        constexpr float worldVp[16]{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, q, 1, 0, 0, -q * 0.3f, 0};
+        if (joined)
+        {
+            RenderInput worldInput;
+            worldInput.inventory = input.inventory;
+            worldInput.keys = input.keys;
+            worldInput.geometry = input.geometry;
+            worldInput.worldSoft = worldBasis;
+            for (auto& v : worldInput.geometry.vertices)
+                v.color = 0xffff0000;
+            Hr(renderer_.Prepare(device_, slot, 3, worldInput, std::span<const TextureBinding>(&atlas, 1),
+                worldFrame), "joined World preparation");
+        }
+        RenderFrame frame;
+        Hr(renderer_.PrepareHud(device_, slot, 3, input,
+            std::span<const TextureBinding>(&atlas, 1), frame), "HUD particle PSO and frame preparation");
+        if (joined)
+        {
+            Check(worldFrame.vertices.BufferLocation != frame.vertices.BufferLocation &&
+                worldFrame.indices.BufferLocation != frame.indices.BufferLocation,
+                "World and HUD upload ranges in a single fence slot");
+            const D3D12_RECT worldRect{0, 0, size / 2, size};
+            list_->RSSetScissorRects(1, &worldRect);
+            list_->OMSetRenderTargets(1, &target, false, &sampledWorld);
+            const auto worldRendered = renderer_.Record(*list_.Get(), worldFrame, false, *textures_.Get(),
+                step_, live, worldVp, 0, &worldBasis, depthTable);
+            Check(worldRendered.draws == 1 && worldRendered.quads == 1, "joined World draw");
+            const D3D12_RECT hudRect{size / 2, 0, size, size};
+            list_->RSSetScissorRects(1, &hudRect);
+        }
+        list_->OMSetRenderTargets(1, &target, false, &sampledHud);
+        if (wrongDomain)
+            view.identity.domain = gameorder12::Domain::World;
+        const auto rendered = renderer_.Record(*list_.Get(), frame, false, *textures_.Get(), step_, live,
+            nullptr, 0, &worldBasis, depthTable, 0, SIZE_MAX, &view);
+        Check(rendered.draws == (wrongDomain ? 0u : 1u), "HUD particle record expected draw count");
+        Barrier(*list_.Get(), *color_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        D3D12_TEXTURE_COPY_LOCATION output{};
+        output.pResource = readback_.Get();
+        output.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        output.PlacedFootprint = footprint_;
+        D3D12_TEXTURE_COPY_LOCATION src{};
+        src.pResource = color_.Get();
+        list_->CopyTextureRegion(&output, 0, 0, 0, &src, nullptr);
+        Barrier(*list_.Get(), *color_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        Submit();
+        const D3D12_RANGE read{0, static_cast<SIZE_T>(readbackBytes_)}, written{};
+        void* mapped = nullptr;
+        Hr(readback_->Map(0, &read, &mapped), "HUD particle readback");
+        const auto* pixel = static_cast<const uint8_t*>(mapped) + 8 * footprint_.Footprint.RowPitch + 8 * 4;
+        const Color result{pixel[0] / 255.0f, pixel[1] / 255.0f, pixel[2] / 255.0f, pixel[3] / 255.0f};
+        if (joined)
+        {
+            const auto* left = pixel - 4 * 4;
+            const Color worldPixel{left[0] / 255.0f, left[1] / 255.0f, left[2] / 255.0f, left[3] / 255.0f};
+            CheckColor("joined world soft draw", worldPixel, {1, 0, 0, 1}, nativeTolerance);
+            std::FILE* rgba = nullptr;
+            Check(fopen_s(&rgba, "hud-joined-readback.rgba", "wbx") == 0 && rgba, "create raw joined readback");
+            bool wrote = true;
+            for (uint32_t row = 0; row < size; ++row)
+                wrote &= std::fwrite(static_cast<const uint8_t*>(mapped) + row * footprint_.Footprint.RowPitch,
+                    1, size * 4, rgba) == size * 4;
+            Check(std::fclose(rgba) == 0 && wrote, "write raw joined readback");
+        }
+        readback_->Unmap(0, &written);
+        std::printf("hud_particle slot=%llu world=%f hud=%f wrong_domain=%d rgb=%u,%u,%u\n",
+            static_cast<unsigned long long>(frame_ % 2), worldDepth, hudDepth, wrongDomain,
+            static_cast<unsigned>(std::round(result[0] * 255)), static_cast<unsigned>(std::round(result[1] * 255)),
+            static_cast<unsigned>(std::round(result[2] * 255)));
+        return result;
     }
 
     Color Render(std::initializer_list<Draw> draws, float depth = 1, bool stale = false, uint32_t quads = 1,
@@ -505,7 +645,9 @@ int wmain(int argc, wchar_t** argv)
     try
     {
         const bool bindingsOnly = argc == 3 && std::wcscmp(argv[2], L"bindings") == 0;
-        Check(argc == 2 || bindingsOnly, "adapter warp or RTX, optional bindings");
+        const bool hudOnly = argc == 3 && std::wcscmp(argv[2], L"hud") == 0;
+        const bool hudJoined = argc == 3 && std::wcscmp(argv[2], L"hud-joined") == 0;
+        Check(argc == 2 || bindingsOnly || hudOnly || hudJoined, "adapter warp or RTX, optional bindings or hud or hud-joined");
         ComPtr<ID3D12Debug1> debug;
         Hr(D3D12GetDebugInterface(IID_PPV_ARGS(debug.GetAddressOf())), "Debug Layer");
         debug->EnableDebugLayer();
@@ -532,7 +674,24 @@ int wmain(int argc, wchar_t** argv)
         Hr(device.As(&info), "info queue");
         try
         {
-            if (bindingsOnly)
+            if (hudJoined)
+            {
+                Fixture fixture(*device.Get(), DXGI_FORMAT_R8G8B8A8_UNORM, true);
+                CheckColor("joined HUD draw", fixture.RenderHud(0.9f, 1, false, true), {1, 1, 1, 1}, nativeTolerance);
+            }
+            else if (hudOnly)
+            {
+                Fixture fixture(*device.Get(), DXGI_FORMAT_R8G8B8A8_UNORM, true);
+                CheckColor("hud sky", fixture.RenderHud(1, 1), {1, 1, 1, 1}, nativeTolerance);
+                CheckColor("hud occluded by hands", fixture.RenderHud(1, 0.7f), background, nativeTolerance);
+                CheckColor("hud occluded by near world", fixture.RenderHud(0.01f, 1), background, nativeTolerance);
+                CheckColor("hud visible in front of world", fixture.RenderHud(0.9f, 1), {1, 1, 1, 1}, nativeTolerance);
+                const float fade = 2 * (0.5f - 0.3003f - 0.1f) * (0.5f - 0.3003f - 0.1f) * 1.3f * 1.3f;
+                CheckColor("hud hand intersection fade", fixture.RenderHud(1, 0.8008f),
+                    Over(1, {fade, fade, fade, fade}, background, true), nativeTolerance);
+                CheckColor("hud world domain rejected", fixture.RenderHud(1, 1, true), background, nativeTolerance);
+            }
+            else if (bindingsOnly)
             {
                 Fixture fixture(*device.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);
                 const auto reference = fixture.Render({}, 1, false, 1, BindingCase::Reference);
@@ -563,7 +722,9 @@ int wmain(int argc, wchar_t** argv)
             errors += message->Severity <= D3D12_MESSAGE_SEVERITY_ERROR;
         }
         Check(errors == 0, "Debug Layer errors");
-        std::puts(bindingsOnly ? "PASS scene root binding restoration" :
+        std::puts(hudJoined ? "PASS joined World and HUD, one renderer, fence slot and command list, separate uploads" :
+            hudOnly ? "PASS production HUD particle PSO, separate depth occlusion, intersection fade and domain rejection" :
+            bindingsOnly ? "PASS scene root binding restoration" :
             "PASS particle production PSOs, renderer and generated DDS upload");
         return 0;
     }

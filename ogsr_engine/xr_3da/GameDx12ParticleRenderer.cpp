@@ -18,9 +18,11 @@ cbuffer Frame : register(b0)
     uint encodeDisplay;
     float4 projectionDepth;
     float4 fogPlane;
+    float4 hudProjectionDepth;
 };
 Texture2D atlas : register(t0);
 Texture2D<float> worldDepth : register(t1);
+Texture2D<float> hudDepth : register(t2);
 SamplerState wrapSampler : register(s0);
 SamplerState clampSampler : register(s1);
 
@@ -89,6 +91,38 @@ float4 TransparentSoft(Varyings i) : SV_Target
         const float halfInput = x > 0.5f ? 1 - x : x;
         const float contrast = 2 * halfInput * halfInput;
         fade = x > 0.5f ? 1 - contrast : contrast;
+    }
+    float4 color = SampleParticle(i) * fade;
+    clip(color.a - (0.01f / 255.0f));
+    color.a *= i.fog * i.fog;
+    return color;
+}
+float ViewZ(float depth, float4 projection)
+{
+    return (projection.y - depth * projection.w) / (depth * projection.z - projection.x);
+}
+float4 TransparentHud(Varyings i) : SV_Target
+{
+    const int3 pixel = int3(int2(i.position.xy), 0);
+    const float worldZ = worldDepth.Load(pixel);
+    const float hudZ = hudDepth.Load(pixel);
+    // Руки и частицы сравниваются аппаратно в Native HUD D32 (0..1).
+    // Для сравнения с миром воспроизводим только remap R4 rmNear.
+    const float nearMax = 0.02f;
+    clip(worldZ - i.position.z * nearMax);
+    const bool useHudZ = hudZ != 1 && hudZ * nearMax <= worldZ;
+    float fade = 1;
+    if (useHudZ || worldZ != 1)
+    {
+        const float sceneViewZ = useHudZ ? ViewZ(hudZ, hudProjectionDepth) : ViewZ(worldZ, projectionDepth);
+        const float separation = sceneViewZ - i.clipZ - 0.1f;
+        if (separation >= -0.2f)
+        {
+            const float x = saturate(separation * 1.3f);
+            const float halfInput = x > 0.5f ? 1 - x : x;
+            const float contrast = 2 * halfInput * halfInput;
+            fade = x > 0.5f ? 1 - contrast : contrast;
+        }
     }
     float4 color = SampleParticle(i) * fade;
     clip(color.a - (0.01f / 255.0f));
@@ -184,11 +218,12 @@ HRESULT Renderer::Initialize(ID3D12Device& device, DXGI_FORMAT color, DXGI_FORMA
 
 HRESULT Renderer::BuildPipelines(ID3D12Device& device, DXGI_FORMAT color, DXGI_FORMAT depth, bool worldSoft, PipelineSet& out)
 {
+    const bool hud = out.domain == gameorder12::Domain::Hud;
     D3D12_DESCRIPTOR_RANGE atlasRange{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 0};
-    D3D12_DESCRIPTOR_RANGE depthRange{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 1, 0, 0};
+    D3D12_DESCRIPTOR_RANGE depthRange{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, hud ? 2u : 1u, 1, 0, 0};
     D3D12_ROOT_PARAMETER parameters[3]{};
     parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    parameters[0].Constants.Num32BitValues = worldSoft ? 28 : 19;
+    parameters[0].Constants.Num32BitValues = hud ? 32u : worldSoft ? 28u : 19u;
     parameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     parameters[1].DescriptorTable = {1, &atlasRange};
@@ -229,7 +264,8 @@ HRESULT Renderer::BuildPipelines(ID3D12Device& device, DXGI_FORMAT color, DXGI_F
     };
     if (FAILED(hr = compile(worldSoft ? "SoftVS" : "VS", "vs_5_0", vertex.GetAddressOf())) ||
         FAILED(hr = compile("Cutout", "ps_5_0", cutout.GetAddressOf())) ||
-        FAILED(hr = compile(worldSoft ? "TransparentSoft" : "Transparent", "ps_5_0", transparent.GetAddressOf())))
+        FAILED(hr = compile(hud ? "TransparentHud" : worldSoft ? "TransparentSoft" : "Transparent",
+            "ps_5_0", transparent.GetAddressOf())))
         return hr;
 
     const D3D12_INPUT_ELEMENT_DESC input[] = {
@@ -278,26 +314,41 @@ HRESULT Renderer::BuildPipelines(ID3D12Device& device, DXGI_FORMAT color, DXGI_F
 HRESULT Renderer::Prepare(ID3D12Device& device, uint32_t slot, uint64_t registry,
     const RenderInput& source, std::span<const TextureBinding> textures, RenderFrame& frame)
 {
+    return PrepareDomain(device, slot, registry, gameorder12::Domain::World, source.geometry, source.inventory,
+        source.keys, source.submitted ? &source.submitted->frame : nullptr,
+        source.submitted ? std::span<const SelectedDraw>(source.submitted->particles) : std::span<const SelectedDraw>{},
+        textures, frame);
+}
+
+HRESULT Renderer::PrepareHud(ID3D12Device& device, uint32_t slot, uint64_t registry,
+    const HudRenderInput& source, std::span<const TextureBinding> textures, RenderFrame& frame)
+{
+    return PrepareDomain(device, slot, registry, gameorder12::Domain::Hud, source.geometry, source.inventory,
+        source.keys, &source.submitted.view.identity, source.submitted.particles, textures, frame);
+}
+
+HRESULT Renderer::PrepareDomain(ID3D12Device& device, uint32_t slot, uint64_t registry, gameorder12::Domain domain,
+    const Prepared& geometry, const MaterialInventory& inventory, std::span<const MaterialKey> keys,
+    const gameorder12::Frame* selectedFrame, std::span<const SelectedDraw> selected,
+    std::span<const TextureBinding> textures, RenderFrame& frame)
+{
     frame = {};
-    const auto& inventory = source.inventory;
-    const auto& geometry = source.geometry;
     if (slot >= slots_.size() || !registry || (registry_ && registry_ != registry) ||
-        !inventory.session || !inventory.epoch || source.keys.size() != inventory.bindings.size() ||
+        !inventory.session || !inventory.epoch || keys.size() != inventory.bindings.size() ||
         textures.size() != inventory.names.size() || geometry.vertices.size() > UINT_MAX / sizeof(Vertex) ||
         geometry.indices.size() > UINT_MAX / sizeof(uint32_t))
         return E_INVALIDARG;
-    if (source.submitted)
+    if (selectedFrame)
     {
-        const auto& submitted = *source.submitted;
-        if (submitted.frame.scene != registry || submitted.frame.session != inventory.session ||
-            submitted.frame.epoch != inventory.epoch || submitted.frame.frame != inventory.frame ||
-            submitted.frame.domain != gameorder12::Domain::World || submitted.particles.size() != source.keys.size())
+        if (selectedFrame->scene != registry || selectedFrame->session != inventory.session ||
+            selectedFrame->epoch != inventory.epoch || selectedFrame->frame != inventory.frame ||
+            selectedFrame->domain != domain || selected.size() != keys.size())
             return E_INVALIDARG;
-        for (size_t i = 0; i < submitted.particles.size(); ++i)
+        for (size_t i = 0; i < selected.size(); ++i)
         {
-            const auto& current = submitted.particles[i];
-            if (!gameorder12::Valid(current.order) || (i && !gameorder12::Precedes(submitted.particles[i - 1].order, current.order)) ||
-                (inventory.bindings[i].texture != UINT32_MAX && source.keys[i].selectedSampler != current.sampler))
+            const auto& current = selected[i];
+            if (!gameorder12::Valid(current.order) || (i && !gameorder12::Precedes(selected[i - 1].order, current.order)) ||
+                (inventory.bindings[i].texture != UINT32_MAX && keys[i].selectedSampler != current.sampler))
                 return E_INVALIDARG;
         }
     }
@@ -307,6 +358,7 @@ HRESULT Renderer::Prepare(ID3D12Device& device, uint32_t slot, uint64_t registry
         ready[i] = textures[i].state == Residency::Ready && textures[i].descriptor && textures[i].version &&
             textures[i].format != DXGI_FORMAT_UNKNOWN;
     RenderFrame result;
+    result.domain = domain;
     if (!BuildDecodedDrawPlan(geometry, inventory, ready, result.plan))
         return E_INVALIDARG;
     if (result.plan.batches.empty())
@@ -314,13 +366,13 @@ HRESULT Renderer::Prepare(ID3D12Device& device, uint32_t slot, uint64_t registry
         frame = std::move(result);
         return S_OK;
     }
-    result.materials.resize(source.keys.size());
-    for (size_t i = 0; i < source.keys.size(); ++i)
+    result.materials.resize(keys.size());
+    for (size_t i = 0; i < keys.size(); ++i)
     {
         const auto& sourceBinding = inventory.bindings[i];
         if (sourceBinding.texture == UINT32_MAX || !ready[sourceBinding.texture])
             continue;
-        const auto& key = source.keys[i];
+        const auto& key = keys[i];
         if (key.image != inventory.names[sourceBinding.texture] || key.blend != sourceBinding.source.blendId ||
             key.priority != sourceBinding.source.priority || key.clamp != sourceBinding.source.clamp ||
             key.strict != sourceBinding.source.strictSorting || static_cast<uint32_t>(key.cull) > 2)
@@ -332,22 +384,22 @@ HRESULT Renderer::Prepare(ID3D12Device& device, uint32_t slot, uint64_t registry
         if (match == materials_.end())
             materials_.push_back({key, texture});
         const auto pipeline = std::find_if(pipelines_.begin(), pipelines_.end(),
-            [&](const auto& candidate) { return candidate.sampler == key.selectedSampler; });
+            [&](const auto& candidate) { return candidate.sampler == key.selectedSampler && candidate.domain == domain; });
         const auto pipelineIndex = static_cast<uint32_t>(pipeline - pipelines_.begin());
         if (pipeline == pipelines_.end())
         {
             if (!key.selectedSampler || !worldSoft_ || pipelines_.size() >= UINT32_MAX)
                 return E_INVALIDARG;
-            PipelineSet selected{key.selectedSampler, {}, {}};
-            const auto hr = BuildPipelines(device, color_, depth_, worldSoft_, selected);
+            PipelineSet pipelineSet{key.selectedSampler, {}, {}, domain};
+            const auto hr = BuildPipelines(device, color_, depth_, worldSoft_, pipelineSet);
             if (FAILED(hr))
                 return hr;
-            pipelines_.push_back(std::move(selected));
+            pipelines_.push_back(std::move(pipelineSet));
         }
         result.materials[i] = {{inventory.session, inventory.epoch, registry, material, texture.version},
             texture, key.cull, key.clamp, pipelineIndex};
     }
-    auto& storage = slots_[slot];
+    auto& storage = slots_[slot][static_cast<size_t>(domain)];
     auto hr = storage.vertices.Write(device, std::span(geometry.vertices));
     if (FAILED(hr)) return hr;
     hr = storage.indices.Write(device, std::span(geometry.indices));
@@ -364,17 +416,27 @@ HRESULT Renderer::Prepare(ID3D12Device& device, uint32_t slot, uint64_t registry
 
 RecordedParticles Renderer::Record(ID3D12GraphicsCommandList& list, const RenderFrame& frame, bool cutout,
     ID3D12DescriptorHeap& heap, uint32_t descriptorSize, LiveTextureBindings live, const float* viewProjection,
-    float alphaTest, const WorldSoftSurface* worldSoft, uint32_t depthDescriptor, size_t firstBatch, size_t batchCount) const noexcept
+    float alphaTest, const WorldSoftSurface* worldSoft, uint32_t depthDescriptor, size_t firstBatch, size_t batchCount,
+    const HudParticleView* hudView) const noexcept
 {
+    using gameorder12::Domain;
+    const bool hud = frame.domain == Domain::Hud;
     if (pipelines_.empty() || firstBatch >= frame.plan.batches.size() || !batchCount || !std::isfinite(alphaTest) ||
         (worldSoft_ && (cutout || !worldSoft || !depthDescriptor)) || (!worldSoft_ && worldSoft) ||
-        frame.slot >= slots_.size() || slots_[frame.slot].frame != frame.plan.frame ||
-        slots_[frame.slot].vertices.Address() != frame.vertices.BufferLocation ||
-        slots_[frame.slot].indices.Address() != frame.indices.BufferLocation)
+        frame.slot >= slots_.size() || (frame.domain != Domain::World && !hud) ||
+        hud != (hudView != nullptr))
+        return {};
+    const auto& storage = slots_[frame.slot][static_cast<size_t>(frame.domain)];
+    if (storage.frame != frame.plan.frame || storage.vertices.Address() != frame.vertices.BufferLocation ||
+        storage.indices.Address() != frame.indices.BufferLocation)
+        return {};
+    if (hud && (!worldSoft || hudView->identity.domain != Domain::Hud || hudView->identity.scene != registry_ ||
+        hudView->identity.session != frame.plan.session || hudView->identity.epoch != frame.plan.epoch ||
+        hudView->identity.frame != frame.plan.frame))
         return {};
     const auto start = heap.GetGPUDescriptorHandleForHeapStart();
     const auto capacity = heap.GetDesc().NumDescriptors;
-    if (worldSoft && depthDescriptor >= capacity)
+    if (worldSoft && (depthDescriptor >= capacity || (hud && capacity - depthDescriptor < 2)))
         return {};
     RecordedParticles recorded;
     ID3D12RootSignature* boundRoot = nullptr;
@@ -398,7 +460,7 @@ RecordedParticles Renderer::Record(ID3D12GraphicsCommandList& list, const Render
         const auto& selected = pipelines_[material.pipeline];
         if (record.texture != material.texture || record.key.blend != batch.blendId ||
             record.key.cull != material.cull || record.key.clamp != material.clamp ||
-            record.key.selectedSampler != selected.sampler)
+            record.key.selectedSampler != selected.sampler || selected.domain != frame.domain)
             continue;
         const auto cull = static_cast<uint32_t>(material.cull);
         if (cull > 2)
@@ -415,13 +477,15 @@ RecordedParticles Renderer::Record(ID3D12GraphicsCommandList& list, const Render
         {
             boundRoot = selected.root.Get();
             list.SetGraphicsRootSignature(boundRoot);
-            list.SetGraphicsRoot32BitConstants(0, 16, viewProjection, 0);
+            list.SetGraphicsRoot32BitConstants(0, 16, hud ? hudView->identity.viewProjection.data() : viewProjection, 0);
             list.SetGraphicsRoot32BitConstants(0, 1, &alphaTest, 16);
             if (worldSoft)
             {
                 list.SetGraphicsRoot32BitConstant(0, 0, 19);
                 list.SetGraphicsRoot32BitConstants(0, 4, worldSoft->projectionDepth.data(), 20);
                 list.SetGraphicsRoot32BitConstants(0, 4, worldSoft->fogPlane.data(), 24);
+                if (hud)
+                    list.SetGraphicsRoot32BitConstants(0, 4, hudView->projectionDepth.data(), 28);
                 list.SetGraphicsRootDescriptorTable(2, {start.ptr + uint64_t(depthDescriptor) * descriptorSize});
             }
         }
@@ -441,17 +505,23 @@ RecordedParticles Renderer::Record(ID3D12GraphicsCommandList& list, const Render
 
 uint64_t Renderer::GeometryCapacity(uint32_t slot) const noexcept
 {
-    return slot < slots_.size() ? slots_[slot].vertices.Capacity() + slots_[slot].indices.Capacity() : 0;
+    if (slot >= slots_.size())
+        return 0;
+    uint64_t bytes = 0;
+    for (const auto& domain : slots_[slot])
+        bytes += domain.vertices.Capacity() + domain.indices.Capacity();
+    return bytes;
 }
 
 void Renderer::Reset() noexcept
 {
     for (auto& slot : slots_)
-    {
-        slot.vertices.Reset();
-        slot.indices.Reset();
-        slot.frame = UINT64_MAX;
-    }
+        for (auto& domain : slot)
+        {
+            domain.vertices.Reset();
+            domain.indices.Reset();
+            domain.frame = UINT64_MAX;
+        }
     pipelines_.clear();
     materials_.clear();
     registry_ = 0;
@@ -461,11 +531,12 @@ void Renderer::Reset() noexcept
 void Renderer::Quarantine() noexcept
 {
     for (auto& slot : slots_)
-    {
-        slot.vertices.Quarantine();
-        slot.indices.Quarantine();
-        slot.frame = UINT64_MAX;
-    }
+        for (auto& domain : slot)
+        {
+            domain.vertices.Quarantine();
+            domain.indices.Quarantine();
+            domain.frame = UINT64_MAX;
+        }
     for (auto& set : pipelines_)
     {
         set.root.Detach();

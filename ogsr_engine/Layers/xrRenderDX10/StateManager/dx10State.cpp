@@ -24,15 +24,19 @@ bool dx10State::ReadNativePassState(u32 pixelSampler, bool ui, gamepass12::State
     m_pDepthStencilState->GetDesc(&result.depth);
     m_pBlendState->GetDesc(&result.blend);
     result.alphaReference = m_uiAlphaRef;
+    result.stencilReference = m_uiStencilRef;
     return true;
 }
 
-bool gamepass12::Read(const SPass& selected, const char* samplerName, bool ui, State& result, const char*& texture)
+bool gamepass12::Read(const SPass& selected, const char* samplerName, bool ui, State& result, const char*& texture,
+    CTexture** textureOwner, const char* textureBinding)
 {
     texture = nullptr;
+    if (textureOwner)
+        *textureOwner = nullptr;
     if (!selected.constants || !selected.T || !selected.state || !selected.state->state)
         return false;
-    const auto resource = selected.constants->get("s_base");
+    const auto resource = selected.constants->get(textureBinding);
     const auto sampler = selected.constants->get(samplerName);
     if (!resource || resource->type != RC_dx10texture || resource->samp.index >= D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT ||
         !sampler || sampler->type != RC_sampler || sampler->samp.index >= D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT ||
@@ -42,6 +46,8 @@ bool gamepass12::Read(const SPass& selected, const char* samplerName, bool ui, S
         if (slot == resource->samp.index && binding)
         {
             texture = binding->GetName();
+            if (textureOwner)
+                *textureOwner = binding._get();
             break;
         }
     return texture && *texture;

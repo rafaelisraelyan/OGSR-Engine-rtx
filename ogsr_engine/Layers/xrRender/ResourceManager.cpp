@@ -13,6 +13,7 @@
 #include "dxRenderDeviceRender.h"
 #include "../xrRenderPC_R4/blender_deffer_aref.h"
 #include "Blender_BmmD.h"
+#include "Blender_Model_EbB.h"
 #include "Blender_Particle.h"
 #include "Blender_tree.h"
 #include <cmath>
@@ -81,6 +82,21 @@ bool GameDx12ReadR4DeferredAlphaSource(LPCSTR name, bool& blended)
         return false;
     auto* resources = dxRenderDeviceRender::Instance().Resources;
     return resources && resources->ReadDeferredLevelAlphaSource(name, blended);
+}
+
+bool CResourceManager::UsesDeferredWeaponBase(LPCSTR name)
+{
+    const auto found = m_blenders.find(name);
+    if (found == m_blenders.end() || _lua_HasShader(name))
+        return false;
+    const auto* blender = dynamic_cast<const CBlender_Model_EbB*>(found->second);
+    return blender && blender->UsesDeferredBase();
+}
+
+bool GameDx12UsesR4DeferredWeaponBase(LPCSTR name)
+{
+    auto* resources = Device.m_pRender ? dxRenderDeviceRender::Instance().Resources : nullptr;
+    return resources && resources->UsesDeferredWeaponBase(name);
 }
 
 bool CResourceManager::ReadTreeAlphaSource(LPCSTR name, bool& cutout)

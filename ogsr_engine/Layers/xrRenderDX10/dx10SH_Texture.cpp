@@ -7,6 +7,10 @@
 
 #include "../../xr_3da/tntQAVI.h"
 #include "../../xr_3da/xrTheora_Surface.h"
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+#include "../../xr_3da/xrTheoraCpuFrame.h"
+#include <atomic>
+#endif
 
 #include "../xrRender/dxRenderDeviceRender.h"
 
@@ -213,7 +217,9 @@ void CTexture::Apply(CBackend& cmd_list, u32 dwStage) const
 
 void CTexture::apply_theora(CBackend& cmd_list, u32 dwStage)
 {
-    if (pTheora->Update(m_play_time != 0xFFFFFFFF ? m_play_time : Device.dwTimeContinual))
+    pTheora->Update(m_play_time != u32(-1) ? m_play_time : Device.dwTimeContinual);
+    const auto playback = pTheora->PlaybackRevision(), frame = pTheora->FrameRevision();
+    if (frame && (playback != m_r4VideoPlayback || frame != m_r4VideoFrame))
     {
         D3D_RESOURCE_DIMENSION type;
         pSurface->GetType(&type);
@@ -221,17 +227,20 @@ void CTexture::apply_theora(CBackend& cmd_list, u32 dwStage)
         ID3DTexture2D* T2D = (ID3DTexture2D*)pSurface;
         D3D_MAPPED_TEXTURE2D mapData;
 
-        const u32 _w = pTheora->Width(false);
-
-        // R_CHK(T2D->LockRect(0,&R,&rect,0));
-
-        R_CHK(HW.get_context(cmd_list.context_id)->Map(T2D, 0, D3D_MAP_WRITE_DISCARD, 0, &mapData));
-        R_ASSERT(mapData.RowPitch == int(_w * 4));
-        int _pos = 0;
-        pTheora->DecompressFrame((u32*)mapData.pData, _w - pTheora->Width(true), _pos);
-        VERIFY(u32(_pos) == pTheora->Height(true) * _w);
-        // R_CHK				(T2D->UnlockRect(0));
+        const auto mapResult = HW.get_context(cmd_list.context_id)->Map(T2D, 0, D3D_MAP_WRITE_DISCARD, 0, &mapData);
+        if (FAILED(mapResult))
+        {
+            R_CHK(mapResult);
+            return;
+        }
+        const auto span = std::span{static_cast<uint8_t*>(mapData.pData),
+            size_t(mapData.RowPitch) * pTheora->Height(true)};
+        const auto copied = pTheora->CopyFrame(span, mapData.RowPitch);
         HW.get_context(cmd_list.context_id)->Unmap(T2D, 0);
+        if (!copied)
+            return;
+        m_r4VideoPlayback = playback;
+        m_r4VideoFrame = frame;
     }
     // CHK_DX(HW.pDevice->SetTexture(dwStage,pSurface));
     Apply(cmd_list, dwStage);
@@ -334,22 +343,24 @@ void CTexture::Load(const char* Name)
 
     // Check for OGM
     string_path fn;
-    if (FS.exist(fn, fsgame::game_textures, Name, ".ogm"))
+    if (pTheora || FS.exist(fn, fsgame::game_textures, Name, ".ogm"))
     {
         // AVI
-        pTheora = xr_new<CTheoraSurface>();
-        m_play_time = 0xFFFFFFFF;
-
-        if (!pTheora->Load(fn))
+        if (!pTheora)
         {
-            xr_delete(pTheora);
-            FATAL("Can't open video stream");
+            pTheora = xr_new<CTheoraSurface>();
+            m_play_time = 0xFFFFFFFF;
+            if (pTheora->Load(fn))
+                pTheora->PlayOnFirstUpdate(TRUE);
+            else
+            {
+                xr_delete(pTheora);
+                FATAL("Can't open video stream");
+            }
         }
-        else
+        if (pTheora)
         {
             flags.memUsage = pTheora->Width(true) * pTheora->Height(true) * 4;
-            pTheora->Play(TRUE, Device.dwTimeContinual);
-
             // Now create texture
             ID3DTexture2D* pTexture = nullptr;
 
@@ -578,6 +589,13 @@ void CTexture::UnloadImpl()
 
     xr_delete(pAVI);
     xr_delete(pTheora);
+    m_r4VideoPlayback = m_r4VideoFrame = 0;
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+    m_nativeVideoFrame.reset();
+    m_nativeVideoGeneration = m_nativeVideoTickPlayback = 0;
+    m_nativeVideoTick = u32(-1);
+    m_nativeVideoInspected = false;
+#endif
 
     bind = fastdelegate::MakeDelegate(this, &CTexture::apply_load);
 }
@@ -586,8 +604,13 @@ void CTexture::Unload() { UnloadImpl(); }
 
 void CTexture::video_Play(BOOL looped, u32 _time)
 {
-    if (pTheora)
-        pTheora->Play(looped, (_time != 0xFFFFFFFF) ? (m_play_time = _time) : Device.dwTimeContinual);
+    if (!pTheora)
+        return;
+    m_play_time = _time;
+    if (_time == u32(-1))
+        pTheora->PlayOnFirstUpdate(looped);
+    else
+        pTheora->Play(looped, _time);
 }
 
 void CTexture::video_Pause(BOOL state)
@@ -603,3 +626,63 @@ void CTexture::video_Stop()
 }
 
 BOOL CTexture::video_IsPlaying() { return (pTheora) ? pTheora->IsPlaying() : FALSE; }
+
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+std::shared_ptr<const xrvideo::CpuFrame> CTexture::NativeVideoFrame()
+{
+    if (!pTheora)
+    {
+        if (flags.bLoaded || m_nativeVideoInspected)
+            return {};
+        m_nativeVideoInspected = true;
+        string_path name;
+        if (!FS.exist(name, fsgame::game_textures, cName.c_str(), ".ogm"))
+            return {};
+        auto* decoder = xr_new<CTheoraSurface>();
+        if (!decoder->Load(name))
+        {
+            xr_delete(decoder);
+            Msg("ph_dx12_ui: OGM decoder rejected '%s'", cName.c_str());
+            return {};
+        }
+        pTheora = decoder;
+        m_play_time = u32(-1);
+        pTheora->PlayOnFirstUpdate(TRUE);
+    }
+
+    if (!m_nativeVideoGeneration)
+    {
+        static std::atomic<uint64_t> next{1};
+        m_nativeVideoGeneration = next.fetch_add(1, std::memory_order_relaxed);
+    }
+    const auto clock = m_play_time != u32(-1) ? m_play_time : Device.dwTimeContinual;
+    if (m_nativeVideoTick != Device.dwFrame || m_nativeVideoClock != clock ||
+        m_nativeVideoTickPlayback != pTheora->PlaybackRevision())
+    {
+        pTheora->Update(clock);
+        m_nativeVideoTick = Device.dwFrame;
+        m_nativeVideoClock = clock;
+        m_nativeVideoTickPlayback = pTheora->PlaybackRevision();
+    }
+    const xrvideo::Stamp stamp{m_nativeVideoGeneration, pTheora->PlaybackRevision(), pTheora->FrameRevision()};
+    if (m_nativeVideoFrame && m_nativeVideoFrame->stamp == stamp)
+        return m_nativeVideoFrame;
+    m_nativeVideoFrame.reset();
+    if (!stamp.frame)
+        return {};
+
+    auto frame = std::make_shared<xrvideo::CpuFrame>();
+    frame->stamp = stamp;
+    frame->ptsMilliseconds = pTheora->FrameTime();
+    frame->width = pTheora->Width(false);
+    frame->height = pTheora->Height(false);
+    frame->visibleWidth = pTheora->Width(true);
+    frame->visibleHeight = pTheora->Height(true);
+    frame->rowPitch = size_t(frame->width) * 4;
+    frame->bytes.resize(frame->rowPitch * frame->height);
+    if (!pTheora->CopyFrame(frame->bytes, frame->rowPitch))
+        return {};
+    m_nativeVideoFrame = std::move(frame);
+    return m_nativeVideoFrame;
+}
+#endif

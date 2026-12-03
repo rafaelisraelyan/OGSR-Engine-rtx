@@ -18,6 +18,13 @@
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 #include "../xr_3da/GameDx12Ui.h"
 #include "HUDManager.h"
+#include "Level.h"
+#include "ui/UICellItem.h"
+#include "ui/UIComboBox.h"
+#include "ui/UIGameTutorial.h"
+
+extern CUISequencer* g_tutorial;
+extern CUISequencer* g_tutorial2;
 #endif
 
 extern bool b_shniaganeed_pp;
@@ -360,20 +367,67 @@ void CMainMenu::RenderMenuUiOnly()
 }
 
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
-void GameDx12DrawGameScreenUi(bool menu, bool readyLevel)
+void GameDx12DrawGameScreenUi(bool readyLevel)
 {
     if (!g_pGamePersistent)
-        return;
-    if (menu && MainMenu())
-        MainMenu()->RenderMenuUiOnly();
-    else if (readyLevel && g_hud)
     {
-        ::Render->ui_is_rendering = true;
-        HUD().RenderUI();
-        ::Render->ui_is_rendering = false;
+        if (Console)
+            Console->OnRender();
+        return;
     }
-    if (menu || readyLevel)
-        GetUICursor().OnRender();
+    auto& callbacks = Device.seqRender;
+    if (callbacks.in_process)
+        return;
+    struct CallbackScope
+    {
+        decltype(Device.seqRender)& callbacks;
+        ~CallbackScope()
+        {
+            if (callbacks.in_process)
+            {
+                if (callbacks.changed)
+                    callbacks.Resort();
+                callbacks.in_process = false;
+            }
+        }
+    } scope{callbacks};
+    // Приоритеты и равные ключи берём из существующей регистрации.
+    // Из world callbacks сюда допускаются только screen producers.
+    // Уровень рисует HUD на своём месте в очереди. При открытии
+    // меню CMainMenu сам снимает регистрацию уровня.
+    callbacks.ProcessWith([readyLevel](void* registered)
+    {
+        auto* callback = static_cast<pureRender*>(registered);
+        auto* mainMenu = MainMenu();
+        if (callback == g_pGameLevel)
+        {
+            if (readyLevel && g_pGameLevel->bReady && Level().game && g_hud)
+            {
+                ::Render->ui_is_rendering = true;
+                HUD().RenderUI();
+                ::Render->ui_is_rendering = false;
+            }
+        }
+        else if (callback == mainMenu)
+            static_cast<CMainMenu*>(callback)->RenderMenuUiOnly();
+        else if (callback == Console)
+            Console->OnRender();
+        else if (callback == g_tutorial || callback == g_tutorial2)
+        {
+            auto* tutorial = static_cast<CUISequencer*>(callback);
+            if (tutorial->IsActive())
+                tutorial->OnRender();
+        }
+        else if (auto* comboBox = smart_cast<CUIComboBox*>(callback))
+            comboBox->OnRender();
+        else if (auto* dragItem = smart_cast<CUIDragItem*>(callback))
+            dragItem->OnRender();
+        else if ((mainMenu && mainMenu->IsActive()) || (readyLevel && g_pGameLevel && g_pGameLevel->bReady))
+        {
+            if (auto* cursor = smart_cast<CUICursor*>(callback))
+                cursor->OnRender();
+        }
+    });
 }
 #endif
 

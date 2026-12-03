@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "GameDx12Hud.h"
+#include "GameDx12HudContact.h"
 #include "GameDx12NativeFrame.h"
 #include "GameDx12PresentationPolicy.h"
 #include "GameDx12Water.h"
@@ -213,7 +214,7 @@ HRESULT GameDx12NativeFrame12::Initialize(HWND window, IDXGIFactory2& factory,
         return hr;
     m_rtvStride = owner.device.GetDescriptorHandleIncrementSize(descriptors.Type);
     descriptors.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
-    descriptors.NumDescriptors = gamehud12::Enabled() ? 3 : 2;
+    descriptors.NumDescriptors = gamehud12::Enabled() ? 5 : 2;
     m_dsvStride = owner.device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
     hr = owner.device.CreateDescriptorHeap(&descriptors, IID_PPV_ARGS(m_dsv.GetAddressOf()));
     if (FAILED(hr))
@@ -315,6 +316,18 @@ HRESULT GameDx12NativeFrame12::CreateTargets(ID3D12Device& device,
         dsv.ptr += m_dsvStride;
         depthView.Flags = D3D12_DSV_FLAG_NONE;
         device.CreateDepthStencilView(m_hudDepth.Get(), &depthView, dsv);
+        depthView.Flags = D3D12_DSV_FLAG_READ_ONLY_DEPTH;
+        device.CreateDepthStencilView(m_hudDepth.Get(), &depthView, {dsv.ptr + 2 * m_dsvStride});
+    }
+    if (gamehud12::ContactShadowsEnabled())
+    {
+        const HRESULT contactHr = device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &depth,
+            D3D12_RESOURCE_STATE_DEPTH_WRITE, &clear, IID_PPV_ARGS(m_hudContactDepth.GetAddressOf()));
+        if (FAILED(contactHr))
+            return contactHr;
+        dsv.ptr += m_dsvStride;
+        depthView.Flags = D3D12_DSV_FLAG_NONE;
+        device.CreateDepthStencilView(m_hudContactDepth.Get(), &depthView, dsv);
     }
 
     if (gamewater12::WaterEnabled() || gamewater12::PuddlesEnabled())
@@ -407,6 +420,7 @@ HRESULT GameDx12NativeFrame12::Resize(const Owner& owner, uint32_t width, uint32
     }
     m_depth.Reset();
     m_hudDepth.Reset();
+    m_hudContactDepth.Reset();
     for (auto& slot : m_slots)
     {
         slot.color.Reset();
@@ -455,7 +469,8 @@ HRESULT GameDx12NativeFrame12::CreateList(ID3D12Device& device, Ptr<ID3D12Comman
     return SUCCEEDED(hr) ? list->Close() : hr;
 }
 
-HRESULT GameDx12NativeFrame12::Begin(HWND window, const Owner& owner, Recording& recording, uint32_t timingViews)
+HRESULT GameDx12NativeFrame12::Begin(HWND window, const Owner& owner, Recording& recording,
+    uint32_t timingViews, ClearMode clearMode)
 {
     recording = {};
     m_lastGpuTiming.present = 0;
@@ -648,8 +663,10 @@ HRESULT GameDx12NativeFrame12::Begin(HWND window, const Owner& owner, Recording&
     const D3D12_RECT area{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
     // F4.1: статическая сцена рисуется без скайбокса, поэтому цвет очистки
     // задаёт «небо» кадра. OGSR_DX12_CLEAR позволяет переопределить его.
-    float clear[4] = {0.42f, 0.50f, 0.62f, 1.0f};
-    if (const char* clearSpec = std::getenv("OGSR_DX12_CLEAR"))
+    const bool scene = clearMode == ClearMode::Scene;
+    float clear[4] = {scene ? 0.42f : 0.0f, scene ? 0.50f : 0.0f, scene ? 0.62f : 0.0f, 1.0f};
+    const char* clearSpec = scene ? std::getenv("OGSR_DX12_CLEAR") : nullptr;
+    if (clearSpec)
     {
         float r = 0.0f;
         float g = 0.0f;
@@ -1081,6 +1098,59 @@ bool GameDx12NativeFrame12::Recording::BeginHudDepth() const noexcept
 void GameDx12NativeFrame12::Recording::EndHudDepth() const noexcept
 {
     list->OMSetRenderTargets(1, &rtv, FALSE, &dsv);
+}
+
+ID3D12Resource* GameDx12NativeFrame12::Recording::BeginHudParticleDepth() const noexcept
+{
+    if (!frame || !list || !depth || !frame->m_hudDepth || list != frame->m_activeList ||
+        !frame->m_recording || slot != frame->m_slot)
+        return nullptr;
+    constexpr auto sampled = D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    list->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+    const D3D12_RESOURCE_BARRIER barriers[] = {
+        ColorBarrier(depth, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+        ColorBarrier(frame->m_hudDepth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, sampled)
+    };
+    list->ResourceBarrier(2, barriers);
+    const D3D12_CPU_DESCRIPTOR_HANDLE readOnlyHud{dsv.ptr + 4 * frame->m_dsvStride};
+    list->OMSetRenderTargets(1, &rtv, FALSE, &readOnlyHud);
+    return frame->m_hudDepth.Get();
+}
+
+void GameDx12NativeFrame12::Recording::EndHudParticleDepth() const noexcept
+{
+    constexpr auto sampled = D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    list->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+    const D3D12_RESOURCE_BARRIER barriers[] = {
+        ColorBarrier(depth, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE),
+        ColorBarrier(frame->m_hudDepth.Get(), sampled, D3D12_RESOURCE_STATE_DEPTH_WRITE)
+    };
+    list->ResourceBarrier(2, barriers);
+    const D3D12_CPU_DESCRIPTOR_HANDLE hudDsv{dsv.ptr + 2 * frame->m_dsvStride};
+    list->OMSetRenderTargets(1, &rtv, FALSE, &hudDsv);
+}
+
+ID3D12Resource* GameDx12NativeFrame12::Recording::BeginHudContactDepth() const noexcept
+{
+    if (!frame || !list || !frame->m_hudContactDepth || list != frame->m_activeList ||
+        !frame->m_recording || slot != frame->m_slot)
+        return nullptr;
+    const D3D12_CPU_DESCRIPTOR_HANDLE contactDsv{dsv.ptr + 3 * frame->m_dsvStride};
+    list->OMSetRenderTargets(0, nullptr, FALSE, &contactDsv);
+    list->ClearDepthStencilView(contactDsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+    return frame->m_hudContactDepth.Get();
+}
+
+void GameDx12NativeFrame12::Recording::SampleHudContactDepth(bool sample) const noexcept
+{
+    // После prepass штатный HUD D32 принимает цветную геометрию с исходным
+    // LESS. Prepass D32 читается только через SRV и сохраняет coverage.
+    const D3D12_CPU_DESCRIPTOR_HANDLE hudDsv{dsv.ptr + 2 * frame->m_dsvStride};
+    list->OMSetRenderTargets(1, &rtv, FALSE, &hudDsv);
+    const auto barrier = ColorBarrier(frame->m_hudContactDepth.Get(),
+        sample ? D3D12_RESOURCE_STATE_DEPTH_WRITE : D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+        sample ? D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_DEPTH_WRITE);
+    list->ResourceBarrier(1, &barrier);
 }
 
 void GameDx12NativeFrame12::Recording::SetParticleDepthSampling(bool enabled) const noexcept
@@ -1571,6 +1641,7 @@ void GameDx12NativeFrame12::Release() noexcept
         slot = {};
     m_depth.Reset();
     m_hudDepth.Reset();
+    m_hudContactDepth.Reset();
     m_dsv.Reset();
     m_rtv.Reset();
     m_swapchain.Reset();
@@ -1613,6 +1684,7 @@ void GameDx12NativeFrame12::Quarantine() noexcept
     }
     m_depth.Detach();
     m_hudDepth.Detach();
+    m_hudContactDepth.Detach();
     m_dsv.Detach();
     m_rtv.Detach();
     m_swapchain.Detach();

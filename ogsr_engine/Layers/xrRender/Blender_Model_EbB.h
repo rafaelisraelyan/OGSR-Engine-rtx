@@ -13,6 +13,9 @@ private:
 
 public:
     virtual LPCSTR getComment() { return "MODEL: env^base"; }
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+    bool UsesDeferredBase() const noexcept { return oBlend.value == FALSE; }
+#endif
 
     virtual void Save(IWriter& fs);
     virtual void Load(IReader& fs, u16 version);

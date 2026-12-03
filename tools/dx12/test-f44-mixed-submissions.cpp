@@ -48,6 +48,10 @@ int main()
     wrong[0].visualId = wrong[1].visualId;
     if (Build(selected, wrong, particles, result) || Build(selected, {}, particles, result))
         return 5;
+    wrong = native;
+    wrong[0].placement[12] = 1.0f;
+    if (Build(selected, wrong, particles, result) || !result.empty())
+        return 9;
     auto invalidOrder = particles;
     invalidOrder[2].draw.squaredDistance = 151;
     if (Build(selected, native, invalidOrder, result))
@@ -58,5 +62,52 @@ int main()
         return 7;
     if (!Build({}, {}, {}, result) || !result.empty())
         return 8;
-    std::puts("PASS selected static/material identity, forward phases, squared-distance/ties, repeated placements, empty/invalid");
+
+    Draw progressive = draw(Phase::ForwardDynamic, 62, UINT32_MAX, 2);
+    progressive.objectId = 421;
+    const std::array windows{gameaux12::IndexWindow{0, 60, 33}, gameaux12::IndexWindow{45, 18, 19},
+        gameaux12::IndexWindow{63, 9, 8}};
+    std::array progressiveSelected{
+        SelectedSurface{progressive, Surface::Glass, "glass", SelectedDynamicSurface{51, 2, {1, windows[1]}}},
+        selected[0]};
+    std::array progressiveNative{
+        NativeSurface{UINT32_MAX, Surface::Glass, "glass", 11, progressive.placement,
+            NativeDynamicSurface{{421, 51, 2}, windows, 72, 33}},
+        native[1]};
+    if (!Build(progressiveSelected, progressiveNative, particles, result) || result.size() != 5 ||
+        result[2].first != 11 || result[2].particles || !result[2].indexWindow || *result[2].indexWindow != windows[1])
+        return 10;
+
+    const auto rejects = [&](auto change)
+    {
+        auto wrongSelected = progressiveSelected;
+        auto wrongNative = progressiveNative;
+        change(wrongSelected[0], wrongNative[0]);
+        return !Build(wrongSelected, wrongNative, particles, result) && result.empty();
+    };
+    if (!rejects([](auto& source, auto&) { ++source.dynamic->objectGeneration; }) ||
+        !rejects([](auto& source, auto&) { ++source.dynamic->childOrdinal; }) ||
+        !rejects([](auto& source, auto&) { ++source.draw.objectId; }) ||
+        !rejects([](auto& source, auto&) { source.draw.placement[12] += 1.0f; }) ||
+        !rejects([](auto& source, auto&) { source.draw.passIndex = 1; }) ||
+        !rejects([](auto& source, auto&) { source.draw.pass = 0; }) ||
+        !rejects([](auto& source, auto&) { source.draw.phase = Phase::ForwardStatic; }))
+        return 11;
+    if (!rejects([&](auto& source, auto&) { source.dynamic->window.geometry = windows[0]; }) ||
+        !rejects([](auto& source, auto&) { ++source.dynamic->window.ordinal; }) ||
+        !rejects([](auto&, auto& target) { target.dynamic->indexCapacity = 61; }) ||
+        !rejects([](auto&, auto& target) { target.dynamic->vertexCapacity = 18; }) ||
+        !rejects([](auto&, auto& target) { target.image = "unselected"; }))
+        return 12;
+
+    // У ST нет массива slide windows, но точный полный диапазон проверяется так же.
+    progressiveSelected[0].dynamic->window = {0, {0, 72, 33}};
+    progressiveNative[0].dynamic->windows = {};
+    if (!Build(progressiveSelected, progressiveNative, {}, result) || result.size() != 2 ||
+        !result[1].indexWindow || result[1].indexWindow->indexCount != 72)
+        return 13;
+    progressiveSelected[0].dynamic->window.geometry.indexCount -= 3;
+    if (Build(progressiveSelected, progressiveNative, {}, result) || !result.empty())
+        return 14;
+    std::puts("PASS selected static/dynamic identity, forward phases, squared-distance/ties, exact ST and nonzero PM index windows, fail-closed mutations");
 }

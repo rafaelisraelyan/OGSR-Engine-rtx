@@ -1,6 +1,7 @@
 #pragma once
 
 #include <theora/theora.h>
+#include <vector>
 #include "../xrCore/Stream_Reader.h"
 
 class ENGINE_API CTheoraStream
@@ -19,11 +20,13 @@ class ENGINE_API CTheoraStream
 
     ogg_int64_t d_frame;
     u32 tm_total;
-    u32 key_rate; // theora have const key rate
-    float fpms;
+    std::vector<u32> m_keyframes;
+    bool m_decodeFailed = false;
 
 protected:
     int ReadData();
+    bool ReadPage();
+    int ReadPacket(ogg_packet& packet);
     BOOL ParseHeaders();
 
 public:
@@ -36,5 +39,5 @@ public:
 
     BOOL Decode(u32 tm_play);
 
-    yuv_buffer* CurrentFrame() { return &t_yuv_buffer; }
+    const yuv_buffer& CurrentFrame() const noexcept { return t_yuv_buffer; }
 };

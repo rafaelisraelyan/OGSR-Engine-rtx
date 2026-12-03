@@ -6,7 +6,11 @@ param(
     [string[]]$Cases = @('legacy/legacy','subtexel3/legacy','legacy/subtexel3',
         'subtexel5/legacy','legacy/subtexel5','subtexel5/subtexel5','subtexel7/subtexel7'),
     [string]$SceneRef,
-    [switch]$ReproduceConstantLocal
+    [switch]$ReproduceConstantLocal,
+    [switch]$WorldOrder,
+    [switch]$WorldOrderLegacyBindings,
+    [switch]$ExtractOnly,
+    [switch]$BuildOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -29,6 +33,13 @@ if ($SceneRef) {
     $scene = [System.IO.File]::ReadAllText("$engine/GameDx12StaticScene.cpp", [System.Text.Encoding]::UTF8)
 }
 $hasSunBiasPso = $scene.Contains('m_sunBiasPipelines')
+if ($WorldOrderLegacyBindings) {
+    if (!$WorldOrder) { throw 'WorldOrderLegacyBindings requires WorldOrder' }
+    # Изолируем встроенную legacy ветку PSO при расследовании сбоя WARP.
+    $selection = 'm_shadowPageSampling = game_shadow12::ShadowDescriptors::Supported(*device);'
+    if (!$scene.Contains($selection)) { throw 'Не найден выбор legacy bindings' }
+    $scene = $scene.Replace($selection, 'm_shadowPageSampling = false;')
+}
 if ($ReproduceConstantLocal) {
     $from = 'return ContinuousLocalFilter(coords, gradient, address, (int)clamp(LocalFilterRadius, 1u, 3u));'
     $to = 'return ContinuousLocalFilter(coords, gradient, address, OGSR_DX12_CONTINUOUS_LOCAL);'
@@ -47,7 +58,7 @@ $declarations = @(
     foreach ($name in @('ShadowLayerRoot','LocalShadowSrvRoot','WaterSrvCount','HemiSrvRoot','TerrainSrvRoot',
         'TerrainScaleRoot','LocalLightBufferRoot','LocalProjectionBufferRoot','LocalPageShapesRoot',
         'ClusterGridRoot','ClusterIndicesRoot','TerrainTextureCount')) {
-        Read-Production "constexpr uint32_t k$name = [^;]+;"
+        Read-Production "(?:constexpr uint32_t k$name = [^;]+|using gamescene12::k$name);"
     }
     if ($hasSunBiasPso) {
         Read-Production '(?s)bool SceneSunShadowsRequested\(\).*?(?=bool SceneLitDecalsEnabled)'
@@ -64,20 +75,39 @@ $definitions = @(
     Read-Production '(?s)bool GameDx12StaticScene12::Fail\(.*?(?=void GameDx12StaticScene12::BuildShadowCasterTrees)'
     Read-Production '(?s)bool GameDx12StaticScene12::CreatePipeline\(.*?(?=bool GameDx12StaticScene12::CreateFrameConstants)'
 )
-(@('#include "GameDx12WaterHlsl.h"', 'namespace {') + $declarations + @('}') + $definitions) |
+$sourceHeaders = @('#include "GameDx12WaterHlsl.h"', '#include "GameDx12WaterRecording.h"',
+    '#include "GameDx12SceneDetailBindings.h"')
+if ($scene.Contains('gamehud12::kContactShadowsHlsl')) { $sourceHeaders += '#include "GameDx12HudContact.h"' }
+($sourceHeaders + @('namespace {') +
+    $declarations + @('}') + $definitions) |
     Set-Content -LiteralPath "$($out.FullName)/production-pso.inc" -Encoding utf8
+if ($ExtractOnly) { return }
 $cl = "$vc/bin/HostX64/x64/cl.exe"
 $probeDefines = @()
 if ($hasSunBiasPso) { $probeDefines += '/DOGSR_TEST_SUN_BIAS_PSO' }
+$extraSources = @()
+if ($WorldOrder) {
+    if ($SceneRef) { throw 'WorldOrder requires the matching live source tree' }
+    $probeDefines += '/DOGSR_TEST_WORLD_ORDER'
+    $Cases = @('world/order')
+    $env:OGSR_DX12_PSO_TEST_GBV = '1'
+    $native = [IO.File]::ReadAllText("$engine/GameDx12NativeFrame.cpp")
+    $shim = "#include <Windows.h>`nvoid Msg(const char*, ...);"
+    $native = $native.Replace('#include "stdafx.h"', $shim)
+    $nativePath = Join-Path $out.FullName 'production-native-frame.cpp'
+    [IO.File]::WriteAllText($nativePath, $native)
+    $extraSources = @($nativePath, "$engine/GameDx12ParticleRenderer.cpp")
+}
 Push-Location $out.FullName
 try {
     & $cl /nologo /std:c++20 /EHsc /utf-8 /MT /O2 /DNOMINMAX /DOGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE `
         @probeDefines "/I$($out.FullName)" "/I$engine" "/I$math" "/I$root/ogsr_engine/Layers/xrRenderDX12" `
         "/I$root/ogsr_engine/Layers/JobSystem/include" `
-        "$PSScriptRoot/test-f43-production-pso.cpp" `
-        /Fe:production-pso.exe /link d3d12.lib dxgi.lib dxguid.lib d3dcompiler.lib 2>&1 |
+        "$PSScriptRoot/test-f43-production-pso.cpp" @extraSources `
+        /Fe:production-pso.exe /link d3d12.lib dxgi.lib dxguid.lib d3dcompiler.lib user32.lib 2>&1 |
         Tee-Object -FilePath build.log
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    if ($BuildOnly) { return }
     $failed = $false
     foreach ($case in $Cases) {
         $sun, $local = $case.Split('/')

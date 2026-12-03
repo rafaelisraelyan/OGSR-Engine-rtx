@@ -3,6 +3,11 @@
 #include "../../xrCore/xr_resource.h"
 #include "../../xr_3da/Render.h"
 
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+#include <memory>
+namespace xrvideo { struct CpuFrame; }
+#endif
+
 class ENGINE_API CAviPlayerCustom;
 class CTheoraSurface;
 
@@ -71,6 +76,10 @@ public:
     void video_Pause(BOOL state);
     void video_Stop();
     BOOL video_IsPlaying();
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+    // Owner thread, пока выбранный SPass или video item владеет CTexture.
+    std::shared_ptr<const xrvideo::CpuFrame> NativeVideoFrame();
+#endif
 
     ID3DShaderResourceView* get_SRView() const { return m_pSRView; }
 
@@ -132,6 +141,14 @@ private:
 
     u32 desc_Width{};
     u32 desc_Height{};
+    uint64_t m_r4VideoPlayback = 0, m_r4VideoFrame = 0;
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+    std::shared_ptr<const xrvideo::CpuFrame> m_nativeVideoFrame;
+    uint64_t m_nativeVideoGeneration = 0;
+    uint64_t m_nativeVideoTickPlayback = 0;
+    u32 m_nativeVideoTick = u32(-1), m_nativeVideoClock = 0;
+    bool m_nativeVideoInspected = false;
+#endif
 };
 
 struct resptrcode_texture : public resptr_base<CTexture>

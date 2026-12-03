@@ -128,7 +128,10 @@ public:
             Resort();
     }
 
-    void Process(RP_FUNC* f)
+    void Process(RP_FUNC* f) { ProcessWith(f); }
+
+    template <class Callback>
+    void ProcessWith(Callback f)
     {
         if (R.empty())
             return;

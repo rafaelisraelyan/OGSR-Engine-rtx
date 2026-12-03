@@ -7,10 +7,17 @@
 #include <cstring>
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include "GameDx12StaticScene.h"
 #include "GameDx12PsoDiagnostics.h"
 #include "GameDx12ShadowFilter.h"
 #include "GameDx12ShadowFilterHlsl.h"
+#ifdef OGSR_TEST_WORLD_ORDER
+#include "GameDx12WaterRecording.h"
+#include "GameDx12ParticleRenderer.h"
+#include <fstream>
+#include <stdexcept>
+#endif
 
 void Msg(const char* format, ...)
 {
@@ -64,6 +71,10 @@ ComPtr<ID3D12DescriptorHeap> Heap(ID3D12Device& device, D3D12_DESCRIPTOR_HEAP_TY
     Require(device.CreateDescriptorHeap(&desc, IID_PPV_ARGS(&heap)));
     return heap;
 }
+
+#ifdef OGSR_TEST_WORLD_ORDER
+#include "test-f45-world-order.h"
+#endif
 
 bool DrawReadback(ID3D12Device& device, ID3D12RootSignature& root, ID3D12PipelineState& pso)
 {
@@ -214,6 +225,17 @@ struct GameDx12ProductionPsoProbe
     {
         GameDx12StaticScene12 scene;
         std::string reason;
+#ifdef OGSR_TEST_WORLD_ORDER
+        if (!scene.CreatePipeline(&device, reason))
+        {
+            Msg("FAIL %s", reason.c_str());
+            return false;
+        }
+        Msg("Production PSOs ready; page_table=%d", scene.m_shadowPageSampling);
+        return DrawWorldOrder(device, *scene.m_rootSignature.Get(), *scene.m_waterPipelines[0].Get(),
+            *scene.m_deferredPipelines[0].states[GameDx12StaticScene12::DeferredPipelines::Translucent].Get(),
+            scene.m_shadowPageSampling);
+#else
         if (std::getenv("OGSR_DX12_PSO_REFLECT_PROBE"))
         {
             ComPtr<ID3D10Blob> pixel;
@@ -246,6 +268,7 @@ struct GameDx12ProductionPsoProbe
             return false;
         Msg("All production PSOs created; starting draw/readback");
         return DrawReadback(device, *scene.m_rootSignature.Get(), *scene.m_pipelineState.Get());
+#endif
     }
 };
 
@@ -306,6 +329,9 @@ int wmain(int argc, wchar_t** argv)
     bool created = false;
     try { created = GameDx12ProductionPsoProbe::Run(*device.Get()); }
     catch (HRESULT hr) { Msg("FAIL draw/readback HRESULT=0x%08X", static_cast<unsigned>(hr)); }
+#ifdef OGSR_TEST_WORLD_ORDER
+    catch (const std::exception& error) { Msg("FAIL %s", error.what()); }
+#endif
     bool errors = false;
     for (UINT64 i = 0; i < queue->GetNumStoredMessages(); ++i)
     {
@@ -319,6 +345,10 @@ int wmain(int argc, wchar_t** argv)
         Msg("InfoQueue severity=%u id=%u %s", message->Severity, message->ID, message->pDescription);
         errors |= message->Severity <= D3D12_MESSAGE_SEVERITY_WARNING;
     }
+#ifdef OGSR_TEST_WORLD_ORDER
+    Msg("%s production world interleave, Debug Layer, GBV=%d", created && !errors ? "PASS" : "FAIL", gbv);
+#else
     Msg("%s production PSOs, SM5.1 page table, Debug Layer, GBV=%d", created && !errors ? "PASS" : "FAIL", gbv);
+#endif
     return created && !errors ? 0 : 1;
 }

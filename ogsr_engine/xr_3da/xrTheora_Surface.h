@@ -1,5 +1,7 @@
 #pragma once
 
+#include <span>
+
 // refs
 class CTheoraStream;
 
@@ -12,7 +14,10 @@ class ENGINE_API CTheoraSurface
     u32 tm_play;
     u32 tm_total;
     BOOL ready;
-    int prefetch;
+    uint64_t m_playbackRevision = 0;
+    uint64_t m_frameRevision = 0;
+    bool m_rebaseClock = false;
+    bool m_paused = false;
 
 public:
     BOOL playing;
@@ -29,17 +34,22 @@ public:
     BOOL Load(const char* fname);
 
     BOOL Update(u32 _time);
-    void DecompressFrame(u32* dst, u32 _width, int& count);
+    bool CopyFrame(std::span<uint8_t> dst, size_t pitch) const noexcept;
+    uint64_t PlaybackRevision() const noexcept { return m_playbackRevision; }
+    uint64_t FrameRevision() const noexcept { return m_frameRevision; }
+    u32 FrameTime() const noexcept;
 
     void Play(BOOL _looped, u32 _time);
-    void Pause(BOOL _pause) { playing = !_pause; }
+    void PlayOnFirstUpdate(BOOL loop);
+    void Pause(BOOL pause);
     void Stop()
     {
         playing = FALSE;
+        m_paused = false;
         Reset();
     }
     BOOL IsPlaying() { return playing; }
 
-    u32 Width(bool bRealSize);
-    u32 Height(bool bRealSize);
+    u32 Width(bool bRealSize) const;
+    u32 Height(bool bRealSize) const;
 };

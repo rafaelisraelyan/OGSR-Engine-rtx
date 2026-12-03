@@ -7,6 +7,8 @@
 
 #include <DirectXMath.h>
 
+#include "GameDx12IndexWindow.h"
+
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -38,6 +40,9 @@ struct Mesh
     bool skinned = false;
     std::string shader;
     SurfaceMode surface = SurfaceMode::Auto;
+    // Окна с абсолютными смещениями в исходном индексном буфере, начиная с LOD0.
+    std::vector<IndexWindow> indexWindows;
+    uint32_t childOrdinal = UINT32_MAX;
 };
 
 struct Part
@@ -63,6 +68,8 @@ struct ObjectDraw
     DirectX::XMFLOAT4X4 world;
     bool skinned = false;
     bool hud = false;
+    uint32_t firstHudEmissivePart = 0;
+    uint32_t hudEmissivePartCount = 0;
 };
 
 // Снимок placement на потоке владельца; исходная матрица остаётся affine.

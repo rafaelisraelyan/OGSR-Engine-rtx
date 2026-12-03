@@ -8,6 +8,7 @@
 #include <cstdint>
 
 struct SPass;
+class CTexture;
 
 namespace gamepass12
 {
@@ -19,10 +20,12 @@ struct State
     D3D11_BLEND_DESC blend{};
     D3D11_SAMPLER_DESC sampler{};
     uint32_t alphaReference = 0;
+    uint32_t stencilReference = UINT32_MAX;
 };
 
 // На owner thread, пока ShaderElement держит выбранный SPass.
-bool Read(const SPass& selected, const char* samplerName, bool ui, State& result, const char*& texture);
+bool Read(const SPass& selected, const char* samplerName, bool ui, State& result, const char*& texture,
+    CTexture** textureOwner = nullptr, const char* textureBinding = "s_base");
 
 struct Sampler
 {

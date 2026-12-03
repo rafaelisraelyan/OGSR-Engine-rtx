@@ -4,6 +4,7 @@
 
 #include "GameDx12AnimatedBounds.h"
 #include "GameDx12Hud.h"
+#include "GameDx12HudEmissive.h"
 #include "GameDx12LevelDetails.h"
 #include "GameDx12StaticScene.h"
 
@@ -30,6 +31,7 @@ public:
     void Reset();
     void InvalidateFrame(uint64_t epoch);
     const Frame& Snapshot() const { return m_frame; }
+    const gamehud12::EmissiveFrame& HudEmissiveSnapshot() const { return m_hudEmissive; }
     LevelDetails* ShadowDetailSource() { return m_detailsRegistered ? &m_details : nullptr; }
     void LogPresent(uint64_t present, uint64_t fence, const GameDx12StaticScene12::AuxStats& draws,
                     const GameDx12StaticScene12::AuxStats& resources) const;
@@ -80,6 +82,7 @@ private:
     using ModelMap = std::unordered_map<std::string, Model, ModelNameHash, std::equal_to<>>;
 
     Frame m_frame;
+    gamehud12::EmissiveFrame m_hudEmissive;
     Counts m_rigidCounts;
     Counts m_skinnedCounts;
     uint32_t m_nextHemiObject = 0;

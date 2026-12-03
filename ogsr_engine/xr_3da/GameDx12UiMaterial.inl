@@ -2,6 +2,29 @@
 
 namespace gameui12
 {
+// Обычные TL vertex shaders R4 прибавляют половину пикселя исходного
+// viewport. hud_scope.vs использует координаты без этого смещения.
+inline float ScaleScreenCoordinate(float position, float ratio, Pixel pixel) noexcept
+{
+    const float offset = pixel == Pixel::Scope ? 0.f : 0.5f;
+    return (position + offset) * ratio - offset;
+}
+
+// hud_scope.ps. Преобразование аффинно, поэтому его можно выполнить до интерполяции TL.
+inline bool TransformScopeUv(std::span<Vertex> vertices, float deviceAspect) noexcept
+{
+    constexpr float textureAspect = 1280.f / 800.f;
+    const float denominator = deviceAspect * textureAspect;
+    if (!std::isfinite(denominator) || denominator <= 0.f)
+        return false;
+    const float scale = 1.f / denominator;
+    if (!std::isfinite(scale))
+        return false;
+    for (auto& vertex : vertices)
+        vertex.u = vertex.u * scale + 0.5f * (1.f - scale);
+    return true;
+}
+
 inline PassStatus ConvertScreenPass(std::string_view vs, std::string_view ps, const gamepass12::State& state,
     const char* texture, Pass& result, Domain domain) noexcept
 {
@@ -17,6 +40,10 @@ inline PassStatus ConvertScreenPass(std::string_view vs, std::string_view ps, co
         pass.pixel = Pixel::InvertedAlpha;
     else if (vs == "stub_notransform_t" && ps == "stub_default_ma")
         pass.pixel = Pixel::MaskAlpha;
+    else if (vs == "stub_notransform_t" && ps == "yuv2rgb")
+        pass.pixel = Pixel::Movie;
+    else if (vs == "hud_scope" && ps == "hud_scope")
+        pass.pixel = Pixel::Scope;
     else if (ps == "stub_default" && vs == "stub_notransform_t_m2")
         pass.pixel = Pixel::Multiply2;
     else if (ps == "stub_default" && vs == "stub_notransform_t_m4")

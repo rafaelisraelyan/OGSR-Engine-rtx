@@ -2,6 +2,7 @@
 #include <optional>
 
 #include "GameDx12FrameStructuredUpload.h"
+#include "GameDx12HudParticleCapture.h"
 #include "GameDx12ParticleMaterials.h"
 #include "GameDx12SelectedPass.h"
 #include "GameDx12SubmissionOrder.h"
@@ -79,6 +80,26 @@ struct WorldSubmissions
     bool unmatchedTransparency = false;
 };
 
+struct HudSubmissions
+{
+    HudParticleView view;
+    std::vector<SelectedDraw> particles;
+};
+
+struct HudCapture
+{
+    Snapshot snapshot;
+    HudSubmissions submitted;
+};
+
+struct HudRenderInput
+{
+    HudSubmissions submitted;
+    Prepared geometry;
+    MaterialInventory inventory;
+    std::vector<MaterialKey> keys;
+};
+
 struct RenderInput
 {
     Prepared geometry;
@@ -88,6 +109,7 @@ struct RenderInput
     double captureMs = 0, prepareMs = 0;
     std::optional<WorldSoftSurface> worldSoft;
     std::optional<WorldSubmissions> submitted;
+    std::optional<HudRenderInput> hud;
 };
 
 struct ResolvedMaterial
@@ -106,6 +128,7 @@ struct RenderFrame
     D3D12_VERTEX_BUFFER_VIEW vertices{};
     D3D12_INDEX_BUFFER_VIEW indices{};
     uint32_t slot = UINT32_MAX;
+    gameorder12::Domain domain = gameorder12::Domain::World;
 };
 
 // Буферы слота доступны после NativeFrame::Begin и удерживаются до его fence.
@@ -115,10 +138,13 @@ public:
     static constexpr uint32_t SlotCount = 2;
     HRESULT Prepare(ID3D12Device& device, uint32_t slot, uint64_t registry,
         const RenderInput& source, std::span<const TextureBinding> textures, RenderFrame& frame);
+    HRESULT PrepareHud(ID3D12Device& device, uint32_t slot, uint64_t registry,
+        const HudRenderInput& source, std::span<const TextureBinding> textures, RenderFrame& frame);
     RecordedParticles Record(ID3D12GraphicsCommandList& list, const RenderFrame& frame, bool cutout,
         ID3D12DescriptorHeap& heap, uint32_t descriptorSize, LiveTextureBindings live, const float* viewProjection,
         float alphaTest, const WorldSoftSurface* worldSoft = nullptr, uint32_t depthDescriptor = 0,
-        size_t firstBatch = 0, size_t batchCount = SIZE_MAX) const noexcept;
+        size_t firstBatch = 0, size_t batchCount = SIZE_MAX,
+        const HudParticleView* hudView = nullptr) const noexcept;
     void Reset() noexcept;
     void Quarantine() noexcept;
     uint64_t GeometryCapacity(uint32_t slot) const noexcept;
@@ -127,7 +153,7 @@ public:
     HRESULT Initialize(ID3D12Device& device, DXGI_FORMAT color, DXGI_FORMAT depth, bool worldSoft = false);
 
 private:
-    struct Slot
+    struct DomainBuffer
     {
         game_shadow12::FrameStructuredUpload vertices, indices;
         uint64_t frame = UINT64_MAX;
@@ -142,9 +168,16 @@ private:
         std::optional<gamepass12::Sampler> sampler;
         Microsoft::WRL::ComPtr<ID3D12RootSignature> root;
         std::array<Microsoft::WRL::ComPtr<ID3D12PipelineState>, 18> states;
+        gameorder12::Domain domain = gameorder12::Domain::World;
     };
+    HRESULT PrepareDomain(ID3D12Device& device, uint32_t slot, uint64_t registry, gameorder12::Domain domain,
+        const Prepared& geometry, const MaterialInventory& inventory, std::span<const MaterialKey> keys,
+        const gameorder12::Frame* selectedFrame, std::span<const SelectedDraw> selected,
+        std::span<const TextureBinding> textures, RenderFrame& frame);
     HRESULT BuildPipelines(ID3D12Device& device, DXGI_FORMAT color, DXGI_FORMAT depth, bool worldSoft, PipelineSet& out);
-    std::array<Slot, SlotCount> slots_;
+    // По два неделимых диапазона на одном fence слота. Подготовка HUD
+    // никогда не перезаписывает upload, указанный в World RenderFrame.
+    std::array<std::array<DomainBuffer, 2>, SlotCount> slots_;
     std::vector<MaterialRecord> materials_;
     uint64_t registry_ = 0;
     bool worldSoft_ = false;
