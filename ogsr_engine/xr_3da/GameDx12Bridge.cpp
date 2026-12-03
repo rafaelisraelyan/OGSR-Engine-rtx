@@ -1736,6 +1736,7 @@ bool LightingFlag(const char* name)
 struct LightingDiagnostics
 {
     bool sceneLog = false;
+    bool traceShadowProjections = false;
     bool traceNearest = false;
     uint64_t lightId = 0;
     std::array<uint64_t, gamelight12::MaxLocalLightTrace> fixedIds{};
@@ -1753,6 +1754,7 @@ const LightingDiagnostics& LightingDiagnosticOptions()
         LightingDiagnostics result;
         const bool sceneArgument = GameDx12Bridge_HasExactCommandLineFlag(Core.Params, "-SceneLog");
         result.sceneLog = sceneArgument || LightingFlag("OGSR_DX12_GAME_SCENE_LOG");
+        result.traceShadowProjections = LightingFlag("OGSR_DX12_GAME_TRACE_SHADOW_PROJECTIONS");
         result.traceNearest = sceneArgument || LightingFlag("OGSR_DX12_GAME_TRACE_LIGHTS");
         const auto readId = [](const char* begin, const char* end)
         {
@@ -1841,11 +1843,12 @@ const LightingDiagnostics& LightingDiagnosticOptions()
             result.freezeRecord ? 1 : 0, result.probeFrames, result.probeDelay,
             result.origin.x, result.origin.y, result.origin.z);
         Msg("ph_dx12_f43fr1: diagnostics scene_log=%d trace_nearest=%d trace_light_id=%llu "
-            "scene_log_arg=%d light_id_arg=%d light_id_arg_valid=%d scene_view='%s'",
+            "scene_log_arg=%d light_id_arg=%d light_id_arg_valid=%d scene_view='%s' trace_shadow_projections=%d",
             result.sceneLog ? 1 : 0, result.traceNearest && result.lightId == 0 ? 1 : 0,
             static_cast<unsigned long long>(result.lightId), sceneArgument ? 1 : 0,
             hasLightId ? 1 : 0, hasLightId && result.lightId != 0 ? 1 : 0,
-            std::getenv("OGSR_DX12_GAME_SCENE_VIEW") ? std::getenv("OGSR_DX12_GAME_SCENE_VIEW") : "0");
+            std::getenv("OGSR_DX12_GAME_SCENE_VIEW") ? std::getenv("OGSR_DX12_GAME_SCENE_VIEW") : "0",
+            result.traceShadowProjections ? 1 : 0);
         return result;
     }();
     return options;
@@ -2660,7 +2663,7 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
     GameDx12StaticScene12::FrameStats12 sceneStats;
     const auto& lighting = pending.lighting;
     auto& sample = pending.sample;
-    const bool sceneDetail = LightingDiagnosticOptions().sceneLog;
+    const auto& lightingDiagnostics = LightingDiagnosticOptions();
     const double prepareMs = pending.prepareMs;
     const double lightCaptureMs = pending.lightCaptureMs;
 
@@ -2891,7 +2894,9 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
         Msg("ph_dx12_csm: gpu_present=%llu gpu_ms=%.6f gpu_shadow_ms=%.6f gpu_scene_ms=%.6f shadow_views=%zu",
             static_cast<unsigned long long>(completedGpu.present), completedGpu.milliseconds,
             completedGpu.shadowMilliseconds, completedGpu.sceneMilliseconds, completedGpu.views.size());
-        for (const auto& timing : completedGpu.views)
+        if (lightingDiagnostics.traceShadowProjections)
+        {
+            for (const auto& timing : completedGpu.views)
             {
                 const game_shadow12::View view{timing.projection};
                 if (view.IsSun())
@@ -2901,8 +2906,9 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
                     Msg("ph_dx12_lsa: gpu_present=%llu projection=%u gpu_ms=%.6f",
                         static_cast<unsigned long long>(completedGpu.present), timing.projection, timing.milliseconds);
             }
+        }
     }
-    if (gameplay && (sceneDetail || state.native.Measuring()))
+    if (gameplay && (lightingDiagnostics.sceneLog || state.native.Measuring()))
     {
         auto& perf = state.nativePerf;
         if (perf.frames == 0)

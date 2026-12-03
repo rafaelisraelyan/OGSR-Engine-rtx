@@ -94,6 +94,7 @@ void CALifeUpdateManager::update_scheduled(bool init_ef)
 
 void CALifeUpdateManager::update()
 {
+    ZoneScopedN("ALife update callbacks");
     update_switch();
     update_scheduled(false);
 }

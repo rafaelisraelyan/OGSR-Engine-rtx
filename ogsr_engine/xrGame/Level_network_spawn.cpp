@@ -211,6 +211,7 @@ CSE_Abstract* CLevel::spawn_item(LPCSTR section, const Fvector& position, u32 le
 
 void CLevel::ProcessGameSpawns()
 {
+    ZoneScopedN("Level delayed game spawns");
     CSE_Abstract* trader = nullptr;
     while (!game_spawn_queue.empty())
     {

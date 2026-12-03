@@ -659,13 +659,22 @@ void CCustomMonster::eye_pp_s2()
     u32 dwDT = dwTime - eye_pp_timestamp;
     eye_pp_timestamp = dwTime;
 
-    Device.add_to_awaiters(TTAPI->submit([=]() { feel_vision_update(this, eye_matrix.c, float(dwDT) / 1000.f, memory().visual().transparency_threshold()); }));
+    {
+        ZoneScopedN("Monster vision ray tests submit");
+        ZoneValue(Device.dwFrame);
+        Device.add_to_awaiters(TTAPI->submit([=]() {
+            ZoneScopedN("Monster vision ray tests");
+            ZoneValue(Device.dwFrame);
+            feel_vision_update(this, eye_matrix.c, float(dwDT) / 1000.f, memory().visual().transparency_threshold());
+        }));
+    }
 
     Device.Statistic->AI_Vis_RayTests.End();
 }
 
 void CCustomMonster::Exec_Visibility()
 {
+    ZoneScopedN("Monster visibility callback");
     // if (0==Sector())				return;
     if (!g_Alive())
         return;

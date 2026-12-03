@@ -4849,6 +4849,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         // Explicit cap on temporary masks and ordered caster indices.
         constexpr size_t maxSources = 1u << 20;
         const size_t objectCount = sceneGeometry.objects.size();
+        const bool logPreparationStats = sceneGeometry.identity.frame % 120 == 0;
         std::string prepReason;
         GameDx12GRRangeStats12 grStats;
         uint32_t workCount = 0;
@@ -4942,8 +4943,11 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             backgroundWorkers = grStats.backgroundWorkers;
             stats.grPrepJobs = grStats.submitted;
             stats.grPrepCompleted = grStats.completed;
-            std::sort(workers.begin(), workers.end());
-            participantsUsed = static_cast<uint32_t>(std::unique(workers.begin(), workers.end()) - workers.begin());
+            if (logPreparationStats)
+            {
+                std::sort(workers.begin(), workers.end());
+                participantsUsed = static_cast<uint32_t>(std::unique(workers.begin(), workers.end()) - workers.begin());
+            }
             if (grMode == renderprep12::Mode::Verify)
             {
                 const auto serialStart = Clock::now();
@@ -5008,7 +5012,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 reported = true;
             }
         }
-        if (sceneGeometry.identity.frame % 120 == 0)
+        if (logPreparationStats)
             Msg("ph_dx12_mt: frame=%llu mode=%s work_items=%u workers=%u participants_used=%u submitted=%llu completed=%llu "
                 "failures=%llu unobserved=%llu grain=%u submit_ms=%.6f wait_ms=%.6f parallel_ms=%.6f serial_ms=%.6f",
                 static_cast<unsigned long long>(sceneGeometry.identity.frame), stats.grMode, workCount, grStats.backgroundWorkers, participantsUsed,

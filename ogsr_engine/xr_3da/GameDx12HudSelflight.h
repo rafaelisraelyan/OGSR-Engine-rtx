@@ -7,6 +7,9 @@
 #include <algorithm>
 #include <utility>
 #include <vector>
+#ifdef TRACY_ENABLE
+#include <tracy/Tracy.hpp>
+#endif
 
 namespace gamehud12
 {
@@ -189,6 +192,9 @@ private:
         if (std::find(m_rejected.begin(), m_rejected.end(), key) != m_rejected.end())
             return {};
 
+#ifdef TRACY_ENABLE
+        ZoneScopedN("DX12 HUD selflight PSO cache miss");
+#endif
         const auto check = [&](HRESULT result)
         {
             // Состояние ключа и конфигурация неизменны. Остальные ошибки допускают повтор.
@@ -248,6 +254,9 @@ private:
         }
         if (!check(create(CreateStage::Pipeline, [&]
         {
+#ifdef TRACY_ENABLE
+            ZoneScopedN("DX12 HUD selflight PSO create");
+#endif
             return device.CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(entry.pipeline.GetAddressOf()));
         })))
             return {};

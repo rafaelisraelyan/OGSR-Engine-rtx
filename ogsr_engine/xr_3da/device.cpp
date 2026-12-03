@@ -333,6 +333,7 @@ void CRenderDevice::on_idle()
                 auto size = seqParallel.size();
                 while (size > 0)
                 {
+                    ZoneScopedN("TTAPI seqParallel callback");
                     seqParallel.front()();
                     seqParallel.pop_front();
 
@@ -346,6 +347,7 @@ void CRenderDevice::on_idle()
                 const auto GCTime = (SecondThreadFreeTimeLast.count() / 2.0) * 1000.0;
                 psLUA_GCTIMEOUT = std::max(psLUA_GCTIMEOUT_MIN, static_cast<int>(GCTime));
                 ZoneScopedN("TTAPI Lua GC Submit");
+                ZoneValue(dwFrame);
                 add_to_awaiters(TTAPI->submit([telemetryEnabled] {
                     ZoneScopedN("TTAPI Lua GC");
                     ZoneValue(Device.dwFrame);
@@ -376,6 +378,7 @@ void CRenderDevice::on_idle()
         std::future<void> awaiter;
         {
             ZoneScopedN("TTAPI Frame Submit");
+            ZoneValue(dwFrame);
             const ogsr_telemetry::ScopedTimerMs submitTimer(telemetryEnabled);
             awaiter = TTAPI->submit(runSecondThread);
             frameTelemetry.SetTtapiSubmitMs(submitTimer.ElapsedMs());
@@ -453,6 +456,7 @@ void CRenderDevice::on_idle()
 #endif
             {
                 ZoneScopedN("TTAPI Frame Join");
+                ZoneValue(dwFrame);
 #ifdef LOG_SECOND_THREAD_STATS
                 if (awaiter.wait_for(FrameElapsedTime) == std::future_status::timeout)
                     show_stats = true;
@@ -464,6 +468,7 @@ void CRenderDevice::on_idle()
             while (!second_tasks.empty())
             {
                 ZoneScopedN("TTAPI Nested Join");
+                ZoneValue(dwFrame);
                 if (second_tasks.back().valid())
                     second_tasks.back().wait();
                 second_tasks.pop_back();

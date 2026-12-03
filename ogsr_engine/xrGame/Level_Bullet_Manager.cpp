@@ -188,6 +188,7 @@ void CBulletManager::AddBullet(const Fvector& position, const Fvector& direction
 
 void CBulletManager::UpdateWorkload()
 {
+    ZoneScopedN("Bullet manager workload");
     //	VERIFY						( m_thread_id == GetCurrentThreadId() );
 
     rq_storage.r_clear();

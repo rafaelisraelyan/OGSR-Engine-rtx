@@ -64,7 +64,15 @@ void vision_client::eye_pp_s2()
     u32 dwDT = dwTime - m_time_stamp;
     m_time_stamp = dwTime;
 
-    Device.add_to_awaiters(TTAPI->submit([=]() { feel_vision_update(m_object, m_position, float(dwDT) / 1000.f, visual().transparency_threshold()); }));
+    {
+        ZoneScopedN("Client vision ray tests submit");
+        ZoneValue(Device.dwFrame);
+        Device.add_to_awaiters(TTAPI->submit([=]() {
+            ZoneScopedN("Client vision ray tests");
+            ZoneValue(Device.dwFrame);
+            feel_vision_update(m_object, m_position, float(dwDT) / 1000.f, visual().transparency_threshold());
+        }));
+    }
 
     Device.Statistic->AI_Vis_RayTests.End();
 }

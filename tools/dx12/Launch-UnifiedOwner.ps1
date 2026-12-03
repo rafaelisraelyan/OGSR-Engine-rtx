@@ -7,7 +7,8 @@ param(
     [string]$RunHome=(Join-Path $env:LOCALAPPDATA 'OGSR-UnifiedOwner'),
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$')][string]$RunId=([Guid]::NewGuid().ToString('N')),
     [switch]$Menu,
-    [switch]$PlanOnly
+    [switch]$PlanOnly,
+    [switch]$ShadowProjectionTimingLog
 )
 $ErrorActionPreference='Stop'
 function Fingerprint([string]$Path) {
@@ -96,6 +97,7 @@ $start.UseShellExecute=$false
 $inherited=@($start.Environment.Keys|Where-Object {$_ -like 'OGSR_DX12_GAME_*'}|Sort-Object)
 foreach($key in $inherited){[void]$start.Environment.Remove($key)}
 if(!$isR4){
+    if($ShadowProjectionTimingLog){$full['TRACE_SHADOW_PROJECTIONS']='1'}
     foreach($entry in $full.GetEnumerator()){
         $name='OGSR_DX12_GAME_'+$entry.Key
         $flags[$name]=$entry.Value
