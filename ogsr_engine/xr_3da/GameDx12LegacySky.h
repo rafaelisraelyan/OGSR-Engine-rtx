@@ -15,6 +15,7 @@ struct Frame
     float rotation = 0.0f;
     float weight = 0.0f;
     DirectX::XMFLOAT3 tint{};
+    float weatherWeight = 0.0f; // Несжатый L_ambient.w для материалов окружения.
 };
 
 inline constexpr char Shader[] = R"(

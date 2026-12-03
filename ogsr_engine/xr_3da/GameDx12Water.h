@@ -56,7 +56,7 @@ inline constexpr char WaterNormal[] = "fx\\water_normal";
 struct Frame
 {
     DirectX::XMFLOAT4 weather{}; // Время, смещение ветра по XZ, плотность дождя.
-    DirectX::XMFLOAT3 sky{}; // Линейный цвет текущей погоды.
+    DirectX::XMFLOAT3 sky{}; // Исходный sky_color из погодного миксера R4.
     float wetness = 0.0f;
     bool valid = false;
 };

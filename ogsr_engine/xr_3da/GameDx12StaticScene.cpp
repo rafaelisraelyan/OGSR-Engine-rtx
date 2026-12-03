@@ -168,7 +168,8 @@ using gamescene12::kTerrainTextureCount;
 constexpr uint32_t kMaxTerrainSets = 128;
 constexpr uint32_t kNullLocalShadowDescriptor = kTerrainDescriptor +
     kTerrainTextureCount * (1 + kMaxTerrainSets);
-constexpr uint32_t kSceneDescriptorCount = kNullLocalShadowDescriptor + 1;
+constexpr uint32_t kNullWaterCubeDescriptor = kNullLocalShadowDescriptor + 1;
+constexpr uint32_t kSceneDescriptorCount = kNullWaterCubeDescriptor + 1;
 constexpr uint32_t kSoftParticleDepthFirst = kSceneDescriptorCount;
 uint32_t HudContactDepthFirst() noexcept
 {
@@ -1094,6 +1095,7 @@ SamplerState BaseSampler : register(s0);
 SamplerState WallmarkSampler : register(s1);
 SamplerComparisonState SunShadowSampler : register(s2);
 SamplerComparisonState SunPointSampler : register(s3);
+SamplerState ModelShadowAlphaSampler : register(s4);
 
 cbuffer MaterialCB : register(b1)
 {
@@ -1820,7 +1822,7 @@ float3 TerrainAlbedo(float3 baseLinear, float2 uv, float3 world)
 }
 
 )"
-+ gamehud12::kHudSelflightMathHlsl + R"(
++ gamehud12::kHudSelflightMathHlsl + gameworldemissive12::kCompositionHlsl + R"(
 #if OGSR_DX12_SOLAR_PROBE
 RasterizerOrderedByteAddressBuffer SolarProbe : register(u1);
 cbuffer SolarProbeCB : register(b8) { uint2 SolarProbePixel; }
@@ -1872,8 +1874,12 @@ float4 main(PSInput input, bool frontFace : SV_IsFrontFace) : SV_Target
     if (textured)
         baseColor = SampleBaseColor(input.uv);
     const bool hudSelflight = (TextureMode & 262144u) != 0;
+    const bool worldLamp = (TextureMode & 524288u) != 0;
+    const bool worldEmissive = worldLamp || (TextureMode & 1048576u) != 0;
     if (hudSelflight)
         baseColor.rgb = DecodeHudSelflight(baseColor.rgb);
+    if (worldEmissive)
+        baseColor.rgb = DecodeWorldEmissive(baseColor.rgb);
     ApplyAlphaTest(baseColor.a);
     if (ViewMode == 1)
         return float4(frac((MaterialId + 1) * float3(0.618f, 0.381f, 0.173f)), 1.0f);
@@ -2021,7 +2027,12 @@ float4 main(PSInput input, bool frontFace : SV_IsFrontFace) : SV_Target
     if (ViewMode == 25)
         return float4(saturate(max(baseColor.rgb * light - 1.0f, 0.0f)), 1);
     const float3 lit = baseColor.rgb * light;
-    const float3 linearColor = hudSelflight ? ComposeHudSelflight(lit, baseColor.rgb, AlphaThreshold) : lit;
+    float3 linearColor = hudSelflight ? ComposeHudSelflight(lit, baseColor.rgb, AlphaThreshold) : lit;
+    if (worldEmissive)
+    {
+        const float4 accumulator = WorldEmissiveAccumulator(baseColor.rgb, worldLamp, AlphaThreshold);
+        linearColor = ComposeWorldEmissive(lit, baseColor.rgb, accumulator);
+    }
     float alpha = (TextureMode & 8) != 0 ? baseColor.a : 1.0f;
     // Прозрачная вода до переноса R4 scene/depth/refraction: DDS alpha
     // меняет непрозрачность базового слоя, оставляя геометрию за водой видимой.
@@ -2034,7 +2045,12 @@ float4 main(PSInput input, bool frontFace : SV_IsFrontFace) : SV_Target
 void shadowMain(ShadowInterpolants input)
 {
     if ((TextureMode & 2) != 0)
-        ApplyAlphaTest(SampleBaseColor(input.uv).a);
+    {
+        const float alpha = MaterialId != 0 ?
+            BaseColor.SampleBias(ModelShadowAlphaSampler, input.uv, asfloat(ViewMode)).a :
+            SampleBaseColor(input.uv).a;
+        ApplyAlphaTest(alpha);
+    }
 }
 
 void hudCoverageMain(PSInput input)
@@ -2371,6 +2387,7 @@ StaticSceneQuarantine12 g_staticQuarantine;
 } // namespace
 
 #include "GameDx12HudRecord.inl"
+#include "GameDx12WorldEmissiveRecord.inl"
 
 GameDx12StaticScene12::~GameDx12StaticScene12()
 {
@@ -2467,7 +2484,8 @@ uint32_t GameDx12StaticScene12::BuildShadowCasterNode(ShadowCasterTree& tree, ui
 bool GameDx12StaticScene12::CreatePipeline(ID3D12Device* device,
                                            std::string& reason)
 {
-    static_assert(kSolarProbeBufferRoot == kClusterIndicesRoot + 1);
+    static_assert(gamewater12::SceneEnvironmentTable == kClusterIndicesRoot + 1);
+    static_assert(kSolarProbeBufferRoot == gamewater12::SceneEnvironmentConstants + 1);
     m_solarProbePipeline = GameDx12NativeFrame12::SolarProbeOptions().frames != 0;
     D3D12_ROOT_PARAMETER params[kSolarProbePixelRoot + 1] = {};
     if (m_solarProbePipeline)
@@ -2585,6 +2603,9 @@ bool GameDx12StaticScene12::CreatePipeline(ID3D12Device* device,
         params[slot].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     }
 
+    std::array<D3D12_DESCRIPTOR_RANGE, 2> waterEnvironmentRanges{};
+    gamewater12::DescribeEnvironmentRoot(params, waterEnvironmentRanges);
+
     D3D12_STATIC_SAMPLER_DESC sampler = {};
     sampler.Filter = D3D12_FILTER_ANISOTROPIC;
     sampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
@@ -2615,10 +2636,17 @@ bool GameDx12StaticScene12::CreatePipeline(ID3D12Device* device,
     auto pointShadowSampler = shadowSampler;
     pointShadowSampler.Filter = D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT;
     pointShadowSampler.ShaderRegister = 3;
-    const D3D12_STATIC_SAMPLER_DESC samplers[] = {sampler, wallmarkSampler, shadowSampler, pointShadowSampler};
+    // Штатный shadow_direct_base_aref модели читает smp_linear, а не smp_base.
+    auto modelShadowAlphaSampler = sampler;
+    modelShadowAlphaSampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+    modelShadowAlphaSampler.MaxAnisotropy = 1;
+    modelShadowAlphaSampler.ShaderRegister = 4;
+    const D3D12_STATIC_SAMPLER_DESC samplers[] = {
+        sampler, wallmarkSampler, shadowSampler, pointShadowSampler, modelShadowAlphaSampler};
 
     D3D12_ROOT_SIGNATURE_DESC rootDesc = {};
-    rootDesc.NumParameters = (m_solarProbePipeline ? kSolarProbePixelRoot : kClusterIndicesRoot) + 1;
+    rootDesc.NumParameters = (m_solarProbePipeline ? kSolarProbePixelRoot :
+        gamewater12::SceneEnvironmentConstants) + 1;
     rootDesc.pParameters = params;
     rootDesc.NumStaticSamplers = static_cast<UINT>(std::size(samplers));
     rootDesc.pStaticSamplers = samplers;
@@ -2851,8 +2879,7 @@ bool GameDx12StaticScene12::CreatePipeline(ID3D12Device* device,
             !create("hud_contact_shaded", contact, m_hudContactShaded.GetAddressOf()))
             return false;
     }
-    if (gamehud12::Enabled())
-        m_hudSelflight.Configure(desc, *signature.Get(), *auxVertex.Get(), *pixelShader.Get(), hudShaded.Get(), coverage.Get());
+    m_hudSelflight.Configure(desc, *signature.Get(), *auxVertex.Get(), *pixelShader.Get(), hudShaded.Get(), coverage.Get());
     desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
     return create("level_detail", desc, m_pipelineDetail.GetAddressOf());
 }
@@ -3313,6 +3340,11 @@ bool GameDx12StaticScene12::CreatePools(
     return true;
 }
 
+uint32_t GameDx12StaticScene12::RawSceneTextureDescriptor(uint32_t textureIndex) noexcept
+{
+    return HudSelflightRawFirst() + textureIndex;
+}
+
 HRESULT GameDx12StaticScene12::EnsureSharedTextureHeap(ID3D12Device& device, bool pageSampling)
 {
     if (m_gpuUnknown)
@@ -3321,7 +3353,7 @@ HRESULT GameDx12StaticScene12::EnsureSharedTextureHeap(ID3D12Device& device, boo
         return S_OK;
 
     const uint32_t screenCount = gameui12::Enabled() ? kScreenDescriptorCount : 0;
-    const uint32_t firstScreen = HudSelflightRawFirst() + (gamehud12::Enabled() ? kMaxTextures : 0);
+    const uint32_t firstScreen = RawSceneTextureDescriptor(kMaxTextures);
     const uint32_t necessary = firstScreen + screenCount;
     D3D12_DESCRIPTOR_HEAP_DESC heap{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
         pageSampling ? D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_2 : necessary,
@@ -3409,6 +3441,14 @@ bool GameDx12StaticScene12::CreateTextures(
         nullLocal.ptr += static_cast<SIZE_T>(kNullLocalShadowDescriptor) * m_textureDescriptorSize;
         localSrv.Texture2DArray.ArraySize = 1;
         device->CreateShaderResourceView(nullptr, &localSrv, nullLocal);
+        auto nullWaterCube = base;
+        nullWaterCube.ptr += static_cast<SIZE_T>(kNullWaterCubeDescriptor) * m_textureDescriptorSize;
+        D3D12_SHADER_RESOURCE_VIEW_DESC cubeSrv{};
+        cubeSrv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        cubeSrv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+        cubeSrv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        cubeSrv.TextureCube.MipLevels = 1;
+        device->CreateShaderResourceView(nullptr, &cubeSrv, nullWaterCube);
         localSrv.Texture2DArray.ArraySize = m_localShadow ? m_localShadowSlices : game_shadow12::LayersPerBank;
         Msg("ph_dx12_f43fr2: local_shadow_srv t=6 slot=%u dimension=2d_array format=R32_FLOAT "
             "slices=%u resource=%d water_end=%u terrain_start=%u", kLocalShadowDescriptor,
@@ -3520,9 +3560,9 @@ bool GameDx12StaticScene12::CreateTextures(
         }
         device->CreateShaderResourceView(texture.image.Get(), &srv, cpu);
         texture.srvFormat = srvFormat;
-        if (!cube && gamehud12::Enabled() && dds.format != layout.srgb)
+        if (!cube && dds.format != layout.srgb)
         {
-            texture.hudRawDescriptor = HudSelflightRawFirst() + static_cast<uint32_t>(baseIndex + index);
+            texture.hudRawDescriptor = RawSceneTextureDescriptor(static_cast<uint32_t>(baseIndex + index));
             texture.hudRawFormat = dds.format;
             auto raw = m_textureHeap->GetCPUDescriptorHandleForHeapStart();
             raw.ptr += static_cast<SIZE_T>(texture.hudRawDescriptor) * m_textureDescriptorSize;
@@ -3614,6 +3654,17 @@ bool GameDx12StaticScene12::Load(
         m_stats.visuals_drawable = pools.visuals_drawable;
         m_stats.visuals_rejected = pools.visuals_rejected;
         m_poolRefs = pools;
+        m_forwardVisualIndices.clear();
+        for (size_t i = 0; i < m_poolRefs.visuals.size(); ++i)
+        {
+            const auto& visual = m_poolRefs.visuals[i];
+            if (visual.drawable && visual.type == xraylevel12::kMtNormal)
+            {
+                const auto [it, inserted] = m_forwardVisualIndices.try_emplace(visual.id, i);
+                if (!inserted)
+                    it->second = SIZE_MAX;
+            }
+        }
         m_levelName = levelName;
         m_levelSession = levelSession;
         m_levelEpoch = levelEpoch;
@@ -4177,6 +4228,7 @@ bool GameDx12StaticScene12::RegisterMeshes(
             ? static_cast<uint32_t>(source.indices.size()) : mesh.indexWindows.front().indexCount;
         mesh.requiredBones = candidate.requiredBones;
         mesh.skinned = source.skinned;
+        mesh.linearWrapShadowAlpha = source.linearWrapShadowAlpha;
         mesh.allocation = static_cast<uint32_t>(m_auxGeometry.size());
         mesh.vbOffset = static_cast<uint32_t>(cursor);
         mesh.vb = {address + cursor, vbBytes, sizeof(gameaux12::Vertex)};
@@ -4319,7 +4371,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     const SceneFrameView& scene,
     FrameStats12& stats, AuxStats& auxStats, std::string& reason)
 {
-    const auto& [logicalViewProjection, cameraPosition, extras, sun, lighting, water, particles, hudEmissive, sky] = scene;
+    const auto& [logicalViewProjection, cameraPosition, extras, sun, lighting, water, particles, hudEmissive, sky, worldEmissive] = scene;
     auto* list = recording.list;
     const uint32_t frameSlot = recording.slot;
     stats = FrameStats12{};
@@ -5048,6 +5100,9 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     }
 
     const float threshold = ps_r_alphatest_threshold;
+    const float modelShadowMipBias = std::isfinite(ps_r__tf_Mipbias_SMAP) ?
+        std::clamp(ps_r__tf_Mipbias_SMAP, -3.0f, 3.0f) : 0.0f;
+    const uint32_t modelShadowMipBiasBits = std::bit_cast<uint32_t>(modelShadowMipBias);
     const bool alphaTestDisabled = SceneAlphaTestDisabled();
     // Дамп ограничен тремя кадрами, как и на стороне R4.
     static uint32_t compareDumpFrames = 0;
@@ -5398,19 +5453,23 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             mix(projection);
         bindFrame(shadowList);
         uint32_t boundDescriptor = UINT32_MAX;
+        bool boundLinearWrap = false;
         bool identityBound = false;
-        const auto bindShadowMaterial = [&](uint32_t descriptor, SurfaceMode surface)
+        const auto bindShadowMaterial = [&](uint32_t descriptor, SurfaceMode surface, bool linearWrap = false)
         {
             if (!IsCutout(surface) || alphaTestDisabled)
                 descriptor = kNullDescriptor;
-            if (boundDescriptor == descriptor)
+            linearWrap = linearWrap && descriptor != kNullDescriptor;
+            if (boundDescriptor == descriptor && boundLinearWrap == linearWrap)
                 return;
             boundDescriptor = descriptor;
+            boundLinearWrap = linearWrap;
             auto gpu = heapGpu;
             gpu.ptr += static_cast<UINT64>(descriptor) * m_textureDescriptorSize;
             shadowList->SetGraphicsRootDescriptorTable(1, gpu);
             const uint32_t mode = descriptor == kNullDescriptor ? 0u : kSampleBase | kClipAlpha;
-            const uint32_t material[] = {mode, 0u, 0u, std::bit_cast<uint32_t>(threshold)};
+            const uint32_t material[] = {mode, linearWrap ? 1u : 0u,
+                linearWrap ? modelShadowMipBiasBits : 0u, std::bit_cast<uint32_t>(threshold)};
             shadowList->SetGraphicsRoot32BitConstants(2, 4, material, 0);
         };
         const auto submitStaticShadow = [&](const DrawSource12& draw)
@@ -5450,7 +5509,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 mix(count);
             }
             shadowList->SetGraphicsRoot32BitConstant(3, first, 0);
-            bindShadowMaterial(mesh.descriptor, surface);
+            bindShadowMaterial(mesh.descriptor, surface, mesh.linearWrapShadowAlpha);
             shadowList->IASetVertexBuffers(0, 1, &mesh.vb);
             shadowList->IASetIndexBuffer(&mesh.ib);
             shadowList->DrawIndexedInstanced(mesh.indices, count, mesh.DefaultStartIndex(), 0, 0);
@@ -5645,6 +5704,8 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                         // Mesh handles/texture descriptors are append-only within a scene generation.
                         caster.geometry = {packet.meshIndex, mesh.requiredBones, mesh.skinned};
                         caster.material = {mesh.descriptor, static_cast<uint32_t>(mesh.surface)};
+                        if (mesh.linearWrapShadowAlpha && !alphaTestDisabled)
+                            caster.raster = {modelShadowMipBiasBits};
                         caster.known = mesh.requiredBones <= object.boneCount;
                         game_shadow12::AppendShadowCasterPose(caster,
                             sceneGeometry.poses.subspan(object.poseOffset, object.boneCount));
@@ -6104,6 +6165,18 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             ++auxStats.tracedDraws;
     };
 
+    const auto* stockSubmissions = particles && particles->submitted && particles->worldSoft &&
+        particles->submitted->frame.scene == Generation() &&
+        particles->submitted->frame.session == LevelSession() &&
+        particles->submitted->frame.epoch == LevelEpoch() &&
+        particles->submitted->frame.frame == lighting.frame &&
+        particles->submitted->frame.domain == gameorder12::Domain::World ? &*particles->submitted : nullptr;
+    std::unordered_set<uint32_t> stockSelectedVisuals;
+    if (stockSubmissions)
+        for (const auto& entry : stockSubmissions->surfaces)
+            if (entry.surface == gameorder12::Surface::StockForward)
+                stockSelectedVisuals.insert(entry.draw.levelVisualId);
+
     const gameaux12::ColorGeometryVisibility colorVisibility{cameraVisibility,
         prepared.statics, prepared.objects, usePrepared};
     gameaux12::RecordStaticColorGeometry(std::span<const DrawSource12>(m_draws), colorVisibility,
@@ -6118,6 +6191,8 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         },
         [&](const DrawSource12& draw, gameaux12::ColorPacketRoute route)
         {
+            if (stockSelectedVisuals.contains(draw.visualId))
+                return;
             if (route == gameaux12::ColorPacketRoute::Deferred)
                 deferred.push_back({&draw, nullptr, nullptr, draw.surface, draw.transparency, viewDepth(draw.center)});
             else
@@ -6157,6 +6232,9 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             list->SetGraphicsRoot32BitConstants(kSolarProbePixelRoot, 2, disabledSolarPixel, 0);
         }
     };
+    if (worldEmissive && FAILED(RecordWorldEmissive(recording, scene, restoreSceneColor,
+        limitMaterialView ? 0u : viewMode, auxStats)))
+        return Fail(reason, "world emissive geometry recording failed");
     if (particles)
     {
         recording.StampParticles(true, false);
@@ -6179,12 +6257,61 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     const auto* worldSoft = particles && particles->worldSoft ? &*particles->worldSoft : nullptr;
     std::vector<gameorder12::Step> mixedOrder;
     bool hasVerifiedOrder = false;
-    if (worldSoft && particles->submitted &&
-        (!particleFrame.plan.batches.empty() ||
-            std::ranges::any_of(particles->submitted->surfaces, [](const auto& surface) { return surface.dynamic.has_value(); })))
+    using StockDraw = gamestockforward12::Draw;
+    std::vector<StockDraw> stockDraws;
+    const auto prepareStock = [&](const gameorder12::SelectedSurface& selection,
+                                  const gamestockforward12::Pass& pass, StockDraw& output) -> const char*
+    {
+        const auto candidate = m_forwardVisualIndices.find(selection.draw.levelVisualId);
+        if (candidate == m_forwardVisualIndices.end() || candidate->second >= m_poolRefs.visuals.size() ||
+            selection.draw.placement != std::to_array(identity))
+            return "stock_static_identity";
+        const auto& visual = m_poolRefs.visuals[candidate->second];
+        const auto& vb = m_vertexPools[visual.vb_id];
+        const auto& ib = m_indexPools[visual.ib_id];
+        const auto stride = m_poolRefs.vertex_pools[visual.vb_id].stride;
+        if (pass.window != gamestockforward12::StaticWindow{visual.vbase, visual.vcount, visual.ibase, visual.icount, stride} ||
+            !vb.resource || !ib.resource)
+            return "stock_static_index_window";
+        auto key = pass.pipeline;
+        key.packedLightmap = visual.layout == xraylevel12::VertexLayout12::UvAt24;
+        if ((key.family == gamestockforward12::Family::LightmapEnvironment &&
+                !HasPackedLightmapUv(visual, m_poolRefs)) ||
+            (key.family == gamestockforward12::Family::VertexColor && key.packedLightmap))
+            return "stock_vertex_layout";
+        std::array<const std::string*, 4> names{&selection.image, &pass.lightmapHemiEnv[0],
+            &pass.lightmapHemiEnv[1], &pass.lightmapHemiEnv[2]};
+        StockDraw draw{};
+        draw.textureCount = key.family == gamestockforward12::Family::LightmapEnvironment ? 4u : 1u;
+        for (uint32_t slot = 0; slot < draw.textureCount; ++slot)
+        {
+            const auto found = m_textureKeys.find(*names[slot]);
+            if (found == m_textureKeys.end() || found->second >= m_textures.size())
+                return "stock_texture_pending";
+            const auto& texture = m_textures[found->second];
+            if (!texture.image || texture.sceneKey != *names[slot] ||
+                texture.image->GetDesc().DepthOrArraySize != (slot == 3 ? 6 : 1))
+                return "stock_texture_identity";
+            draw.textures[slot] = texture.hudRawDescriptor ? texture.hudRawDescriptor : found->second + 1;
+        }
+        const HRESULT result = m_stockForwardPipelines.Resolve(*recording.device, key,
+            kStaticInputLayouts[key.packedLightmap ? 1 : 0], draw.binding);
+        if (FAILED(result))
+            return "stock_forward_pso";
+        draw.vb = {vb.resource->GetGPUVirtualAddress() + uint64_t{visual.vbase} * stride, visual.vcount * stride, stride};
+        draw.ib = {ib.resource->GetGPUVirtualAddress() + uint64_t{visual.ibase} * sizeof(uint16_t),
+            visual.icount * uint32_t{sizeof(uint16_t)}, DXGI_FORMAT_R16_UINT};
+        draw.indexCount = visual.icount;
+        output = draw;
+        return nullptr;
+    };
+    if (stockSubmissions &&
+        (!particleFrame.plan.batches.empty() || !stockSubmissions->stockPasses.empty() ||
+            std::ranges::any_of(stockSubmissions->surfaces, [](const auto& surface) { return surface.dynamic.has_value(); })))
     {
         const auto& selected = *particles->submitted;
-        const char* joinRejection = selected.unmatchedTransparency ? "unsupported_selected_pass" : nullptr;
+        const char* particleOrderRejection = selected.unmatchedTransparency ? "unsupported_selected_pass" : nullptr;
+        const char* joinRejection = selected.stockPasses.empty() ? particleOrderRejection : nullptr;
         size_t rejectedDeferred = SIZE_MAX;
         uint32_t rejectedEmitter = UINT32_MAX;
         std::vector<gameorder12::NativeSurface> native;
@@ -6222,9 +6349,33 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             else
                 std::memcpy(surface.placement.data(), entry.draw->world, sizeof(entry.draw->world));
         }
+        for (const auto& entry : selected.surfaces)
+        {
+            if (joinRejection || entry.surface != gameorder12::Surface::StockForward)
+                continue;
+            const auto pass = selected.stockPasses.find(entry.draw.ordinal);
+            if (pass == selected.stockPasses.end())
+            {
+                joinRejection = "stock_pass_identity";
+                break;
+            }
+            StockDraw stock{};
+            joinRejection = prepareStock(entry, pass->second, stock);
+            if (!joinRejection)
+            {
+                auto& candidate = native.emplace_back(entry.draw.levelVisualId, entry.surface, entry.image,
+                    deferred.size() + stockDraws.size());
+                std::copy(std::begin(identity), std::end(identity), candidate.placement.begin());
+                stockDraws.push_back(stock);
+            }
+        }
+        if (!joinRejection && stockDraws.size() != selected.stockPasses.size())
+            joinRejection = "stock_pass_count";
         std::vector<gameorder12::ParticleRange> ranges;
         const auto& batches = particleFrame.plan.batches;
-        for (size_t i = 0; !joinRejection && i < batches.size();)
+        // При неизвестном R4 leaf сохраняем порядок подтверждённых поверхностей;
+        // сами частицы держим под прежним fail-closed до полной source proof.
+        for (size_t i = 0; !joinRejection && !particleOrderRejection && i < batches.size();)
         {
             const auto emitter = batches[i].emitter;
             if (emitter >= selected.particles.size())
@@ -6242,7 +6393,8 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         hasVerifiedOrder = !joinRejection && gameorder12::Build(selected.surfaces, native, ranges, mixedOrder,
             &joinRejection, gameorder12::StaticMembership::SelectedVisibility);
         static uint64_t reportedOrderEpoch = 0;
-        if (!hasVerifiedOrder && (reportedOrderEpoch != lighting.levelEpoch || lighting.frame % 120 == 0))
+        if ((!hasVerifiedOrder || particleOrderRejection) &&
+            (reportedOrderEpoch != lighting.levelEpoch || lighting.frame % 120 == 0))
         {
             reportedOrderEpoch = lighting.levelEpoch;
             const auto* entry = rejectedDeferred != SIZE_MAX ? &deferred[rejectedDeferred] : nullptr;
@@ -6252,7 +6404,8 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 "domain=world join_reject=%s frame=%llu session=%llu epoch=%llu scene=%llu "
                 "r4_unmatched=%llu selected_surfaces=%zu native_surfaces=%zu indexed_surfaces=%zu "
                 "selected_emitters=%zu rejected_emitter=%u object_id=%u object_generation=%llu level_visual=%u child=%u",
-                batches.size(), joinRejection, static_cast<unsigned long long>(lighting.frame),
+                batches.size(), hasVerifiedOrder ? particleOrderRejection : joinRejection,
+                static_cast<unsigned long long>(lighting.frame),
                 static_cast<unsigned long long>(lighting.levelSession), static_cast<unsigned long long>(lighting.levelEpoch),
                 static_cast<unsigned long long>(selected.frame.scene), static_cast<unsigned long long>(selected.unmatchedTransparency),
                 selected.surfaces.size(), static_cast<size_t>(nativeCount), native.size(),
@@ -6277,6 +6430,10 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 slotDescriptor, *normal.image.Get(), normal.srvFormat);
         }
         gamewater12::BeginSection(recording, waterViews);
+        const gamesky12::Frame missingSky{};
+        const auto& environment = sky ? *sky : missingSky;
+        gamewater12::BindEnvironment(*list, *textureHeap, m_textureDescriptorSize, environment.descriptors,
+            environment.rotation, environment.weatherWeight, kNullWaterCubeDescriptor);
         waterPass = true;
         ++stats.sceneCopies;
         stats.waterCpuMs += Ms(copyStart);
@@ -6327,6 +6484,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         }
     };
     bool drewPuddlePass = false;
+    uint32_t recordedStock = 0;
     const auto recordDeferred = [&](const DeferredDraw& entry, const gameaux12::IndexWindow* selected = nullptr)
     {
         if (!drewPuddlePass && entry.surface == SurfaceMode::Translucent)
@@ -6404,8 +6562,19 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         {
             if (step.particles)
                 recordTransparentParticles(step.first, step.count, false, true);
-            else
+            else if (step.first < deferred.size())
                 recordDeferred(deferred[step.first], step.indexWindow ? &*step.indexWindow : nullptr);
+            else
+            {
+                endWater();
+                const auto& stock = stockDraws[step.first - deferred.size()];
+                gamestockforward12::Record(*list, stock, stockSubmissions->stockConstants,
+                    heapGpu, m_textureDescriptorSize);
+                ++recordedStock;
+                ++stats.draws;
+                CountSurfaceDraw(stats.surfaces, SurfaceMode::Translucent);
+                restoreSceneColor();
+            }
         }
     }
     else
@@ -6427,12 +6596,14 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         stats.particleRecordedQuads = particleRecorded.quads;
         if (lighting.frame % 120 == 0 || particles->counts.budget || particles->counts.truncatedQuads)
             Msg("ph_dx12_particles: frame=%llu source_quads=%llu truncated=%llu budget=%u captured=%zu "
-                "eligible=%u unresolved=%u emitters=%zu batches=%zu recorded_quads=%u recorded_draws=%u capture_ms=%.4f prepare_ms=%.4f record_ms=%.4f",
+                "eligible=%u unresolved=%u emitters=%zu batches=%zu recorded_quads=%u recorded_draws=%u "
+                "stock_selected=%zu stock_ready=%zu stock_recorded=%u capture_ms=%.4f prepare_ms=%.4f record_ms=%.4f",
                 static_cast<unsigned long long>(lighting.frame),
                 static_cast<unsigned long long>(particles->counts.sourceQuads),
                 static_cast<unsigned long long>(particles->counts.truncatedQuads), particles->counts.budget,
                 particles->geometry.indices.size() / 6, eligible, particleFrame.plan.unresolvedQuads,
                 particles->keys.size(), particleFrame.plan.batches.size(), particleRecorded.quads, particleRecorded.draws,
+                stockSubmissions ? stockSubmissions->stockPasses.size() : size_t{0}, stockDraws.size(), recordedStock,
                 particles->captureMs, particles->prepareMs, particleRecordMs);
     }
     const auto recordHudMuzzle = [&]()
@@ -6629,6 +6800,8 @@ void GameDx12StaticScene12::OnDeviceReset(uint64_t nextEpoch)
 
 void GameDx12StaticScene12::ReleaseGpu()
 {
+    m_stockForwardPipelines.Reset();
+    m_forwardVisualIndices.clear();
     m_legacySky.Reset();
     m_legacySkyRetry.clear();
     m_particleRenderer.Reset();
@@ -6699,6 +6872,7 @@ void GameDx12StaticScene12::ReleaseGpu()
 
 void GameDx12StaticScene12::QuarantineGpu() noexcept
 {
+    m_stockForwardPipelines.Quarantine();
     m_legacySky.Quarantine();
     m_particleRenderer.Quarantine();
     m_particleTransfers = {};

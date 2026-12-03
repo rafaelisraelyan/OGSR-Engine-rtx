@@ -4,10 +4,57 @@
 
 #include "GameDx12NativeFrame.h"
 
+#include <array>
+#include <cmath>
+
 namespace gamewater12
 {
 inline constexpr uint32_t SectionSrvCount = 3;
 inline constexpr uint32_t SceneWaterTable = 7;
+inline constexpr uint32_t SceneEnvironmentTable = 18;
+inline constexpr uint32_t SceneEnvironmentConstants = SceneEnvironmentTable + 2;
+inline constexpr uint32_t EnvironmentTextureRegister = 18;
+inline constexpr uint32_t EnvironmentConstantRegister = 9;
+
+struct EnvironmentConstants
+{
+    float cosine, sine, blend;
+    uint32_t resident;
+};
+static_assert(sizeof(EnvironmentConstants) == 4 * sizeof(uint32_t));
+
+inline void DescribeEnvironmentRoot(D3D12_ROOT_PARAMETER* parameters,
+    std::array<D3D12_DESCRIPTOR_RANGE, 2>& ranges)
+{
+    for (uint32_t slot = 0; slot < ranges.size(); ++slot)
+    {
+        ranges[slot] = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, EnvironmentTextureRegister + slot, 0, 0};
+        auto& table = parameters[SceneEnvironmentTable + slot];
+        table.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        table.DescriptorTable = {1, &ranges[slot]};
+        table.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    }
+    auto& constants = parameters[SceneEnvironmentConstants];
+    constants.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    constants.Constants = {EnvironmentConstantRegister, 0, sizeof(EnvironmentConstants) / sizeof(uint32_t)};
+    constants.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+}
+
+// Cubemap SRV опубликованы после завершения загрузки и живут в общем heap сцены.
+inline void BindEnvironment(ID3D12GraphicsCommandList& list, ID3D12DescriptorHeap& heap, uint32_t stride,
+    const std::array<uint32_t, 2>& sources, float rotation, float weight, uint32_t nullCube)
+{
+    const bool resident = sources[0] || sources[1];
+    const uint32_t first = sources[0] ? sources[0] : sources[1];
+    const uint32_t second = sources[1] ? sources[1] : sources[0];
+    const auto base = heap.GetGPUDescriptorHandleForHeapStart().ptr;
+    list.SetGraphicsRootDescriptorTable(SceneEnvironmentTable,
+        {base + UINT64(resident ? first : nullCube) * stride});
+    list.SetGraphicsRootDescriptorTable(SceneEnvironmentTable + 1,
+        {base + UINT64(resident ? second : nullCube) * stride});
+    const EnvironmentConstants constants{std::cos(rotation), std::sin(rotation), weight, resident ? 1u : 0u};
+    list.SetGraphicsRoot32BitConstants(SceneEnvironmentConstants, sizeof(constants) / sizeof(uint32_t), &constants, 0);
+}
 
 // Владелец кадра уже подтвердил доступность текущего descriptor slot.
 // Между секциями меняется содержимое opaqueColor, адреса SRV остаются прежними.

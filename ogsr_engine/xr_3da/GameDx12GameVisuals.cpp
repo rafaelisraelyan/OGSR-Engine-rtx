@@ -7,6 +7,7 @@
 #include "GameDx12J2APreparation.h"
 #include "GameDx12ObjectLighting.h"
 #include "GameDx12RigidModel.h"
+#include "dx12scopeguard.h"
 #include "fmesh.h"
 #include "igame_level.h"
 #include "vis_common.h"
@@ -37,6 +38,18 @@ struct GameVisuals::HemiScratch
     std::vector<HemiUpdate> updates;
     std::vector<dx12_sky_hemi::SkyHemiCandidate> candidates;
     std::vector<dx12_sky_hemi::SkyHemiScheduledItem> plan;
+};
+
+struct GameVisuals::CaptureRequest
+{
+    CObject* object;
+    IRenderVisual* visual;
+    const Model* model;
+    uint32_t levelIndex;
+    bool skinned;
+    bool reused;
+    const gamehud12::OwnerDraw* hudDraw;
+    const WorldDraw* worldDraw;
 };
 
 GameVisuals::GameVisuals() : m_hemiScratch(std::make_unique<HemiScratch>()) {}
@@ -78,18 +91,6 @@ shared_str SourceVisualName(const CObject& object, bool skinned)
     return object.cNameVisual();
 }
 
-uint32_t RequiredBones(const Mesh& mesh)
-{
-    uint32_t count = 0;
-    for (const uint16_t index : mesh.indices)
-    {
-        const auto& vertex = mesh.vertices[index];
-        for (size_t influence = 0; influence < std::size(vertex.bones); ++influence)
-            if (vertex.weights[influence] > 0.0f)
-                count = (std::max)(count, vertex.bones[influence] + 1);
-    }
-    return count;
-}
 
 bool Finite(float value)
 {
@@ -353,20 +354,16 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
         SkeletalModelSource source;
         bool skinned;
     };
-    struct CaptureRequest
-    {
-        CObject* object;
-        IRenderVisual* visual;
-        const Model* model;
-        uint32_t levelIndex;
-        bool skinned;
-        bool reused;
-        const gamehud12::OwnerDraw* hudDraw;
-        const WorldDraw* worldDraw;
-    };
     std::array<ModelMap, 2> newModels;
     std::vector<PendingLoad> pendingLoads;
-    std::vector<CaptureRequest> requests;
+    auto& requests = m_captureRequests;
+    auto& emissiveSources = m_emissiveSources;
+    // Указатели принадлежат только текущему Prepare. Память векторов сохраняется между кадрами.
+    const auto releaseCaptureScratch = dx12scope::MakeScopeGuard([&]() noexcept
+    {
+        requests.clear();
+        emissiveSources.clear();
+    });
     uint32_t nextIdentity = m_modelIdentity;
     uint64_t batchBytes = 0;
     uint32_t reads = 0;
@@ -400,7 +397,6 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
     if (rigidEnabled || skinnedEnabled || !hud.empty())
     {
         m_objects = level.Objects.o_count();
-        std::vector<gamehud12::EmissiveSource> emissiveSources;
         auto enqueueCapture = [&](CObject* object, IRenderVisual* visual, const Model& modelData,
                                   bool skinned, Counts& counts,
                                   uint32_t levelIndex, const gamehud12::OwnerDraw* hudDraw, const WorldDraw* worldDraw)
@@ -573,6 +569,7 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
                         // Выбор Opaque/Cutout задаёт R4 blender из текущего VFS.
                         mesh.surface = cutout ? SurfaceMode::Cutout : SurfaceMode::Opaque;
                         mesh.cutout = cutout;
+                        mesh.linearWrapShadowAlpha = cutout && shader == "models_model_fur";
                         part.materialRejection.clear();
                     }
                     else if (stockDeferred)
@@ -733,7 +730,7 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
                     const uint32_t handle = part.materialRejection.empty() ? handles[next++] : kInvalidMesh;
                     if (handle == kInvalidMesh)
                         continue;
-                    model.parts[i] = {handle, RequiredBones(part.mesh)};
+                    model.parts[i] = {handle, scene.AuxMeshRequiredBones(handle)};
                     m_meshBoneBounds[handle] = std::move(part.mesh.boneBounds);
                     m_meshBoneBoundSpans[handle] = m_meshBoneBounds[handle];
                     model.reason.clear();

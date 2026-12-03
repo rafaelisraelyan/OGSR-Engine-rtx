@@ -6,6 +6,8 @@
 #include "GameDx12ParticleMaterials.h"
 #include "GameDx12SelectedPass.h"
 #include "GameDx12SubmissionOrder.h"
+#include "GameDx12StockForward.h"
+#include <unordered_map>
 
 #include <d3dcompiler.h>
 
@@ -77,6 +79,8 @@ struct WorldSubmissions
     gameorder12::Frame frame;
     std::vector<SelectedDraw> particles;
     std::vector<gameorder12::SelectedSurface> surfaces;
+    std::unordered_map<uint64_t, gamestockforward12::Pass> stockPasses;
+    gamestockforward12::Constants stockConstants;
     uint64_t unmatchedTransparency = 0;
 };
 

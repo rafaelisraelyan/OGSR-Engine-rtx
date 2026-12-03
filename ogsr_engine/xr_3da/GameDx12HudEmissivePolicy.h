@@ -12,7 +12,7 @@ enum class EmissiveFamily : uint8_t
     Detector3
 };
 
-inline bool IsFlatModelVertexShader(std::string_view name) noexcept
+inline constexpr bool IsFlatModelVertexShader(std::string_view name) noexcept
 {
     constexpr std::string_view base = "deffer_model_flat";
     return name == base ||

@@ -1,5 +1,6 @@
 #include "GameDx12StaticScene.h"
 #include "GameDx12TextureUpload.h"
+#include <unordered_set>
 
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 extern void Msg(const char* format, ...);
@@ -76,8 +77,31 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
     capacity = (std::min)(capacity, heapDesc.NumDescriptors - 1);
     const size_t worldCount = inventory.names.size();
     const size_t hudCount = hud ? hud->inventory.names.size() : 0;
-    std::vector<TextureBinding> bindings(worldCount + hudCount);
-    if (input.geometry.packets.empty() && !hud)
+    std::vector<const std::string*> stockNames;
+    if (input.submitted && !input.submitted->stockPasses.empty())
+    {
+        std::unordered_set<std::string_view> seen;
+        const auto add = [&](const std::string& name)
+        {
+            if (!name.empty() && !m_textureKeys.contains(name) && seen.insert(name).second)
+                stockNames.push_back(&name);
+        };
+        // Не менять порядок заявок: поверхности идут в порядке обхода R4.
+        for (const auto& surface : input.submitted->surfaces)
+        {
+            if (surface.surface != gameorder12::Surface::StockForward)
+                continue;
+            const auto pass = input.submitted->stockPasses.find(surface.draw.ordinal);
+            if (pass == input.submitted->stockPasses.end())
+                return E_INVALIDARG;
+            add(surface.image);
+            for (const auto& name : pass->second.lightmapHemiEnv)
+                add(name);
+        }
+    }
+
+    std::vector<TextureBinding> bindings(worldCount + hudCount + stockNames.size());
+    if (input.geometry.packets.empty() && !hud && stockNames.empty())
         return m_particleRenderer.Prepare(device, recording.slot, Generation(), input, bindings, frame);
 
     auto hr = m_particleRenderer.Initialize(device, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_D32_FLOAT, input.worldSoft.has_value());
@@ -106,7 +130,9 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
     uint32_t reads = 0;
     for (size_t i = 0; i < bindings.size(); ++i)
     {
-        const auto& name = i < worldCount ? inventory.names[i] : hud->inventory.names[i - worldCount];
+        const std::string& name = i < worldCount ? inventory.names[i] : i < worldCount + hudCount ?
+            hud->inventory.names[i - worldCount] : *stockNames[i - worldCount - hudCount];
+        const bool cube = std::string_view(name).starts_with("@cube:");
         auto& binding = bindings[i];
         const auto existing = m_textureKeys.find(name);
         if (existing != m_textureKeys.end())
@@ -130,7 +156,7 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
         std::vector<GameDx12SceneTexture12> sources;
         GameDx12TextureReadStats12 read{};
         ++reads;
-        GameDx12J2ABatch_ReadTextureNames({name}, sources, read, UINT64_MAX);
+        GameDx12J2ABatch_ReadTextureNames({cube ? name.substr(6) : name}, sources, read, UINT64_MAX, cube);
         if (sources.size() != 1 || sources[0].dds.data.empty())
         {
             if (read.retryable || (!read.missing && !read.unsupported))
@@ -146,7 +172,7 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
         }
         const auto& source = sources[0];
         gametexture12::UploadLayout layout;
-        if (!gametexture12::Layout(device, source.dds, layout))
+        if (source.dds.arraySize != (cube ? 6u : 1u) || !gametexture12::Layout(device, source.dds, layout))
         {
             m_textureKeys.emplace(name, unsupportedTexture);
             binding.state = Residency::Unsupported;
@@ -168,7 +194,8 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
         TextureGpu12 texture;
         texture.alphaTest = source.alphaTest;
         texture.footprintBytes = layout.bytes;
-        texture.srvFormat = layout.srgb;
+        texture.srvFormat = cube ? source.dds.format : layout.srgb;
+        texture.sceneKey = name;
         if (m_nextParticleTextureVersion == UINT64_MAX ||
             allocation.SizeInBytes > UINT64_MAX - m_particleResidentBytes)
             return E_UNEXPECTED;
@@ -201,9 +228,22 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
             *resource.upload.Get(), mapped, 0, source.dds, layout);
         resource.upload->Unmap(0, nullptr);
         if (!recorded) return E_INVALIDARG;
-        const auto view = gametexture12::Srv(resource.srvFormat, source.dds.mipCount);
+        auto view = gametexture12::Srv(resource.srvFormat, source.dds.mipCount);
+        if (cube)
+        {
+            view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+            view.TextureCube = {0, source.dds.mipCount, 0};
+        }
         device.CreateShaderResourceView(resource.image.Get(), &view,
             {cpuStart.ptr + static_cast<SIZE_T>(index + 1) * m_textureDescriptorSize});
+        if (!cube && source.dds.format != layout.srgb)
+        {
+            resource.hudRawDescriptor = RawSceneTextureDescriptor(index);
+            resource.hudRawFormat = source.dds.format;
+            const auto raw = gametexture12::Srv(source.dds.format, source.dds.mipCount);
+            device.CreateShaderResourceView(resource.image.Get(), &raw,
+                {cpuStart.ptr + static_cast<SIZE_T>(resource.hudRawDescriptor) * m_textureDescriptorSize});
+        }
         uploadBytes += layout.bytes;
         if (residentAvailable != UINT64_MAX)
             residentAvailable -= allocation.SizeInBytes;
@@ -221,7 +261,7 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
     const std::span<const TextureBinding> views(bindings);
     hr = m_particleRenderer.Prepare(device, recording.slot, Generation(), input, views.first(worldCount), frame);
     if (SUCCEEDED(hr) && hud)
-        hr = m_particleRenderer.PrepareHud(device, recording.slot, Generation(), *hud, views.subspan(worldCount), *hudFrame);
+        hr = m_particleRenderer.PrepareHud(device, recording.slot, Generation(), *hud, views.subspan(worldCount, hudCount), *hudFrame);
     if (uploads || pending || inventory.frame % 120 == 0)
         Msg("ph_dx12_particles: frame=%llu slot=%u hit=%u miss=%u reads=%u uploads=%u missing=%u unsupported=%u "
             "pending=%u read_retry=%u alloc_retry=%u descriptors=%zu/%u upload_bytes=%llu allocated_bytes=%llu resident_bytes=%llu "

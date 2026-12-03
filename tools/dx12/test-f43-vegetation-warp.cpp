@@ -217,10 +217,19 @@ void AlphaMip(ID3D12Device *d, ID3D12CommandQueue *q, ID3D12Fence *fence, HANDLE
     std::string hlsl = R"(
 Texture2D BaseColor:register(t0);
 SamplerState BaseSampler:register(s0); SamplerState WallmarkSampler:register(s1);
+SamplerState ModelShadowAlphaSampler:register(s4);
 cbuffer MaterialCB:register(b1){uint TextureMode;uint MaterialId;uint ViewMode;float AlphaThreshold;};
 )" + sample + clip + R"(
 struct V { float4 position:SV_Position; float2 uv:TEXCOORD0; };
-V AlphaVS(uint id:SV_VertexID) { V o; float2 p=float2((id<<1)&2,id&2); o.uv=p; o.position=float4(p*float2(2,-2)+float2(-1,1),.25,1); return o; }
+V AlphaVS(uint id:SV_VertexID)
+{
+    V o;
+    float2 p=float2((id<<1)&2,id&2);
+    o.uv=p;
+    o.uv.x += (TextureMode & 256u) != 0 ? .25 : (TextureMode & 512u) != 0 ? .145 : 0;
+    o.position=float4(p*float2(2,-2)+float2(-1,1),.25,1);
+    return o;
+}
 float4 AlphaPS(V input):SV_Target { float4 color=SampleBaseColor(input.uv); ApplyAlphaTest(color.a); return color; }
 )";
     auto compile = [&](const char *entry, const char *profile) {
@@ -243,7 +252,7 @@ float4 AlphaPS(V input):SV_Target { float4 color=SampleBaseColor(input.uv); Appl
     p[0].Constants = {1, 0, 4};
     p[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     p[1].DescriptorTable = {1, &range};
-    D3D12_STATIC_SAMPLER_DESC samplers[2]{};
+    D3D12_STATIC_SAMPLER_DESC samplers[3]{};
     for (unsigned i = 0; i < 2; i++)
     {
         samplers[i].Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
@@ -252,10 +261,14 @@ float4 AlphaPS(V input):SV_Target { float4 color=SampleBaseColor(input.uv); Appl
         samplers[i].MaxLOD = D3D12_FLOAT32_MAX;
         samplers[i].ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
     }
+    samplers[2] = samplers[0];
+    samplers[2].Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+    samplers[2].AddressU = samplers[2].AddressV = samplers[2].AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+    samplers[2].ShaderRegister = 4;
     D3D12_ROOT_SIGNATURE_DESC desc{};
     desc.NumParameters = 2;
     desc.pParameters = p;
-    desc.NumStaticSamplers = 2;
+    desc.NumStaticSamplers = static_cast<UINT>(std::size(samplers));
     desc.pStaticSamplers = samplers;
     ComPtr<ID3DBlob> rsblob, errors;
     Hr(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &rsblob, &errors), "alpha root serialize");
@@ -380,8 +393,9 @@ float4 AlphaPS(V input):SV_Target { float4 color=SampleBaseColor(input.uv); Appl
     UINT64 dbytes = 0;
     d->GetCopyableFootprints(&depthDesc, 0, 1, 0, &dfp, nullptr, nullptr, &dbytes);
     auto depthRead = Buffer(d, dbytes, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
-    for (unsigned mip = 0; mip < 2; mip++)
+    for (unsigned scenario = 0; scenario < 4; ++scenario)
     {
+        const unsigned mip = scenario == 0 ? 0u : 1u;
         ComPtr<ID3D12CommandAllocator> allocator;
         Hr(d->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)), "alpha allocator");
         ComPtr<ID3D12GraphicsCommandList> list;
@@ -414,7 +428,8 @@ float4 AlphaPS(V input):SV_Target { float4 color=SampleBaseColor(input.uv); Appl
         {
             unsigned mode, id, view;
             float threshold;
-        } material{2, 0, 0, 200.f / 255.f};
+        } material{2u | (scenario == 2 ? 256u : scenario == 3 ? 512u : 0u), scenario >= 2 ? 1u : 0u,
+            0u, (scenario == 3 ? 210.f : 200.f) / 255.f};
         list->SetGraphicsRoot32BitConstants(0, 4, &material, 0);
         auto gpu = srv->GetGPUDescriptorHandleForHeapStart();
         gpu.ptr += static_cast<UINT64>(mip) * increment;
@@ -461,8 +476,8 @@ float4 AlphaPS(V input):SV_Target { float4 color=SampleBaseColor(input.uv); Appl
         Hr(list->Close(), "alpha close");
         ID3D12CommandList *lists[] = {list.Get()};
         q->ExecuteCommandLists(1, lists);
-        Hr(q->Signal(fence, 7 + mip), "alpha signal");
-        Hr(fence->SetEventOnCompletion(7 + mip, event), "alpha fence");
+        Hr(q->Signal(fence, 7 + scenario), "alpha signal");
+        Hr(fence->SetEventOnCompletion(7 + scenario, event), "alpha fence");
         Check(WaitForSingleObject(event, 30000) == WAIT_OBJECT_0, "alpha wait");
         Hr(d->GetDeviceRemovedReason(), "alpha device");
         const unsigned char *data = nullptr;
@@ -470,11 +485,12 @@ float4 AlphaPS(V input):SV_Target { float4 color=SampleBaseColor(input.uv); Appl
         data += rfp.Offset;
         std::printf("alpha mip=%u output R=%u,%u,%u,%u A=%u,%u,%u,%u\n", mip, data[0], data[4], data[8], data[12],
                     data[3], data[7], data[11], data[15]);
-        Check(mip == 0 ? (data[0] == 0 && data[4] == 0 && data[8] == 255 && data[12] == 255 && data[11] == 201 &&
-                          data[15] == 255)
-                       : (data[0] == 255 && data[4] == 255 && data[8] == 0 && data[12] == 0 && data[3] == 255 &&
-                          data[7] == 201),
-              "alpha mip threshold readback");
+        if (scenario < 2)
+            Check(mip == 0 ? (data[0] == 0 && data[4] == 0 && data[8] == 255 && data[12] == 255 && data[11] == 201 &&
+                              data[15] == 255)
+                           : (data[0] == 255 && data[4] == 255 && data[8] == 0 && data[12] == 0 && data[3] == 255 &&
+                              data[7] == 201),
+                  "alpha mip threshold readback");
         bool colorMask[4]{};
         for (unsigned x = 0; x < 4; x++)
             colorMask[x] = data[x * 4] != 0;
@@ -485,8 +501,12 @@ float4 AlphaPS(V input):SV_Target { float4 color=SampleBaseColor(input.uv); Appl
         float z[4]{};
         std::memcpy(z, depthBytes, sizeof(z));
         for (unsigned x = 0; x < 4; x++)
-            Check(std::fabs(z[x] - (colorMask[x] ? .25f : 1.f)) < 1.e-6f, "color/shadow depth mask parity");
-        std::printf("shadow mip=%u depth=%.2f,%.2f,%.2f,%.2f mask parity PASS\n", mip, z[0], z[1], z[2], z[3]);
+        {
+            const bool coverage = scenario < 2 ? colorMask[x] : (x == 0 || (scenario == 2 && x == 3));
+            Check(std::fabs(z[x] - (coverage ? .25f : 1.f)) < 1.e-6f,
+                scenario < 2 ? "color/shadow depth mask parity" : "model shadow sampler wrap/filter coverage");
+        }
+        std::printf("shadow scenario=%u mip=%u depth=%.2f,%.2f,%.2f,%.2f PASS\n", scenario, mip, z[0], z[1], z[2], z[3]);
         depthRead->Unmap(0, nullptr);
     }
     std::puts(

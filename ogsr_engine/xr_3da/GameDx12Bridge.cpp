@@ -248,6 +248,7 @@ struct BridgeStateData
         gamewater12::Frame water{};
         gamesky12::Frame sky{};
         std::optional<gameparticle12::RenderInput> particles;
+        gameworldemissive12::Frame worldEmissive;
         GameDx12StaticScene12::SunFrame sun;
         double prepareMs = 0.0;
         double lightCaptureMs = 0.0;
@@ -2264,13 +2265,12 @@ gamewater12::Frame CaptureWater(const BridgeStateData& state, const gameenv12::F
         !std::isfinite(env->windVelocity) || !std::isfinite(env->rainDensity) ||
         !std::isfinite(env->wetness))
         return snapshot;
-    gamelight12::Vec3 sky;
-    if (!gamelight12::DecodeLightColor(env->sky.x, env->sky.y, env->sky.z, sky))
+    if (!std::isfinite(env->sky.x) || !std::isfinite(env->sky.y) || !std::isfinite(env->sky.z))
         return snapshot;
     const float wind = std::clamp(env->windVelocity * 0.001f, 0.0f, 1.0f);
     snapshot.weather = {env->deviceSeconds, wind * std::sin(env->windDirection),
         wind * std::cos(env->windDirection), std::clamp(env->rainDensity, 0.0f, 1.0f)};
-    snapshot.sky = {sky.x, sky.y, sky.z};
+    snapshot.sky = {env->sky.x, env->sky.y, env->sky.z};
     snapshot.wetness = std::clamp(env->wetness, 0.0f, 1.0f);
     snapshot.valid = true;
     return snapshot;
@@ -2394,6 +2394,7 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
                 const bool sample = inspectParticles && pending.gameFrame % 120 == 0;
                 const bool captureWorld = !menu && Device.dwPrecacheFrame == 0;
                 gameaux12::WorldDrawCapture capture(worldDraws, captureWorld);
+                gameworldemissive12::Capture emissiveCapture(pending.worldEmissive, captureWorld);
                 pending.particles = CaptureNativeParticles(pending.session, pending.epoch, pending.gameFrame,
                     state.staticScene.Generation(), drawParticles, sample, captureWorld, viewport);
             }
@@ -2443,6 +2444,7 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
                 {
                     pending.sky.rotation = weather.sky_rotation;
                     pending.sky.weight = quantize(weather.weight);
+                    pending.sky.weatherWeight = std::clamp(weather.weight, 0.0f, 1.0f);
                     pending.sky.tint = {1.7f * quantize(weather.sky_color.x), 1.7f * quantize(weather.sky_color.y),
                         1.7f * quantize(weather.sky_color.z)};
                     const std::array sources{environmentOwner->Current[0]->sky_texture_name.c_str(),
@@ -2676,7 +2678,7 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
                     recording, owner, state.nativeMemoryAdapter.Get(),
                     {pending.viewProjection, pending.position, state.gameVisuals.Snapshot(), pending.sun,
                         lighting, pending.water, pending.particles ? &*pending.particles : nullptr,
-                        &state.gameVisuals.HudEmissiveSnapshot(), &pending.sky}, sceneStats, auxDraws, reason))
+                        &state.gameVisuals.HudEmissiveSnapshot(), &pending.sky, &pending.worldEmissive}, sceneStats, auxDraws, reason))
                 hr = E_FAIL;
             else
             {

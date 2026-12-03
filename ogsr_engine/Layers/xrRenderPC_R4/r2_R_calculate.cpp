@@ -7,8 +7,11 @@
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 #include "../../xr_3da/GameDx12ParticleCapture.h"
 #include "../../xr_3da/GameDx12ParticleRenderer.h"
+#include "../../xr_3da/GameDx12WorldEmissive.h"
 #include "../../xr_3da/xr_object.h"
 #include "../xrRender/FSkinned.h"
+#include "../xrRender/FVisual.h"
+#include "../../xr_3da/x_ray.h"
 #include "../xrRender/SkeletonCustom.h"
 #include <cstdlib>
 #include <cstring>
@@ -463,6 +466,8 @@ std::optional<gameorder12::SelectedDynamicSurface> CaptureDynamicSurface(
     return gameorder12::SelectedDynamicSurface{generation, ordinal, selection};
 }
 
+#include "GameDx12WorldEmissiveCapture.inl"
+
 bool MatchesSurfaceVertexProgram(std::string_view name, std::string_view program, bool dynamic) noexcept
 {
     // VS скининга R4 имеет суффикс _0.._4. У статики ожидается базовое имя.
@@ -588,10 +593,38 @@ gameparticle12::Admission CRender::CaptureParticleSubmissions(gameparticle12::Sn
     HOM.DispatchRender();
     main_pass_static(graph);
     main_pass_dynamic(graph, true);
-    if (!drawParticles)
+    if (auto* emissive = gameworldemissive12::Capture::Current())
+        CaptureWorldEmissive(*emissive, source.frame, graph.mapEmissive, [&](dxRender_Visual* visual, float distance)
+        {
+            return rimp_select_sh_dynamic(visual, distance, false, PHASE_NORMAL);
+        });
+    if (!captureParticles)
         return disabled ? Admission::Disabled : Admission::Ready;
-    if (graph.malformedParticleGroup)
+    if (drawParticles && graph.malformedParticleGroup)
         return Admission::MalformedGroup;
+
+    const auto& environment = g_pGamePersistent->Environment();
+    if (!environment.CurrentEnv)
+        return Admission::Level;
+    const auto& weather = *environment.CurrentEnv;
+    auto& stockConstants = source.stockConstants;
+    stockConstants.viewProjection = viewport.worldViewProjection;
+    const auto& eye = Device.vCameraPosition;
+    stockConstants.camera = {eye.x, eye.y, eye.z, 1};
+    stockConstants.ambient = {weather.ambient.x, weather.ambient.y, weather.ambient.z, weather.weight};
+    stockConstants.hemi = {weather.hemi_color.x, weather.hemi_color.y, weather.hemi_color.z, weather.hemi_color.w};
+    stockConstants.sunColor = {weather.sun_color.x, weather.sun_color.y, weather.sun_color.z, 0};
+    Fvector sunDirection = weather.sun_dir;
+    sunDirection.normalize_safe();
+    stockConstants.sunDirection = {sunDirection.x, sunDirection.y, sunDirection.z, 0};
+    stockConstants.fogColor = {weather.fog_color.x, weather.fog_color.y, weather.fog_color.z, 0};
+    const auto& vp = Device.mFullTransform;
+    const float x = vp._14 + vp._13, y = vp._24 + vp._23, z = vp._34 + vp._33;
+    const float fogScale = 1.0f / (std::hypot(x, y, z) * (weather.fog_far - weather.fog_near));
+    stockConstants.fogPlane = {-x * fogScale, -y * fogScale, -z * fogScale,
+        1.0f - (vp._44 + vp._43) * fogScale + weather.fog_near / (weather.fog_far - weather.fog_near)};
+    stockConstants.options[0] = CApplication::CheckCsCopMode() ? 1u : 0u;
+    stockConstants.options[1] = ps_r2_ls_flags.test(R2FLAG_SSFX_HEIGHT_FOG) ? 1u : 0u;
 
     struct BorrowedDraw
     {
@@ -662,29 +695,32 @@ gameparticle12::Admission CRender::CaptureParticleSubmissions(gameparticle12::Sn
             {
                 unmatched({reason, owner, visual, pass, phase, group, passIndex, drawOrdinal});
             };
-            if (phase == gameorder12::Phase::Opaque || passIndex || !pass->vs || !pass->ps)
+            const std::string_view vs = pass->vs ? pass->vs->cName.c_str() : "";
+            const std::string_view ps = pass->ps ? pass->ps->cName.c_str() : "";
+            gamepass12::State state;
+            // У штатного dumb/dumb с ZERO/ONE нет зависимости порядка ни в одной очереди.
+            // Проверяем фактические color/depth/stencil и UAV до проверки фазы.
+            if (vs == "dumb" && ps == "dumb" &&
+                (!pass->constants || std::ranges::none_of(pass->constants->table,
+                    [](const auto& binding) { return binding->type == RC_dx11UAV; })) &&
+                pass->state->state->ReadNativePassState(state) && gamepass12::PreservesForwardTargets(state))
+                return;
+            if (phase == gameorder12::Phase::Opaque || passIndex || vs.empty() || ps.empty())
             {
                 reject(phase == gameorder12::Phase::Opaque ? "opaque_queue" :
                     passIndex ? "extra_pass" : "missing_shader");
                 return;
             }
-            const std::string_view vs = pass->vs->cName.c_str(), ps = pass->ps->cName.c_str();
             const bool matchingProgram = MatchesSurfaceVertexProgram(vs, ps, owner != nullptr);
             const bool water = matchingProgram && (ps == "water_regular" || ps == "water_studen" ||
                 ps == "water_ryaska" || ps == "water_underground");
             const bool glass = matchingProgram && ps == "model_env_lq";
+            const auto stockFamily = gamestockforward12::Classify(vs, ps);
+            const bool stock = stockFamily != gamestockforward12::Family::None;
             const char* texture = nullptr;
-            gamepass12::State state;
             uint32_t blend = 0;
-            if (!water && !glass)
+            if (!water && !glass && !stock)
             {
-                // selflight.s normal содержит dumb/dumb с ZERO/ONE.
-                // Emissive E[4] — отдельный маршрут, данный leaf его не заменяет.
-                if (vs == "dumb" && ps == "dumb" &&
-                    (!pass->constants || std::ranges::none_of(pass->constants->table,
-                        [](const auto& binding) { return binding->type == RC_dx11UAV; })) &&
-                    pass->state->state->ReadNativePassState(state) && gamepass12::PreservesForwardTargets(state))
-                    return;
                 reject("shader_family");
                 return;
             }
@@ -693,7 +729,52 @@ gameparticle12::Admission CRender::CaptureParticleSubmissions(gameparticle12::Sn
                 reject("base_binding_or_state");
                 return;
             }
-            if (!gameparticle12::ReadSelectedSoftBlend(state, blend) || blend != 1)
+            gamestockforward12::Pass stockPass;
+            if (stock)
+            {
+                if (owner || visual->getType() != MT_NORMAL ||
+                    !gamestockforward12::ReadPipelineKey(stockFamily, state, stockPass.pipeline))
+                {
+                    reject("stock_program_geometry_or_state");
+                    return;
+                }
+                const auto* mesh = smart_cast<Fvisual*>(visual);
+                if (!mesh || !mesh->rm_geom._get() || mesh->dwPrimitives > UINT32_MAX / 3)
+                {
+                    reject("stock_static_index_window");
+                    return;
+                }
+                stockPass.window = {mesh->vBase, mesh->vCount, mesh->iBase, mesh->dwPrimitives * 3,
+                    mesh->rm_geom->vb_stride};
+                if (stockFamily == gamestockforward12::Family::LightmapEnvironment)
+                {
+                    constexpr const char* bindings[]{"s_lmap", "s_hemi", "s_env"};
+                    for (size_t i = 0; i < std::size(bindings); ++i)
+                    {
+                        const char* bound = nullptr;
+                        gamepass12::Sampler sampler;
+                        if (!gamepass12::Read(*pass, "smp_rtlinear", false, state, bound, nullptr, bindings[i]) ||
+                            !gamepass12::ConvertSampler(state.sampler, sampler))
+                        {
+                            reject("stock_lightmap_binding_or_sampler");
+                            return;
+                        }
+                        if (i == 2 && std::string_view(bound) == "$user$env_s0")
+                            bound = environment.Current[0] ? environment.Current[0]->sky_texture_env_name.c_str() : nullptr;
+                        if (bound)
+                            stockPass.lightmapHemiEnv[i] = gameparticle12::ParticleTextureName(bound);
+                        if (stockPass.lightmapHemiEnv[i].empty())
+                        {
+                            reject("stock_lightmap_texture_name");
+                            return;
+                        }
+                        if (i == 2)
+                            stockPass.lightmapHemiEnv[i].insert(0, "@cube:");
+                        stockPass.pipeline.lightmap = sampler;
+                    }
+                }
+            }
+            else if (!gameparticle12::ReadSelectedSoftBlend(state, blend) || blend != 1)
             {
                 reject("blend_contract");
                 return;
@@ -705,7 +786,8 @@ gameparticle12::Admission CRender::CaptureParticleSubmissions(gameparticle12::Sn
                 return;
             }
             auto order = makeOrder();
-            const auto surface = water ? gameorder12::Surface::Water : gameorder12::Surface::Glass;
+            const auto surface = stock ? gameorder12::Surface::StockForward :
+                water ? gameorder12::Surface::Water : gameorder12::Surface::Glass;
             if (owner)
             {
                 auto* object = smart_cast<CObject*>(owner);
@@ -734,9 +816,13 @@ gameparticle12::Admission CRender::CaptureParticleSubmissions(gameparticle12::Sn
                 return;
             }
             order.levelVisualId = found->second;
+            if (stock)
+                source.stockPasses.emplace(order.ordinal, std::move(stockPass));
             source.surfaces.push_back({order, surface, std::move(image), {}});
             return;
         }
+        if (!drawParticles)
+            return;
         // Выход deffer_particle привязан к G-buffer. Переопределения
         // принимаются только при совпадении реально выбранных VS и PS.
         if (!pass || !pass->vs || !pass->ps ||
@@ -855,8 +941,9 @@ gameparticle12::Admission CRender::CaptureParticleSubmissions(gameparticle12::Sn
     draws.reserve(leaves.size());
     for (const auto& leaf : leaves)
         draws.push_back({leaf.visual, leaf.texture, &leaf.value});
-    PS::CaptureNativeParticleDraws(draws, snapshot, source, hud);
-    return Admission::Ready;
+    if (drawParticles)
+        PS::CaptureNativeParticleDraws(draws, snapshot, source, hud);
+    return disabled ? Admission::Disabled : Admission::Ready;
 }
 #endif
 

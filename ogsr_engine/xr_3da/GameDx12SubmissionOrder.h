@@ -59,7 +59,7 @@ inline bool Precedes(const Draw& a, const Draw& b) noexcept
     return a.ordinal < b.ordinal;
 }
 
-enum class Surface : uint8_t { Water, Glass };
+enum class Surface : uint8_t { Water, Glass, StockForward };
 
 struct SurfaceKey
 {

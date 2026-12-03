@@ -3,10 +3,18 @@
 // Модуль HLSL-шейдера воды и луж для нативного DX12 (R04).
 // Вставляется после FrameCB, общих биндингов (t0..t5, b1, s0..s3), PSInput,
 // функций солнечных теней (SafeDirection..SunVisibility) и SampleBaseColor/ApplyAlphaTest/ToDisplay.
-// Не объявляет новые ресурсы и не меняет ABI; lifetime ресурсов остаётся у frame owner.
+// Cubemap и параметры отражения привязывает GameDx12WaterRecording к общей сигнатуре сцены.
 namespace gamewater12
 {
 inline constexpr const char* kWaterPixelShaderHlsl = R"hlsl(
+TextureCube WaterEnvironmentA : register(t18);
+TextureCube WaterEnvironmentB : register(t19);
+cbuffer WaterEnvironmentCB : register(b9)
+{
+    float2 WaterEnvironmentRotation;
+    float WaterEnvironmentBlend;
+    uint WaterEnvironmentResident;
+};
 float2 WaterUv(float2 uv, float2 position, float amplitude)
 {
     // timers.z у R4/IX-Ray соответствует Device.fTimeGlobal / 10.
@@ -51,14 +59,47 @@ float3 SampleOpaqueColorFiltered(float2 uv, float2 dimensions)
     return center * 0.5f + (left + right + down + up) * 0.125f;
 }
 
+float3 WaterEnvironmentColor(float3 direction, bool puddle)
+{
+    if (WaterEnvironmentResident == 0u)
+        return 0.0f;
+
+    float3 skyA, skyB, tint;
+    if (puddle)
+    {
+        // water_puddles.ps использует другой адрес face и линейный clamp sampler.
+        direction /= max(max(abs(direction.x), max(abs(direction.y), abs(direction.z))), 1.0e-6f);
+        direction.y = 2.0f * direction.y - 1.0f;
+        skyA = WaterEnvironmentA.Sample(WallmarkSampler, direction).rgb;
+        skyB = WaterEnvironmentB.Sample(WallmarkSampler, direction).rgb;
+        tint = WaterSky.rgb;
+    }
+    else
+    {
+        // SSFX_calc_sky: обратный weather yaw, затем высота и перспектива исходного skybox.
+        const float cosine = WaterEnvironmentRotation.x;
+        const float sine = WaterEnvironmentRotation.y;
+        direction.xz = float2(direction.x * cosine - direction.z * sine,
+                              direction.x * sine + direction.z * cosine);
+        direction.y = (direction.y - max(cos(direction.x), cos(direction.z)) * 0.65f) * 2.1f + 0.35f;
+        skyA = WaterEnvironmentA.SampleLevel(BaseSampler, direction, 0).rgb;
+        skyB = WaterEnvironmentB.SampleLevel(BaseSampler, direction, 0).rgb;
+        tint = saturate(WaterSky.bgr * 3.0f);
+    }
+
+    // R4 смешивает эти skybox-значения в display space. Native композитит с линейным SSR.
+    const float3 display = saturate(lerp(skyA, skyB, WaterEnvironmentBlend) * tint);
+    return lerp(display / 12.92f, pow((display + 0.055f) / 1.055f, 2.4f), step(0.04045f, display));
+}
+)hlsl"
+R"hlsl(
+
 // ssrState: 0 = skipped (fresnel/angle), 1 = miss (environment fallback), 2 = hit.
-float3 WaterReflection(float3 position, float3 normal, float3 direction, float2 dimensions, float fresnel,
+float3 WaterReflection(float3 position, float3 normal, float3 direction, float2 dimensions, float fresnel, bool puddle,
                        out float3 outSky, out uint outSsrState, out float outHitConfidence)
 {
     // Отражение неба не модулируется прямой солнечной тенью: среда и прямая тень разделены по контракту.
-    const float3 weatherSky = max(0.0f, WaterSky.rgb);
-    outSky = weatherSky / max(1.0f, max(weatherSky.r, max(weatherSky.g, weatherSky.b))) *
-        lerp(0.55f, 1.0f, saturate(direction.y));
+    outSky = WaterEnvironmentColor(direction, puddle);
     outSsrState = 0u;
     outHitConfidence = 0.0f;
     float3 reflected = outSky;
@@ -203,7 +244,8 @@ float4 ShadeWater(PSInput input, float4 baseColor)
     float3 envSky = 0.0f;
     uint ssrState = 0u;
     float ssrConfidence = 0.0f;
-    const float3 reflected = WaterReflection(input.world, normal, reflection, dimensions, fresnel,
+    const bool puddle = (TextureMode & 256u) != 0u;
+    const float3 reflected = WaterReflection(input.world, normal, reflection, dimensions, fresnel, puddle,
         envSky, ssrState, ssrConfidence);
     if (ViewMode == 12)
         return float4(ToDisplay(reflected), 1.0f);
@@ -213,7 +255,6 @@ float4 ShadeWater(PSInput input, float4 baseColor)
     if (ViewMode == 50)
         return float4(ToDisplay(envSky), 1.0f);
 
-    const bool puddle = (TextureMode & 256u) != 0u;
     const OpaqueDepthSample opaque = ReadOpaqueDepth(screenUv, dimensions);
     const float thickness = opaque.depth >= 1.0f ? 12.0f :
         distance(ReconstructOpaqueWorld(opaque.uv, opaque.depth), input.world);
@@ -249,7 +290,6 @@ float4 ShadeWater(PSInput input, float4 baseColor)
         ? ambientSky + localWater + SunColor.rgb * (sunCosine * sunVis * 0.45f)
         : float3(1.0f, 1.0f, 1.0f);
     const float3 waterColor = baseWaterColor * waterLight;
-    const float3 refracted = lerp(transmitted, waterColor, turbidity);
 
     // Прямой солнечный блик по уплощённой нормали подавляется в тени.
     const float3 sunDir = SafeDirection(-SunDirection.xyz);
@@ -262,11 +302,18 @@ float4 ShadeWater(PSInput input, float4 baseColor)
         : float3(0.0f, 0.0f, 0.0f);
 
     const float edge = puddle ? saturate((1.0f - max(abs(input.uv.x), abs(input.uv.y))) * 18.0f) : 1.0f;
-    // Копия сцены уже содержит туман. Затухает только вклад поверхности воды.
     const float visibility = 1.0f - DistanceFog(input.world);
     const float coverage = shore * edge * (puddle ? WaterSky.a * visibility : visibility * visibility);
-    const float3 composite = lerp(FogColor.rgb,
-        lerp(refracted, reflected, fresnel) + directSpecular, visibility);
+    const float reflectionCoverage = WaterEnvironmentResident != 0u ? 1.0f : ssrConfidence;
+    // Коэффициент G_SSR_WATER_REFLECTION из штатного water.ps относится к воде.
+    const float reflectionWeight = fresnel * (puddle ? 1.0f : 0.5f);
+    const float nonReflectiveWeight = 1.0f - reflectionWeight * reflectionCoverage;
+    const float transmittedWeight = (1.0f - turbidity) * nonReflectiveWeight;
+    const float3 waterSurface = waterColor * (turbidity * nonReflectiveWeight) +
+        reflected * reflectionWeight + directSpecular;
+    // Transmitted уже содержит туман скопированного кадра.
+    const float3 composite = transmitted * transmittedWeight +
+        lerp(FogColor.rgb * (1.0f - transmittedWeight), waterSurface, visibility);
     [branch]
     if (coverage >= 1.0f)
         return float4(ToDisplay(composite), 1.0f);

@@ -37,6 +37,7 @@ struct Mesh
     std::vector<BoneLocalBounds> boneBounds;
     std::string texture;
     bool cutout = false;
+    bool linearWrapShadowAlpha = false;
     bool skinned = false;
     std::string shader;
     SurfaceMode surface = SurfaceMode::Auto;

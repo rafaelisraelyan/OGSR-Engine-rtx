@@ -12,8 +12,10 @@
 #include "GameDx12NativeFrame.h"
 #include "GameDx12ScreenSequence.h"
 #include "GameDx12ParticleRenderer.h"
+#include "GameDx12StockForwardPipelines.h"
 #include "GameDx12ObjectDrawPackets.h"
 #include "GameDx12HudSelflight.h"
+#include "GameDx12WorldEmissive.h"
 #include "GameDx12AdaptiveShadowRuntime.h"
 #include "GameDx12FrameStructuredUpload.h"
 #include "GameDx12DetailShadowSnapshot.h"
@@ -277,6 +279,7 @@ public:
         const gameparticle12::RenderInput* particles = nullptr;
         const gamehud12::EmissiveFrame* hudEmissive = nullptr;
         const gamesky12::Frame* sky = nullptr;
+        const gameworldemissive12::Frame* worldEmissive = nullptr;
     };
 
     game_shadow12::ShadowDescriptors* ShadowPageDescriptors() const noexcept
@@ -294,6 +297,10 @@ public:
     const AuxStats& AuxResources() const noexcept { return m_auxResources; }
     uint64_t TextureFootprintBytes(std::span<const uint32_t> meshes) const;
     size_t AuxMeshCount() const noexcept { return m_auxMeshes.size(); }
+    uint32_t AuxMeshRequiredBones(uint32_t handle) const noexcept
+    {
+        return handle < m_auxMeshes.size() ? m_auxMeshes[handle].requiredBones : 0u;
+    }
 
     void OnLevelTeardown(uint64_t nextEpoch);
     void OnDeviceReset(uint64_t nextEpoch);
@@ -317,8 +324,8 @@ public:
 
 private:
     friend struct GameDx12ProductionPsoProbe;
-    static constexpr uint32_t kSolarProbeBufferRoot = 18;
-    static constexpr uint32_t kSolarProbePixelRoot = 19;
+    static constexpr uint32_t kSolarProbeBufferRoot = 21;
+    static constexpr uint32_t kSolarProbePixelRoot = 22;
     struct SceneFrameRootBindings
     {
         D3D12_GPU_VIRTUAL_ADDRESS frame, transforms, lights, projections, pageShapes, clusterGrid, clusterIndices;
@@ -337,6 +344,9 @@ private:
     HRESULT RecordHudParts(const GameDx12NativeFrame12::Recording& recording, const gameaux12::Frame& extras,
         const gamehud12::EmissiveFrame* emissive, uint32_t deviceFrame, const HudDrawBindings& bindings,
         bool prepass, bool contact, AuxStats& stats, uint32_t& unresolved);
+    template <class BindColor>
+    HRESULT RecordWorldEmissive(const GameDx12NativeFrame12::Recording& recording, const SceneFrameView& scene,
+        const BindColor& bindColor, uint32_t materialView, AuxStats& stats);
     struct DrawSource12
     {
         uint32_t visualId = 0;
@@ -471,6 +481,7 @@ private:
         bool wallmarkClamp = false;
         gameaux12::TransparentMaterial transparency = gameaux12::TransparentMaterial::None;
         bool skinned = false;
+        bool linearWrapShadowAlpha = false;
         std::vector<gameaux12::IndexWindow> indexWindows;
         uint32_t childOrdinal = UINT32_MAX;
 
@@ -526,6 +537,7 @@ private:
     bool SubmitAndWait(const GameDx12StaticSceneOwner12& owner, std::string& reason);
     void ReleaseGpu();
     HRESULT EnsureSharedTextureHeap(ID3D12Device& device, bool pageSampling);
+    static uint32_t RawSceneTextureDescriptor(uint32_t textureIndex) noexcept;
     void CompleteScreenUploads(GameDx12NativeFrame12::ParticleUploadOutcome outcome) noexcept;
     void QuarantineGpu() noexcept;
 
@@ -551,6 +563,8 @@ private:
     uint32_t m_screenContinualTime = 0;
     uint32_t m_screenDescriptorFirst = 0, m_screenDescriptorCount = 0;
     std::vector<DrawSource12> m_draws;
+    std::unordered_map<uint32_t, size_t> m_forwardVisualIndices;
+    gamestockforward12::Pipelines m_stockForwardPipelines;
     std::array<ShadowCasterTree, 2> m_shadowCasters;
     std::unordered_map<std::string, uint32_t> m_textureKeys;
     std::vector<ComPtr<ID3D12Resource>> m_auxGeometry;

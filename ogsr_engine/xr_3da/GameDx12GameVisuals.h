@@ -56,6 +56,7 @@ private:
     };
 
     struct HemiScratch;
+    struct CaptureRequest;
     struct CaptureItem
     {
         Fmatrix world;
@@ -99,6 +100,8 @@ private:
     std::vector<std::vector<BoneLocalBounds>> m_meshBoneBounds;
     std::vector<std::span<const BoneLocalBounds>> m_meshBoneBoundSpans;
     std::unique_ptr<HemiScratch> m_hemiScratch;
+    std::vector<CaptureRequest> m_captureRequests;
+    std::vector<gamehud12::EmissiveSource> m_emissiveSources;
     std::vector<CaptureItem> m_captureItems;
     std::vector<CObject*> m_capturedObjects;
     std::vector<Fmatrix> m_rawBones;

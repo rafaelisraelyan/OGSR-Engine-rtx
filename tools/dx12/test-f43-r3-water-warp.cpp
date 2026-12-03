@@ -18,9 +18,11 @@
 #include <d3d12sdklayers.h>
 #include <DirectXMath.h>
 
+#include "GameDx12HudContact.h"
 #include "GameDx12ShadowFilterHlsl.h"
 #include "GameDx12Water.h"
 #include "GameDx12WaterHlsl.h"
+#include "GameDx12WaterRecording.h"
 
 #include <algorithm>
 #include <array>
@@ -33,6 +35,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
@@ -178,66 +181,22 @@ std::string BuildProductionWaterPixelShaderSource()
         true,
         true);
 
-    const std::string shaderPrefix = ExtractRange(
-        sceneSource,
-        "Texture2D BaseColor : register(t0);",
-        "return lerp(lerp(a, b, weight.x), lerp(c, d, weight.x), weight.y);\n}",
-        true,
-        true);
+    const std::string shaderPrefix = ExtractRange(sceneSource, "Texture2D BaseColor : register(t0);",
+        "\n)\")\n    + game_shadow12::ContinuousSunFilterHlsl", true, false);
+    std::string shaderBody = ExtractRange(sceneSource, "float SunContinuousVisibility(float2 uv",
+        "float3 TerrainAlbedo", true, false);
+    ReplaceOnce(shaderBody, ")\"\n    + game_shadow12::ContinuousLocalFilterHlsl + R\"(",
+        std::string("\n") + game_shadow12::ContinuousLocalFilterHlsl + "\n");
+    ReplaceOnce(shaderBody, ")\"\n+ gamehud12::kContactShadowsHlsl + R\"(",
+        std::string("\n") + gamehud12::kContactShadowsHlsl + "\n");
+    const std::string delimiter = "\n)\"\nR\"(";
+    for (size_t pos = shaderBody.find(delimiter); pos != std::string::npos;
+        pos = shaderBody.find(delimiter, pos + 1))
+        shaderBody.replace(pos, delimiter.size(), "\n");
 
-    std::string shaderMid = ExtractRange(
-        sceneSource,
-        "float SunFilterVisibility(float3 coords, float3 planeNormal, uint slice)",
-        "return lerp(lerp(visible.w, visible.z, weight.x), lerp(visible.x, visible.y, weight.x), weight.y);\n}",
-        true,
-        true);
-    for (;;)
-    {
-        const size_t pos = shaderMid.find("\n)\"\nR\"(");
-        if (pos == std::string::npos)
-            break;
-        shaderMid.replace(pos, 7, "\n");
-    }
-    const size_t continuousSunPos = shaderMid.find(")\"\n    + game_shadow12::ContinuousSunFilterHlsl + R\"(");
-    if (continuousSunPos != std::string::npos)
-        shaderMid.replace(continuousSunPos, 51, "");
-
-    std::string shaderLocalAndHelpers = ExtractRange(
-        sceneSource,
-        "float SampleLocalVisibility(float3 coords, uint layer, float2 gradient)",
-        "1.055f * pow(color, 1.0f / 2.4f) - 0.055f);\n}",
-        true,
-        true);
-    for (;;)
-    {
-        const size_t pos = shaderLocalAndHelpers.find("\n)\"\nR\"(");
-        if (pos == std::string::npos)
-            break;
-        shaderLocalAndHelpers.replace(pos, 7, "\n");
-    }
-
-    std::string full;
-    full.reserve(frameConstants.size() + shaderPrefix.size() +
-                 std::strlen(game_shadow12::ContinuousSunFilterHlsl) +
-                 shaderMid.size() +
-                 std::strlen(game_shadow12::ContinuousLocalFilterHlsl) +
-                 shaderLocalAndHelpers.size() +
-                 std::strlen(gamewater12::kWaterPixelShaderHlsl) + 256);
-    full += "#define LEGACY_DIAGNOSTIC_LIGHT_SCALE 16\n";
-    full += frameConstants;
-    full += "\n";
-    full += shaderPrefix;
-    full += "\n";
-    full += game_shadow12::ContinuousSunFilterHlsl;
-    full += "\n";
-    full += shaderMid;
-    full += "\n";
-    full += game_shadow12::ContinuousLocalFilterHlsl;
-    full += "\n";
-    full += shaderLocalAndHelpers;
-    full += "\n";
-    full += gamewater12::kWaterPixelShaderHlsl;
-    return full;
+    return std::string("#define LEGACY_DIAGNOSTIC_LIGHT_SCALE 16\n") + frameConstants + "\n" + shaderPrefix + "\n" +
+        game_shadow12::ContinuousSunFilterHlsl + game_shadow12::IxRayPcf5Hlsl + shaderBody +
+        gamewater12::kWaterPixelShaderHlsl;
 }
 
 ComPtr<ID3DBlob> CompileShader(const std::string& source, const char* entry, const char* target)
@@ -272,6 +231,21 @@ void InspectWaterReflection(ID3DBlob& bytecode, const char* profileName)
     D3D12_SHADER_BUFFER_DESC cbDesc{};
     Require(frameCb->GetDesc(&cbDesc), "FrameCB GetDesc");
     Check(cbDesc.Size == sizeof(TestFrameConstants), "FrameCB ABI size mismatch");
+    for (uint32_t slot = 0; slot < 2; ++slot)
+    {
+        D3D12_SHADER_INPUT_BIND_DESC binding{};
+        Require(reflection->GetResourceBindingDescByName(slot == 0 ? "WaterEnvironmentA" : "WaterEnvironmentB",
+            &binding), "water environment reflection");
+        Check(binding.Type == D3D_SIT_TEXTURE && binding.Dimension == D3D_SRV_DIMENSION_TEXTURECUBE &&
+            binding.BindPoint == gamewater12::EnvironmentTextureRegister + slot && binding.BindCount == 1,
+            "water environment cubemap ABI mismatch");
+    }
+    D3D12_SHADER_INPUT_BIND_DESC environmentCb{};
+    Require(reflection->GetResourceBindingDescByName("WaterEnvironmentCB", &environmentCb), "water environment CB binding");
+    D3D12_SHADER_BUFFER_DESC environmentDesc{};
+    Require(reflection->GetConstantBufferByName("WaterEnvironmentCB")->GetDesc(&environmentDesc), "water environment CB ABI");
+    Check(environmentCb.BindPoint == gamewater12::EnvironmentConstantRegister &&
+        environmentDesc.Size == sizeof(gamewater12::EnvironmentConstants), "water environment constants ABI mismatch");
 
     std::printf("Reflection [%s]: DXBC=%zu bytes, Instructions=%u, Float=%u, Int=%u, TempReg=%u, "
                 "TexNormal=%u, TexLoad=%u, TexCmp=%u, FlowCtrl=%u, FrameCB=%u bytes\n",
@@ -314,6 +288,7 @@ struct WarpScene
     ComPtr<ID3D12Resource> waterNormalTex;
     ComPtr<ID3D12Resource> opaqueColorTex;
     ComPtr<ID3D12Resource> opaqueDepthTex;
+    std::array<ComPtr<ID3D12Resource>, 3> weatherCubes;
 
     D3D12_VERTEX_BUFFER_VIEW vbView{};
     TestFrameConstants frameData{};
@@ -386,14 +361,14 @@ struct WarpScene
 
     void UploadTexture2D(ID3D12Resource* target, uint32_t /*w*/, uint32_t h, DXGI_FORMAT /*fmt*/,
                          const void* srcData, uint32_t srcRowBytes,
-                         std::vector<ComPtr<ID3D12Resource>>& stagingKeepAlive)
+                         std::vector<ComPtr<ID3D12Resource>>& stagingKeepAlive, uint32_t slice = 0)
     {
         D3D12_RESOURCE_DESC desc = target->GetDesc();
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
         UINT numRows = 0;
         UINT64 rowSize = 0;
         UINT64 totalBytes = 0;
-        device->GetCopyableFootprints(&desc, 0, 1, 0, &footprint, &numRows, &rowSize, &totalBytes);
+        device->GetCopyableFootprints(&desc, slice, 1, 0, &footprint, &numRows, &rowSize, &totalBytes);
 
         auto upload = CreateUploadBuffer(totalBytes);
         uint8_t* mapped = nullptr;
@@ -407,7 +382,7 @@ struct WarpScene
         D3D12_TEXTURE_COPY_LOCATION dstLoc{};
         dstLoc.pResource = target;
         dstLoc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-        dstLoc.SubresourceIndex = 0;
+        dstLoc.SubresourceIndex = slice;
 
         D3D12_TEXTURE_COPY_LOCATION srcLoc{};
         srcLoc.pResource = upload.Get();
@@ -418,7 +393,7 @@ struct WarpScene
         D3D12_RESOURCE_BARRIER barrier{};
         barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
         barrier.Transition.pResource = target;
-        barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        barrier.Transition.Subresource = slice;
         barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
         barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         list->ResourceBarrier(1, &barrier);
@@ -426,24 +401,43 @@ struct WarpScene
         stagingKeepAlive.push_back(upload);
     }
 
-    void Initialize()
+    void Initialize(bool useRtx)
     {
-        ComPtr<ID3D12Debug> debug;
-        if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(debug.GetAddressOf()))))
-            debug->EnableDebugLayer();
+        ComPtr<ID3D12Debug1> debug;
+        Require(D3D12GetDebugInterface(IID_PPV_ARGS(debug.GetAddressOf())), "D3D12 debug layer is required");
+        debug->EnableDebugLayer();
+        if (useRtx)
+            debug->SetEnableGPUBasedValidation(TRUE);
 
         ComPtr<IDXGIFactory4> factory;
         Require(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf())), "CreateDXGIFactory1");
         ComPtr<IDXGIAdapter1> adapter;
-        Require(factory->EnumWarpAdapter(IID_PPV_ARGS(adapter.GetAddressOf())), "EnumWarpAdapter");
-        Require(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(device.GetAddressOf())),
-                "D3D12CreateDevice(WARP)");
-
-        if (SUCCEEDED(device.As(&infoQueue)))
+        if (useRtx)
         {
-            infoQueue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_CORRUPTION, FALSE);
-            infoQueue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_ERROR, FALSE);
+            ComPtr<IDXGIAdapter1> candidate;
+            for (UINT index = 0; SUCCEEDED(factory->EnumAdapters1(index,
+                candidate.ReleaseAndGetAddressOf())); ++index)
+            {
+                DXGI_ADAPTER_DESC1 desc{};
+                if (SUCCEEDED(candidate->GetDesc1(&desc)) && desc.VendorId == 0x10deu &&
+                    !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
+                {
+                    adapter = candidate;
+                    break;
+                }
+            }
+            Check(adapter != nullptr, "NVIDIA hardware adapter not found");
         }
+        else
+            Require(factory->EnumWarpAdapter(IID_PPV_ARGS(adapter.GetAddressOf())), "EnumWarpAdapter");
+        DXGI_ADAPTER_DESC1 desc{};
+        Require(adapter->GetDesc1(&desc), "Adapter description");
+        std::printf("adapter=%ls DebugLayer=1 GBV=%d\n", desc.Description, useRtx);
+        Require(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(device.GetAddressOf())),
+                "D3D12CreateDevice");
+        Require(device.As(&infoQueue), "D3D12 info queue is required");
+        infoQueue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_CORRUPTION, FALSE);
+        infoQueue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_ERROR, FALSE);
 
         D3D12_COMMAND_QUEUE_DESC qDesc{};
         qDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
@@ -464,7 +458,7 @@ struct WarpScene
         srvRange.BaseShaderRegister = 0;
         srvRange.OffsetInDescriptorsFromTableStart = 0;
 
-        D3D12_ROOT_PARAMETER params[7]{};
+        D3D12_ROOT_PARAMETER params[gamewater12::SceneEnvironmentConstants + 1]{};
         params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
         params[0].Descriptor.ShaderRegister = 0;
         params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
@@ -486,6 +480,16 @@ struct WarpScene
             params[3 + i].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
         }
 
+        // Слоты вне минимального стенда остаются отдельными vertex-константами.
+        // Так код привязки читает те же root slots, что и в production.
+        for (UINT slot = 7; slot < gamewater12::SceneEnvironmentTable; ++slot)
+        {
+            params[slot].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+            params[slot].Constants = {slot - 6, 0, 1};
+            params[slot].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+        }
+        std::array<D3D12_DESCRIPTOR_RANGE, 2> environmentRanges{};
+        gamewater12::DescribeEnvironmentRoot(params, environmentRanges);
         D3D12_STATIC_SAMPLER_DESC samplers[4]{};
         // s0: BaseSampler (wrap linear)
         samplers[0].Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
@@ -521,7 +525,7 @@ struct WarpScene
         samplers[3].ShaderRegister = 3;
 
         D3D12_ROOT_SIGNATURE_DESC rootDesc{};
-        rootDesc.NumParameters = 7;
+        rootDesc.NumParameters = static_cast<UINT>(std::size(params));
         rootDesc.pParameters = params;
         rootDesc.NumStaticSamplers = 4;
         rootDesc.pStaticSamplers = samplers;
@@ -539,7 +543,7 @@ struct WarpScene
         Require(device->CreateDescriptorHeap(&rtvHeapDesc, IID_PPV_ARGS(rtvHeap.GetAddressOf())), "CreateRtvHeap");
 
         D3D12_DESCRIPTOR_HEAP_DESC srvHeapDesc{};
-        srvHeapDesc.NumDescriptors = 7;
+        srvHeapDesc.NumDescriptors = 11;
         srvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
         srvHeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
         Require(device->CreateDescriptorHeap(&srvHeapDesc, IID_PPV_ARGS(srvHeap.GetAddressOf())), "CreateSrvHeap");
@@ -789,6 +793,21 @@ struct WarpScene
         UploadTexture2D(opaqueDepthTex.Get(), kWidth, kHeight, DXGI_FORMAT_R32_FLOAT,
                         opaqueDepthPixels.data(), kWidth * sizeof(float), staging);
 
+        // A/B имеют различные средние цвета. Третья карта кодирует ориентацию граней.
+        constexpr std::array<uint32_t, 6> directional{
+            0xff2020e0u, 0xff20e020u, 0xffe02020u, 0xff20c0d0u, 0xffc040a0u, 0xffd0c020u};
+        for (uint32_t cube = 0; cube < weatherCubes.size(); ++cube)
+        {
+            weatherCubes[cube] = CreateTexture2D(4, 4, 6, DXGI_FORMAT_R8G8B8A8_UNORM);
+            for (uint32_t face = 0; face < directional.size(); ++face)
+            {
+                std::array<uint32_t, 16> pixels;
+                pixels.fill(cube == 0 ? 0xffbf9e66u : cube == 1 ? 0xffd9b299u : directional[face]);
+                UploadTexture2D(weatherCubes[cube].Get(), 4, 4, DXGI_FORMAT_R8G8B8A8_UNORM,
+                    pixels.data(), 16, staging, face);
+            }
+        }
+
         Require(list->Close(), "Close upload list");
         ID3D12CommandList* lists[] = {list.Get()};
         queue->ExecuteCommandLists(1, lists);
@@ -826,6 +845,14 @@ struct WarpScene
         createSrv(4, opaqueColorTex.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);
         createSrv(5, opaqueDepthTex.Get(), DXGI_FORMAT_R32_FLOAT);
         createSrv(6, sunShadowTex.Get(), DXGI_FORMAT_R32_FLOAT, true);
+        D3D12_SHADER_RESOURCE_VIEW_DESC cubeSrv{};
+        cubeSrv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        cubeSrv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+        cubeSrv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        cubeSrv.TextureCube.MipLevels = 1;
+        for (uint32_t cube = 0; cube < weatherCubes.size(); ++cube)
+            device->CreateShaderResourceView(weatherCubes[cube].Get(), &cubeSrv, {cpu.ptr + SIZE_T(7 + cube) * inc});
+        device->CreateShaderResourceView(nullptr, &cubeSrv, {cpu.ptr + SIZE_T(10) * inc});
     }
 
     ComPtr<ID3D12PipelineState> CreateWaterPso(ID3DBlob& vs, ID3DBlob& ps)
@@ -854,7 +881,8 @@ struct WarpScene
         return out;
     }
 
-    std::vector<uint8_t> RenderAndReadback(ID3D12PipelineState* pso, uint32_t viewMode, uint32_t textureMode = 128u)
+    std::vector<uint8_t> RenderAndReadback(ID3D12PipelineState* pso, uint32_t viewMode, uint32_t textureMode = 128u,
+        std::array<uint32_t, 2> cubes = {7, 8}, float weight = 0.5f, float rotation = 0.0f)
     {
         TestMaterialConstants mat{textureMode, 0u, viewMode, 0.5f};
         void* mappedMat = nullptr;
@@ -883,6 +911,9 @@ struct WarpScene
         list->SetGraphicsRootDescriptorTable(2, srvHeap->GetGPUDescriptorHandleForHeapStart());
         for (UINT i = 3; i <= 6; ++i)
             list->SetGraphicsRootShaderResourceView(i, frameCb->GetGPUVirtualAddress());
+        gamewater12::BindEnvironment(*list.Get(), *srvHeap.Get(),
+            device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV),
+            cubes, rotation, weight, 10);
 
         list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         list->IASetVertexBuffers(0, 1, &vbView);
@@ -1003,12 +1034,36 @@ RegionStats MeasureRegion(const std::vector<uint8_t>& rgba, uint32_t x0, uint32_
     return s;
 }
 
+void WriteEnvironmentCrop(const char* name, const std::vector<uint8_t>& image)
+{
+    std::ofstream output(name, std::ios::binary);
+    for (uint32_t y = 125; y < 200; ++y)
+        output.write(reinterpret_cast<const char*>(image.data() + (y * kWidth + 100) * 4), 60 * 4);
+    Check(bool(output), "cannot write water readback crop");
+}
+
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
     try
     {
+        std::setvbuf(stdout, nullptr, _IONBF, 0);
+        bool useRtx = false;
+        bool environmentOnly = false;
+        bool readbacks = false;
+        for (int index = 1; index < argc; ++index)
+        {
+            const std::string_view argument = argv[index];
+            if (argument == "--rtx")
+                useRtx = true;
+            else if (argument == "--environment-only")
+                environmentOnly = true;
+            else if (argument == "--readbacks")
+                readbacks = true;
+            else
+                throw std::runtime_error("unknown water fixture argument");
+        }
         Check(gamewater12::kViewModeWaterNormals == 11u &&
               gamewater12::kViewModeWaterReflection == 12u &&
               gamewater12::kViewModeWaterShadowVisibility == 45u &&
@@ -1054,8 +1109,83 @@ PSInput vsMain(float3 position : POSITION, float3 normal : NORMAL, float2 uv : T
         InspectWaterReflection(*ps51.Get(), "ps_5_1");
 
         WarpScene scene;
-        scene.Initialize();
+        scene.Initialize(useRtx);
         auto pso = scene.CreateWaterPso(*vsBlob.Get(), *ps50.Get());
+
+        const uint32_t environmentView = gamewater12::kViewModeWaterEnvFallback;
+        const auto environmentA = scene.RenderAndReadback(pso.Get(), environmentView, 128u, {7, 8}, 0.0f);
+        const auto environmentB = scene.RenderAndReadback(pso.Get(), environmentView, 128u, {7, 8}, 1.0f);
+        const auto environmentMix = scene.RenderAndReadback(pso.Get(), environmentView, 128u, {7, 8}, 0.5f);
+        const auto onlyA = scene.RenderAndReadback(pso.Get(), environmentView, 128u, {7, 0}, 1.0f);
+        const auto onlyB = scene.RenderAndReadback(pso.Get(), environmentView, 128u, {0, 8}, 0.0f);
+        const auto noEnvironment = scene.RenderAndReadback(pso.Get(), environmentView, 128u, {0, 0}, 0.5f);
+        const auto directionalA = scene.RenderAndReadback(pso.Get(), environmentView, 128u, {9, 0}, 0.0f);
+        const auto directionalB = scene.RenderAndReadback(pso.Get(), environmentView, 128u, {9, 0}, 0.0f, XM_PIDIV2);
+        const auto endpointA = MeasureRegion(environmentA, 100, 160, 125, 200);
+        const auto endpointB = MeasureRegion(environmentB, 100, 160, 125, 200);
+        const auto mean = MeasureRegion(environmentMix, 100, 160, 125, 200);
+        const auto missing = MeasureRegion(noEnvironment, 100, 160, 125, 200);
+        size_t rotatedPixels = 0;
+        for (uint32_t y = 125; y < 200; ++y)
+            for (uint32_t x = 100; x < 160; ++x)
+            {
+                const size_t offset = (y * kWidth + x) * 4;
+                if (std::abs(int(directionalA[offset]) - int(directionalB[offset])) > 8 ||
+                    std::abs(int(directionalA[offset + 1]) - int(directionalB[offset + 1])) > 8 ||
+                    std::abs(int(directionalA[offset + 2]) - int(directionalB[offset + 2])) > 8)
+                    ++rotatedPixels;
+            }
+        std::printf("Water cubemap endpoints: R_A=%.4f R_B=%.4f R_blend=%.4f absent_luma=%.4f rotated_pixels=%zu\n",
+            endpointA.avgR, endpointB.avgR, mean.avgR, missing.avgLuma, rotatedPixels);
+        Check(endpointB.avgR - endpointA.avgR > 0.15 && std::abs(mean.avgR -
+            (endpointA.avgR + endpointB.avgR) * 0.5) < 0.01, "water environment must blend resolved A/B");
+        Check(environmentA == onlyA && environmentB == onlyB && missing.avgLuma < 0.001,
+            "single or unavailable weather cubemap binding");
+        Check(rotatedPixels > 20, "weather yaw must change directional cube face readback");
+
+        const auto uploadFrameConstants = [&]
+        {
+            void* mappedFrame = nullptr;
+            Require(scene.frameCb->Map(0, nullptr, &mappedFrame), "Map water frame CB");
+            std::memcpy(mappedFrame, &scene.frameData, sizeof(scene.frameData));
+            scene.frameCb->Unmap(0, nullptr);
+        };
+        scene.frameData.fogInverseRange = 0.045f;
+        uploadFrameConstants();
+        const auto fogOnce = scene.RenderAndReadback(pso.Get(), 0u, 128u | 256u, {0, 0});
+        std::string doubleFogSource = psSource;
+        ReplaceOnce(doubleFogSource,
+            "const float3 composite = transmitted * transmittedWeight +\n"
+            "        lerp(FogColor.rgb * (1.0f - transmittedWeight), waterSurface, visibility);",
+            "const float3 composite = lerp(FogColor.rgb, transmitted * transmittedWeight + waterSurface, visibility);");
+        auto doubleFogBlob = CompileShader(doubleFogSource, "waterMain", "ps_5_0");
+        auto doubleFogPso = scene.CreateWaterPso(*vsBlob.Get(), *doubleFogBlob.Get());
+        const auto fogTwice = scene.RenderAndReadback(doubleFogPso.Get(), 0u, 128u | 256u, {0, 0});
+        const auto correctedFog = MeasureRegion(fogOnce, 100, 160, 125, 200);
+        const auto repeatedFog = MeasureRegion(fogTwice, 100, 160, 125, 200);
+        std::printf("Water transmitted fog: corrected_luma=%.4f duplicate_luma=%.4f\n",
+            correctedFog.avgLuma, repeatedFog.avgLuma);
+        Check(correctedFog.avgLuma > repeatedFog.avgLuma + 0.01, "duplicate fog mutation must darken refraction");
+        scene.frameData.fogInverseRange = 0.0f;
+        uploadFrameConstants();
+
+        if (readbacks)
+        {
+            WriteEnvironmentCrop("weather-a.rgba", environmentA);
+            WriteEnvironmentCrop("weather-b.rgba", environmentB);
+            WriteEnvironmentCrop("weather-blend.rgba", environmentMix);
+            WriteEnvironmentCrop("weather-missing.rgba", noEnvironment);
+            WriteEnvironmentCrop("weather-direction.rgba", directionalA);
+            WriteEnvironmentCrop("weather-yaw.rgba", directionalB);
+            WriteEnvironmentCrop("fog-transmitted.rgba", fogOnce);
+            WriteEnvironmentCrop("fog-duplicate-negative.rgba", fogTwice);
+        }
+        scene.AssertNoDebugErrors();
+        if (environmentOnly)
+        {
+            std::puts("PASS: water cubemap ABI, direction, weather A/B, missing resources and transmitted fog.");
+            return 0;
+        }
 
         // Область воды на экране: y in [125, 225], x in [45, 105] (тень) и x in [150, 210] (солнце).
         // 1. Проверка ViewMode 11 (WaterNormals): убеждаемся, что волны в WaterNormal действительно резкие.
@@ -1143,12 +1273,7 @@ PSInput vsMain(float3 position : POSITION, float3 normal : NORMAL, float2 uv : T
         // 6. Негативная мутация: подмена groundNormal/planeNormal на волновую normal при вызове SunVisibility
         // с непрерывной фильтрацией ContinuousSunFilter (subtexel5): на сильных волнах градиент искажает тень.
         scene.frameData.sunFilter = 10; // subtexel5 (ContinuousSunFilter)
-        {
-            void* mappedFrame = nullptr;
-            Require(scene.frameCb->Map(0, nullptr, &mappedFrame), "Map frameCb for mutation");
-            std::memcpy(mappedFrame, &scene.frameData, sizeof(scene.frameData));
-            scene.frameCb->Unmap(0, nullptr);
-        }
+        uploadFrameConstants();
         std::string mutatedPs = psSource;
         ReplaceOnce(mutatedPs,
                     "saturate(dot(groundNormal, -SunDirection.xyz))",
