@@ -30,6 +30,9 @@ constexpr uint32_t kDdsdWidth = 0x4;
 constexpr uint32_t kDdsdPixelFormat = 0x1000;
 constexpr uint32_t kDdsdMipMapCount = 0x20000;
 constexpr uint32_t kDdsdPitch = 0x8;
+constexpr uint32_t kDdsdLinearSize = 0x80000;
+constexpr uint32_t kDdpfAlphaPixels = 0x1;
+constexpr uint32_t kDdpfRgb = 0x40;
 constexpr uint32_t kDdpfAlpha = 0x2;
 constexpr uint32_t kDdpfFourCC = 0x4;
 constexpr uint32_t kDdscapsTexture = 0x1000;
@@ -310,7 +313,7 @@ bool ComputeTextureMipLayout(DXGI_FORMAT format, uint32_t width,
         pitch = (static_cast<uint64_t>(width) + 3ull) / 4ull * blockBytes;
         rowCount = (static_cast<uint64_t>(height) + 3ull) / 4ull;
     }
-    else if (format == DXGI_FORMAT_R8G8B8A8_UNORM)
+    else if (format == DXGI_FORMAT_R8G8B8A8_UNORM || format == DXGI_FORMAT_B8G8R8A8_UNORM)
     {
         pitch = static_cast<uint64_t>(width) * 4ull;
         rowCount = height;
@@ -324,8 +327,10 @@ bool ComputeTextureMipLayout(DXGI_FORMAT format, uint32_t width,
     {
         return false;
     }
+    if (pitch > UINT32_MAX || rowCount > UINT32_MAX)
+        return false;
     const uint64_t size = pitch * rowCount;
-    if (pitch > UINT32_MAX || rowCount > UINT32_MAX || size > UINT32_MAX)
+    if (size > UINT32_MAX)
         return false;
     rowPitch = static_cast<uint32_t>(pitch);
     rows = static_cast<uint32_t>(rowCount);
@@ -364,7 +369,8 @@ bool ValidateXrayTextureSource(const XrayTextureData12& texture,
         texture.format != DXGI_FORMAT_BC5_UNORM &&
         texture.format != DXGI_FORMAT_BC7_UNORM &&
         texture.format != DXGI_FORMAT_A8_UNORM &&
-        texture.format != DXGI_FORMAT_R8G8B8A8_UNORM)
+        texture.format != DXGI_FORMAT_R8G8B8A8_UNORM &&
+        texture.format != DXGI_FORMAT_B8G8R8A8_UNORM)
         return Fail(reason, "unsupported DDS texture format");
 
     uint32_t mipWidth = texture.width;
@@ -515,8 +521,17 @@ bool DecodeXrayDds12(std::span<const uint8_t> file,
             return Fail(reason, "DDS alpha-only layout is unsupported");
         format = DXGI_FORMAT_A8_UNORM;
     }
+    else if (pixelFlags == (kDdpfRgb | kDdpfAlphaPixels))
+    {
+        // Legacy A8R8G8B8: на диске каждый texel имеет порядок B, G, R, A.
+        if (ReadU32(fourcc) != 0 || ReadU32(file.data() + 88) != 32 ||
+            ReadU32(file.data() + 92) != 0x00ff0000 || ReadU32(file.data() + 96) != 0x0000ff00 ||
+            ReadU32(file.data() + 100) != 0x000000ff || ReadU32(file.data() + 104) != 0xff000000)
+            return Fail(reason, "DDS legacy BGRA channel masks are unsupported");
+        format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    }
     else if ((pixelFlags & kDdpfFourCC) == 0)
-        return Fail(reason, "DDS pixel format is neither FOURCC nor A8");
+        return Fail(reason, "DDS pixel format is neither FOURCC, A8 nor legacy BGRA");
     else if (std::memcmp(fourcc, "DXT1", 4) == 0)
         format = DXGI_FORMAT_BC1_UNORM;
     else if (std::memcmp(fourcc, "DXT3", 4) == 0)
@@ -568,6 +583,20 @@ bool DecodeXrayDds12(std::span<const uint8_t> file,
         mipCount > MaximumMipCount(width, height))
         return Fail(reason, "invalid DDS dimensions/mips");
 
+    if (format == DXGI_FORMAT_B8G8R8A8_UNORM)
+    {
+        uint32_t rowPitch = 0, rows = 0, topSize = 0;
+        if (!ComputeTextureMipLayout(format, width, height, rowPitch, rows, topSize))
+            return Fail(reason, "DDS legacy BGRA geometry overflow");
+        const auto sizeOrPitch = ReadU32(file.data() + 20);
+        const auto layoutFlags = flags & (kDdsdPitch | kDdsdLinearSize);
+        // Старые экспортёры OGSR указывают размер верхнего mip вместо pitch.
+        if ((layoutFlags == kDdsdPitch && sizeOrPitch != rowPitch) ||
+            (layoutFlags == kDdsdLinearSize && sizeOrPitch != topSize) ||
+            layoutFlags == (kDdsdPitch | kDdsdLinearSize))
+            return Fail(reason, "DDS legacy BGRA pitch/linear size does not match tight rows");
+    }
+
     texture.width = width;
     texture.height = height;
     texture.mipCount = mipCount;
@@ -604,6 +633,8 @@ bool DecodeXrayDds12(std::span<const uint8_t> file,
     }
     if (offset > payloadBytes || offset > UINT32_MAX)
         return Fail(reason, "DDS mip data exceeds file");
+    if (format == DXGI_FORMAT_B8G8R8A8_UNORM && offset != payloadBytes)
+        return Fail(reason, "DDS legacy BGRA payload does not match tight mip layout");
     texture.data.assign(file.begin() + static_cast<ptrdiff_t>(headerBytes),
                         file.begin() + static_cast<ptrdiff_t>(headerBytes + offset));
     return ValidateXrayTextureSource(texture, reason);

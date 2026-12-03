@@ -51,6 +51,10 @@ inline bool Layout(ID3D12Device& device, const XrayTextureData12& dds, UploadLay
         plan.image.Format = DXGI_FORMAT_R8G8B8A8_TYPELESS;
         plan.srgb = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
         break;
+    case DXGI_FORMAT_B8G8R8A8_UNORM:
+        plan.image.Format = DXGI_FORMAT_B8G8R8A8_TYPELESS;
+        plan.srgb = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+        break;
     default: return false;
     }
     out = std::move(plan);
