@@ -1135,7 +1135,9 @@ T* CLocatorAPI::r_open_impl(LPCSTR path, LPCSTR _fname)
         if (is_file_exists(_fname))
         {
             T* R = nullptr;
-            file_from_cache(R, fname, *desc);
+            // Файл из рабочей папки может ещё отсутствовать в индексе VFS.
+            const file looseFile{.name = fname, .vfs = VFS_STANDARD_FILE};
+            file_from_cache(R, fname, looseFile);
             return (R);
         }
 

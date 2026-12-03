@@ -493,7 +493,9 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
                         const auto& part = parts[source.childOrdinal];
                         // У прохода может пока отсутствовать зарегистрированная native-геометрия.
                         const auto mesh = part.requiredBones <= bones ? part.mesh : kInvalidMesh;
-                        m_hudEmissive.parts.push_back({mesh, std::move(source)});
+                        source.normal.texture = CanonicalBaseTextureName(source.normal.texture);
+                        source.special.texture = CanonicalBaseTextureName(source.special.texture);
+                        m_hudEmissive.parts.push_back({mesh, std::move(source), entry.id, entry.generation, entry.visual});
                         ++entry.hudEmissivePartCount;
                     }
                 }

@@ -151,5 +151,18 @@ inline const char* GameDx12Bridge_NativeStartupCommand(const char* commandLine) 
 
 inline bool GameDx12Bridge_NativeRequested(const char* commandLine) noexcept
 {
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+    if (!GameDx12Bridge_HasExactCommandLineFlag(commandLine, "-dx12_native_game") ||
+        GameDx12Bridge_HasExactCommandLineFlag(commandLine, "-dx12_game_bridge"))
+        return false;
+
+    // Без автозагрузки Native показывает меню, пока пользователь сам не откроет уровень.
+    if (!GameDx12Bridge_HasExactCommandLineFlag(commandLine, "-start"))
+        return !GameDx12Bridge_HasExactCommandLineFlag(commandLine, "-load");
+
     return GameDx12Bridge_NativeStartupCommand(commandLine) != nullptr;
+#else
+    (void)commandLine;
+    return false;
+#endif
 }

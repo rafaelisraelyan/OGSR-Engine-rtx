@@ -35,6 +35,9 @@ struct EmissivePart
     // Только геометрия. Selected textures берутся из source.
     uint32_t mesh = UINT32_MAX;
     EmissiveSource source;
+    uint16_t ownerId = 0;
+    uint64_t ownerGeneration = 0;
+    uint32_t ownerVisual = 0;
 };
 
 struct Detector3Inputs

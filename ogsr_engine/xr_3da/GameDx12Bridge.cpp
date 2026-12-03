@@ -327,7 +327,7 @@ bool RuntimeRequested()
             if (state.runtimeRequested)
                 Msg("ph_dx12_native: conflicting flags, using R4 diagnostic mode");
             else
-                Msg("ph_dx12_native: preview requires -start with a Jupiter save; using R4");
+                Msg("ph_dx12_native: invalid automatic startup; use -start server(...) or open the Native menu without autoload; using R4");
         }
     }
     return state.runtimeRequested;

@@ -34,6 +34,7 @@ struct SelflightPipelineKey
     bool counterClockwise = false;
     bool depthClip = true;
     bool contact = false;
+    bool coverage = false;
     bool operator==(const SelflightPipelineKey&) const = default;
 };
 
@@ -98,71 +99,31 @@ public:
     };
 
     void Configure(const D3D12_GRAPHICS_PIPELINE_STATE_DESC& blueprint, ID3DBlob& serialized,
-        ID3DBlob& vertex, ID3DBlob& pixel, ID3DBlob* contact = nullptr)
+        ID3DBlob& vertex, ID3DBlob& pixel, ID3DBlob* contact = nullptr, ID3DBlob* coverage = nullptr)
     {
         m_blueprint = blueprint;
         m_serialized = &serialized;
         m_vertex = &vertex;
         m_pixel = &pixel;
         m_contact = contact;
+        m_coverage = coverage;
+        m_rejected.clear();
     }
 
     Binding Find(ID3D12Device& device, const SelflightPipelineKey& key)
     {
-        if (!m_serialized || !m_vertex || !m_pixel || (key.contact && !m_contact))
-            return {};
-        const auto found = std::find_if(m_entries.begin(), m_entries.end(),
-            [&](const Entry& entry) { return entry.key == key; });
-        if (found != m_entries.end())
-            return {found->root.Get(), found->pipeline.Get()};
-
-        auto& entry = m_entries.emplace_back();
-        entry.key = key;
-        Microsoft::WRL::ComPtr<ID3D12RootSignatureDeserializer> deserializer;
-        if (FAILED(D3D12CreateRootSignatureDeserializer(m_serialized->GetBufferPointer(),
-            m_serialized->GetBufferSize(), IID_PPV_ARGS(deserializer.GetAddressOf()))))
-            return {};
-        auto desc = *deserializer->GetRootSignatureDesc();
-        std::vector<D3D12_STATIC_SAMPLER_DESC> samplers(desc.pStaticSamplers,
-            desc.pStaticSamplers + desc.NumStaticSamplers);
-        const auto base = std::find_if(samplers.begin(), samplers.end(),
-            [](const auto& sampler) { return sampler.ShaderRegister == 0 && sampler.RegisterSpace == 0; });
-        if (base == samplers.end())
-            return {};
-        *base = key.sampler.Static();
-        desc.pStaticSamplers = samplers.data();
-
-        Blob signature;
-        if (FAILED(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1,
-                signature.GetAddressOf(), nullptr)) ||
-            FAILED(device.CreateRootSignature(0, signature->GetBufferPointer(), signature->GetBufferSize(),
-                IID_PPV_ARGS(entry.root.GetAddressOf()))))
-            return {};
-
-        auto pso = m_blueprint;
-        auto* ps = (key.contact ? m_contact : m_pixel).Get();
-        pso.pRootSignature = entry.root.Get();
-        pso.VS = {m_vertex->GetBufferPointer(), m_vertex->GetBufferSize()};
-        pso.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
-        pso.RasterizerState.CullMode = key.cull;
-        pso.RasterizerState.FrontCounterClockwise = key.counterClockwise;
-        pso.RasterizerState.DepthClipEnable = key.depthClip;
-        pso.DepthStencilState.DepthFunc = key.depth;
-        if (FAILED(device.CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(entry.pipeline.GetAddressOf()))))
-        {
-            entry.root.Reset();
-            return {};
-        }
-        return {entry.root.Get(), entry.pipeline.Get()};
+        return Find(device, key, [](CreateStage, auto&& create) { return create(); });
     }
 
     void Reset() noexcept
     {
         m_entries.clear();
+        m_rejected.clear();
         m_serialized.Reset();
         m_vertex.Reset();
         m_pixel.Reset();
         m_contact.Reset();
+        m_coverage.Reset();
         m_blueprint = {};
     }
 
@@ -177,14 +138,99 @@ public:
     }
 
 private:
+    friend struct SelflightPipelineCacheTestAccess;
+
+    enum class CreateStage { Deserialize, Serialize, Root, Pipeline };
+
     struct Entry
     {
         SelflightPipelineKey key;
         Root root;
         Pso pipeline;
     };
+
+    template <class Create>
+    Binding Find(ID3D12Device& device, const SelflightPipelineKey& key, const Create& create)
+    {
+        auto* ps = (key.coverage ? m_coverage : key.contact ? m_contact : m_pixel).Get();
+        if (!m_serialized || !m_vertex || !ps || (key.contact && key.coverage))
+            return {};
+        const auto found = std::find_if(m_entries.begin(), m_entries.end(),
+            [&](const Entry& entry) { return entry.key == key; });
+        if (found != m_entries.end())
+            return {found->root.Get(), found->pipeline.Get()};
+        if (std::find(m_rejected.begin(), m_rejected.end(), key) != m_rejected.end())
+            return {};
+
+        const auto check = [&](HRESULT result)
+        {
+            // Состояние ключа и конфигурация неизменны. Остальные ошибки допускают повтор.
+            if (result == E_INVALIDARG || result == DXGI_ERROR_UNSUPPORTED)
+                m_rejected.push_back(key);
+            return SUCCEEDED(result);
+        };
+        Entry entry{key, {}, {}};
+        Microsoft::WRL::ComPtr<ID3D12RootSignatureDeserializer> deserializer;
+        if (!check(create(CreateStage::Deserialize, [&]
+        {
+            return D3D12CreateRootSignatureDeserializer(m_serialized->GetBufferPointer(),
+                m_serialized->GetBufferSize(), IID_PPV_ARGS(deserializer.GetAddressOf()));
+        })))
+            return {};
+        auto desc = *deserializer->GetRootSignatureDesc();
+        if (!desc.NumStaticSamplers)
+        {
+            m_rejected.push_back(key);
+            return {};
+        }
+        std::vector<D3D12_STATIC_SAMPLER_DESC> samplers(desc.pStaticSamplers,
+            desc.pStaticSamplers + desc.NumStaticSamplers);
+        const auto base = std::find_if(samplers.begin(), samplers.end(),
+            [](const auto& sampler) { return sampler.ShaderRegister == 0 && sampler.RegisterSpace == 0; });
+        if (base == samplers.end())
+        {
+            m_rejected.push_back(key);
+            return {};
+        }
+        *base = key.sampler.Static();
+        desc.pStaticSamplers = samplers.data();
+
+        Blob signature;
+        if (!check(create(CreateStage::Serialize, [&]
+        {
+            return D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, signature.GetAddressOf(), nullptr);
+        })) || !check(create(CreateStage::Root, [&]
+        {
+            return device.CreateRootSignature(0, signature->GetBufferPointer(), signature->GetBufferSize(),
+                IID_PPV_ARGS(entry.root.GetAddressOf()));
+        })))
+            return {};
+
+        auto pso = m_blueprint;
+        pso.pRootSignature = entry.root.Get();
+        pso.VS = {m_vertex->GetBufferPointer(), m_vertex->GetBufferSize()};
+        pso.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
+        pso.RasterizerState.CullMode = key.cull;
+        pso.RasterizerState.FrontCounterClockwise = key.counterClockwise;
+        pso.RasterizerState.DepthClipEnable = key.depthClip;
+        pso.DepthStencilState.DepthFunc = key.depth;
+        if (key.coverage)
+        {
+            pso.NumRenderTargets = 0;
+            pso.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
+        }
+        if (!check(create(CreateStage::Pipeline, [&]
+        {
+            return device.CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(entry.pipeline.GetAddressOf()));
+        })))
+            return {};
+        m_entries.push_back(std::move(entry));
+        return {m_entries.back().root.Get(), m_entries.back().pipeline.Get()};
+    }
+
     D3D12_GRAPHICS_PIPELINE_STATE_DESC m_blueprint{};
-    Blob m_serialized, m_vertex, m_pixel, m_contact;
+    Blob m_serialized, m_vertex, m_pixel, m_contact, m_coverage;
     std::vector<Entry> m_entries;
+    std::vector<SelflightPipelineKey> m_rejected;
 };
 }

@@ -2356,6 +2356,8 @@ struct StaticSceneQuarantine12
 StaticSceneQuarantine12 g_staticQuarantine;
 } // namespace
 
+#include "GameDx12HudRecord.inl"
+
 GameDx12StaticScene12::~GameDx12StaticScene12()
 {
     // Любой ещё удерживаемый объект может иметь неизвестное завершение.
@@ -2818,10 +2820,9 @@ bool GameDx12StaticScene12::CreatePipeline(ID3D12Device* device,
         !createDeferred("skeletal", m_deferredPipelines[2]) ||
         !createWater("water_skeletal", desc, m_waterPipelines[2].GetAddressOf()))
         return false;
-    ComPtr<ID3D10Blob> hudShaded;
+    ComPtr<ID3D10Blob> hudShaded, coverage;
     if (gamehud12::ContactShadowsEnabled())
     {
-        ComPtr<ID3D10Blob> coverage;
         if (!CompileShader(kScenePixelShader, "hudCoverageMain", "ps_5_0", coverage.GetAddressOf(), reason) ||
             !CompileShader(kScenePixelShader, "main", m_shadowPageSampling || m_solarProbePipeline ? "ps_5_1" : "ps_5_0",
                 hudShaded.GetAddressOf(), reason, m_shadowPageSampling, m_solarProbePipeline, true))
@@ -2837,7 +2838,7 @@ bool GameDx12StaticScene12::CreatePipeline(ID3D12Device* device,
             return false;
     }
     if (gamehud12::Enabled())
-        m_hudSelflight.Configure(desc, *signature.Get(), *auxVertex.Get(), *pixelShader.Get(), hudShaded.Get());
+        m_hudSelflight.Configure(desc, *signature.Get(), *auxVertex.Get(), *pixelShader.Get(), hudShaded.Get(), coverage.Get());
     desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
     return create("level_detail", desc, m_pipelineDetail.GetAddressOf());
 }
@@ -3501,6 +3502,7 @@ bool GameDx12StaticScene12::CreateTextures(
         if (gamehud12::Enabled() && dds.format != layout.srgb)
         {
             texture.hudRawDescriptor = HudSelflightRawFirst() + static_cast<uint32_t>(baseIndex + index);
+            texture.hudRawFormat = dds.format;
             auto raw = m_textureHeap->GetCPUDescriptorHandleForHeapStart();
             raw.ptr += static_cast<SIZE_T>(texture.hudRawDescriptor) * m_textureDescriptorSize;
             const auto view = gametexture12::Srv(dds.format, dds.mipCount);
@@ -4927,25 +4929,15 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         static_cast<uint64_t>(frameSlot) * kFrameConstantsSize;
     const auto transformOffset = frameSlot * kTransformSlotBytes;
     const auto transformSrv = validExtras ? m_frameTransforms->GetGPUVirtualAddress() + transformOffset : 0;
+    const SceneFrameRootBindings frameBindings{frameCb, transformSrv,
+        localLights.empty() ? frameCb : lightUpload.Address(),
+        localProjections.empty() ? frameCb : projectionUpload.Address(),
+        adaptiveBinding.shapes ? adaptiveBinding.shapes : frameCb,
+        stats.clusteredActive ? clusterGridUpload.Address() : frameCb,
+        stats.clusteredActive ? clusterIndexUpload.Address() : frameCb};
     const auto bindFrame = [&](ID3D12GraphicsCommandList* target, ID3D12RootSignature* root = nullptr)
     {
-        target->SetGraphicsRootSignature(root ? root : m_rootSignature.Get());
-        target->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        ID3D12DescriptorHeap* heaps[] = {textureHeap};
-        target->SetDescriptorHeaps(1, heaps);
-        target->SetGraphicsRootConstantBufferView(0, frameCb);
-        target->SetGraphicsRootShaderResourceView(kLocalLightBufferRoot, localLights.empty() ? frameCb : lightUpload.Address());
-        target->SetGraphicsRootShaderResourceView(kLocalProjectionBufferRoot,
-            localProjections.empty() ? frameCb : projectionUpload.Address());
-        if (m_shadowPageSampling)
-            target->SetGraphicsRootShaderResourceView(kLocalPageShapesRoot,
-                adaptiveBinding.shapes ? adaptiveBinding.shapes : frameCb);
-        target->SetGraphicsRootShaderResourceView(kClusterGridRoot,
-            stats.clusteredActive ? clusterGridUpload.Address() : frameCb);
-        target->SetGraphicsRootShaderResourceView(kClusterIndicesRoot,
-            stats.clusteredActive ? clusterIndexUpload.Address() : frameCb);
-        if (validExtras)
-            target->SetGraphicsRootShaderResourceView(4, transformSrv);
+        BindSceneFrameRoot(*target, *(root ? root : m_rootSignature.Get()), frameBindings);
     };
     uint8_t* transformDestination = nullptr;
     if (validExtras)
@@ -6363,40 +6355,12 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             contactReady = FiniteMatrix(hudConstants.inverseViewProjection);
         }
         std::memcpy(frameDestination + kHudConstantsOffset, &hudConstants, sizeof(hudConstants));
-        restoreSceneColor();
-        list->SetGraphicsRootConstantBufferView(0, frameCb + kHudConstantsOffset);
+        HudDrawBindings hudBindings{frameBindings, probeAddress, shadowSrv,
+            adaptiveBinding.pageCount ? adaptiveBinding.table : localShadowSrv, nullWaterSrv,
+            nullTerrainSrv, limitMaterialView ? 0u : viewMode, threshold, !alphaTestDisabled};
+        hudBindings.frame.frame += kHudConstantsOffset;
         uint32_t unresolved = 0;
-        const auto recordHudParts = [&](ID3D12PipelineState* pipeline, bool prepass)
-        {
-            for (const auto& object : extras.hudObjects)
-            {
-                const auto parts = objectGeometry.Parts(object);
-                if (!parts)
-                {
-                    if (!prepass)
-                        ++unresolved;
-                    continue;
-                }
-                for (const auto handle : *parts)
-                {
-                    const auto* mesh = objectGeometry.Resolve(handle, object);
-                    if (!mesh || (mesh->surface != SurfaceMode::Opaque && !IsCutout(mesh->surface)))
-                    {
-                        if (!prepass)
-                            ++unresolved;
-                        continue;
-                    }
-                    bindPipeline(mesh->surface, 2, pipeline, mesh->transparency);
-                    submitAuxGeometry(*mesh, object.id, mesh->surface, object.poseOffset, 1, false,
-                        object.skyHemi, object.hemiCube, object.hemiValidity, object.skinned);
-                    if (!prepass)
-                    {
-                        CountSurfaceDraw(auxStats.surfaces, mesh->surface);
-                        ++auxStats.hudDraws;
-                    }
-                }
-            }
-        };
+        const auto deviceFrame = static_cast<uint32_t>(lighting.frame);
         if (contactReady)
         {
             static_assert(gamehud12::kContactDepthTableSize == kWaterSrvCount);
@@ -6406,7 +6370,12 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             contactReady = coverage != nullptr;
             if (coverage)
             {
-                recordHudParts(m_hudContactPrepass.Get(), true);
+                if (FAILED(RecordHudParts(recording, extras, hudEmissive, deviceFrame,
+                    hudBindings, true, false, auxStats, unresolved)))
+                {
+                    recording.EndHudDepth();
+                    return Fail(reason, "HUD coverage geometry recording failed");
+                }
                 recording.SampleHudContactDepth(true);
                 // NativeFrame проверил fence текущего слота перед записью.
                 auto cpu = textureHeap->GetCPUDescriptorHandleForHeapStart();
@@ -6422,16 +6391,20 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                         i == gamehud12::kContactDepthTableOffset ? coverage : nullptr, &srv, cpu);
                     cpu.ptr += m_textureDescriptorSize;
                 }
-                auto gpu = heapGpu;
-                gpu.ptr += static_cast<UINT64>(first) * m_textureDescriptorSize;
-                list->SetGraphicsRootDescriptorTable(7, gpu);
+                hudBindings.water = {heapGpu.ptr + static_cast<UINT64>(first) * m_textureDescriptorSize};
             }
         }
-        recordHudParts(contactReady ? m_hudContactShaded.Get() : m_pipelineSkeletal.Get(), false);
+        const auto hudDraw = RecordHudParts(recording, extras, hudEmissive, deviceFrame,
+            hudBindings, false, contactReady, auxStats, unresolved);
         if (contactReady)
         {
             list->SetGraphicsRootDescriptorTable(7, nullWaterSrv);
             recording.SampleHudContactDepth(false);
+        }
+        if (FAILED(hudDraw))
+        {
+            recording.EndHudDepth();
+            return Fail(reason, "HUD color geometry recording failed");
         }
         if (!recordHudMuzzle())
         {
@@ -6450,8 +6423,9 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         list->RSSetScissorRects(1, &sceneScissor);
         list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         if (lighting.frame % 120 == 0)
-            Msg("ph_dx12_hud: recorded_parts=%u unresolved_parts=%u contact=%d item_ui_hr=0x%08X",
-                auxStats.hudDraws, unresolved, contactReady ? 1 : 0, static_cast<unsigned>(itemUi));
+            Msg("ph_dx12_hud: recorded_parts=%u unresolved_parts=%u selflight=%u selflight_rejected=%u contact=%d item_ui_hr=0x%08X",
+                auxStats.hudDraws, unresolved, auxStats.hudSelflightDraws, auxStats.hudSelflightRejected,
+                contactReady ? 1 : 0, static_cast<unsigned>(itemUi));
         if (FAILED(itemUi))
             return Fail(reason, "active item UI recording failed");
     }

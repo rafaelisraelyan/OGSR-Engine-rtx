@@ -201,6 +201,8 @@ public:
         uint32_t animatedSubmitted = 0;
         uint32_t animatedDraws = 0;
         uint32_t hudDraws = 0;
+        uint32_t hudSelflightDraws = 0;
+        uint32_t hudSelflightRejected = 0;
         uint32_t tracedDraws = 0;
         uint32_t detailVisible = 0;
         uint32_t detailSubmitted = 0;
@@ -312,6 +314,24 @@ private:
     friend struct GameDx12ProductionPsoProbe;
     static constexpr uint32_t kSolarProbeBufferRoot = 18;
     static constexpr uint32_t kSolarProbePixelRoot = 19;
+    struct SceneFrameRootBindings
+    {
+        D3D12_GPU_VIRTUAL_ADDRESS frame, transforms, lights, projections, pageShapes, clusterGrid, clusterIndices;
+    };
+    struct HudDrawBindings
+    {
+        SceneFrameRootBindings frame;
+        D3D12_GPU_VIRTUAL_ADDRESS solarProbe;
+        D3D12_GPU_DESCRIPTOR_HANDLE shadows, localShadows, water, terrain;
+        uint32_t materialView;
+        float alphaThreshold;
+        bool clipAlpha;
+    };
+    void BindSceneFrameRoot(ID3D12GraphicsCommandList& list, ID3D12RootSignature& root,
+        const SceneFrameRootBindings& bindings) const noexcept;
+    HRESULT RecordHudParts(const GameDx12NativeFrame12::Recording& recording, const gameaux12::Frame& extras,
+        const gamehud12::EmissiveFrame* emissive, uint32_t deviceFrame, const HudDrawBindings& bindings,
+        bool prepass, bool contact, AuxStats& stats, uint32_t& unresolved);
     struct DrawSource12
     {
         uint32_t visualId = 0;

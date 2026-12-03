@@ -4,11 +4,27 @@
 #include <d3dcompiler.h>
 #include <dxgi1_6.h>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <optional>
 #include <stdexcept>
+
+namespace gamehud12 {
+struct SelflightPipelineCacheTestAccess
+{
+    using Stage = SelflightPipelineCache::CreateStage;
+
+    template <class Create>
+    static auto Find(SelflightPipelineCache& cache, ID3D12Device& device, const SelflightPipelineKey& key,
+        const Create& create)
+    {
+        return cache.Find(device, key, create);
+    }
+};
+}
 
 namespace {
 using Microsoft::WRL::ComPtr;
@@ -100,6 +116,126 @@ int Encode(double linear)
     const auto result = linear <= 0.0031308 ? 12.92 * linear : 1.055 * std::pow(linear, 1.0 / 2.4) - 0.055;
     return static_cast<int>(std::lround(255 * result));
 }
+
+class LifetimeMarker final : public IUnknown
+{
+public:
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** object) override
+    {
+        if (!object)
+            return E_POINTER;
+        if (id == __uuidof(IUnknown))
+        {
+            *object = static_cast<IUnknown*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *object = nullptr;
+        return E_NOINTERFACE;
+    }
+
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+    ULONG STDMETHODCALLTYPE Release() override { return --refs; }
+
+    std::atomic<ULONG> refs{1};
+};
+
+void VerifyCache(ID3D12Device& device, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& blueprint,
+    ID3DBlob& serialized, ID3DBlob& vertex, ID3DBlob& pixel, const gamehud12::SelflightPipelineKey& key)
+{
+    using Cache = gamehud12::SelflightPipelineCache;
+    using Access = gamehud12::SelflightPipelineCacheTestAccess;
+    using Stage = Access::Stage;
+    constexpr const char* names[]{"deserialize", "serialize", "root", "pipeline"};
+    constexpr GUID markerId{0xc38e591d, 0x9008, 0x4ea0, {0xb6, 0xcb, 0x16, 0xa8, 0x0d, 0x76, 0xd8, 0x26}};
+    const auto both = [](Cache::Binding binding) { return binding.root && binding.pipeline; };
+    const auto neither = [](Cache::Binding binding) { return !binding.root && !binding.pipeline; };
+
+    LifetimeMarker rootMarker, pipelineMarker;
+    Cache cache;
+    auto other = key;
+    other.cull = D3D12_CULL_MODE_FRONT;
+    std::optional<Stage> failAt;
+    HRESULT simulatedFailure = E_OUTOFMEMORY;
+    std::array<unsigned, 4> calls{};
+    const auto intercept = [&](Stage stage, auto&& create) -> HRESULT
+    {
+        ++calls[static_cast<size_t>(stage)];
+        return failAt == stage ? simulatedFailure : create();
+    };
+    const auto find = [&](auto& requested) { return Access::Find(cache, device, requested, intercept); };
+    const auto configure = [&] { cache.Configure(blueprint, serialized, vertex, pixel); };
+
+    for (size_t step = 0; step < std::size(names); ++step)
+    {
+        configure();
+        const auto ready = find(key);
+        Require(both(ready), "ready key");
+        calls.fill(0);
+        failAt = static_cast<Stage>(step);
+        Require(neither(find(other)), "failed candidate returned a binding");
+        for (size_t i = 0; i < calls.size(); ++i)
+            Require(calls[i] == (i <= step ? 1u : 0u), "creation continued beyond injected failure");
+        calls.fill(0);
+        Require(find(key).root == ready.root && find(key).pipeline == ready.pipeline,
+            "failure damaged previously published key");
+        Require(calls == std::array<unsigned, 4>{}, "existing key recreated after another key failed");
+        failAt.reset();
+        const auto recovered = find(other);
+        Require(both(recovered) && calls == std::array<unsigned, 4>{1, 1, 1, 1},
+            "transient creation failure did not recover in one retry");
+        calls.fill(0);
+        const auto hit = find(other);
+        Require(hit.root == recovered.root && hit.pipeline == recovered.pipeline && calls == std::array<unsigned, 4>{},
+            "retry did not publish a stable cache hit");
+        cache.Reset();
+        std::printf("cache injected_stage=%s hr=E_OUTOFMEMORY retry=PASS subsequent_hit=PASS other_key=PASS\n", names[step]);
+    }
+
+    configure();
+    failAt = Stage::Pipeline;
+    simulatedFailure = E_INVALIDARG;
+    calls.fill(0);
+    Require(neither(find(other)) && calls == std::array<unsigned, 4>{1, 1, 1, 1}, "invalid key not tested");
+    failAt.reset();
+    calls.fill(0);
+    Require(neither(find(other)) && calls == std::array<unsigned, 4>{}, "immutable invalid key recreated");
+    Require(both(find(key)), "invalid key denied another key");
+    cache.Reset();
+    calls.fill(0);
+    Require(neither(find(other)) && calls == std::array<unsigned, 4>{}, "reset left a usable configuration");
+    std::puts("cache invalid_key=PASS no_repeat=PASS other_key=PASS reset_rejects_unconfigured=PASS");
+
+    const auto checkRefs = [&](ULONG expected)
+    {
+        Require(rootMarker.refs == expected && pipelineMarker.refs == expected, "GPU object ownership");
+    };
+    const auto track = [&](Cache::Binding binding)
+    {
+        Require(both(binding), "lifetime candidate");
+        Check(binding.root->SetPrivateDataInterface(markerId, &rootMarker), "root marker");
+        Check(binding.pipeline->SetPrivateDataInterface(markerId, &pipelineMarker), "pipeline marker");
+        checkRefs(2);
+    };
+    configure();
+    const auto final = find(other);
+    track(final);
+    cache.Reset();
+    checkRefs(1);
+    std::puts("cache reset_confirmed_completion=released_root_and_pso");
+
+    configure();
+    const auto quarantined = find(other);
+    track(quarantined);
+    cache.Quarantine();
+    Require(neither(find(other)), "quarantine left a reusable binding");
+    checkRefs(2);
+    // В стенде эти два объекта не попадали в очередь, поэтому возвращаем отделённые ссылки.
+    quarantined.pipeline->Release();
+    quarantined.root->Release();
+    checkRefs(1);
+    std::puts("cache quarantine_unknown_completion=retained_root_and_pso lookup=empty");
+}
 }
 
 int wmain(int argc, wchar_t** argv)
@@ -189,6 +325,7 @@ float4 ps() : SV_Target
     blueprint.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
     blueprint.DSVFormat = DXGI_FORMAT_D32_FLOAT;
     blueprint.SampleDesc.Count = 1;
+    VerifyCache(*device.Get(), blueprint, *serialized.Get(), *vs.Get(), *ps.Get(), key);
     gamehud12::SelflightPipelineCache cache;
     cache.Configure(blueprint, *serialized.Get(), *vs.Get(), *ps.Get());
     const auto pipelines = cache.Find(*device.Get(), key);
