@@ -26,8 +26,8 @@ $appOriginal=$found[0].Groups['path'].Value.Trim()
 if(![IO.Path]::IsPathFullyQualified($appOriginal)){throw 'app_data_root должен быть абсолютным'}
 $save=Fingerprint (Join-Path $appOriginal 'savedgames/b23_jupiter.scop')
 
-$home=[IO.Path]::GetFullPath($RunHome).TrimEnd('\','/')
-$run=[IO.Path]::GetFullPath((Join-Path $home $RunId))
+$launchWorkspaceParent=[IO.Path]::GetFullPath($RunHome).TrimEnd('\','/')
+$run=[IO.Path]::GetFullPath((Join-Path $launchWorkspaceParent $RunId))
 $fsRun=Join-Path $run 'fsgame-unified.ltx'
 if($fsRun -notmatch '^[A-Za-z]:[\\/][A-Za-z0-9\\/_.-]+$' -or $fsRun.Length -ge 240){
     throw 'Изолированный путь fsgame.ltx должен быть коротким ASCII-путём без пробелов. Укажите -RunHome.'
@@ -36,7 +36,7 @@ if($run.StartsWith($runtime.TrimEnd('\','/')+'\',[StringComparison]::OrdinalIgno
    $run -ieq $runtime){
     throw 'Изолированный run должен находиться вне игровой установки.'
 }
-$current=$home
+$current=$launchWorkspaceParent
 while($current){
     if(Test-Path -LiteralPath $current){
         $folder=Get-Item -LiteralPath $current -Force
