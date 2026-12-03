@@ -291,6 +291,14 @@ void CHW::DestroyDevice()
 {
     ImGui_ImplDX11_Shutdown();
 
+    // Снимок живых D3D11 объектов берём после освобождения пула Tracy.
+    // Ссылки владельца на immediate context и device всё ещё действуют.
+    if (profiler_ctx)
+    {
+        TracyD3D11Destroy(profiler_ctx);
+        profiler_ctx = nullptr;
+    }
+
     //	Destroy state managers
     RSManager.ClearStateArray();
     DSSManager.ClearStateArray();
@@ -320,8 +328,6 @@ void CHW::DestroyDevice()
     LogD3D11DebugMessages();
 
     _RELEASE(pDevice);
-
-    TracyD3D11Destroy(profiler_ctx);
 
     DestroyD3D();
 
