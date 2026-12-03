@@ -431,6 +431,7 @@ private:
         bool alphaTest = false;
         uint32_t hudRawDescriptor = kNullDescriptor;
         uint64_t particleVersion = 0;
+        std::string sceneKey;
     };
 
     struct ParticleTransfer

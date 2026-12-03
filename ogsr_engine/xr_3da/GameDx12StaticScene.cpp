@@ -3491,6 +3491,7 @@ bool GameDx12StaticScene12::CreateTextures(
         }
 
         auto& texture = m_textures[baseIndex + index];
+        texture.sceneKey = source.name;
         texture.alphaTest = source.alphaTest;
         texture.footprintBytes = total;
         if (FAILED(device->CreateCommittedResource(
@@ -6189,9 +6190,8 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             if (entry.surface != SurfaceMode::Translucent)
                 continue;
             const bool dynamic = entry.draw == nullptr;
-            if (entry.transparency == gameaux12::TransparentMaterial::None ||
-                (dynamic ? (!entry.mesh || !entry.object || entry.mesh->childOrdinal == UINT32_MAX ||
-                    !entry.mesh->vb.StrideInBytes) : entry.draw->layout == 3))
+            if (dynamic && (!entry.mesh || !entry.object || entry.mesh->childOrdinal == UINT32_MAX ||
+                !entry.mesh->vb.StrideInBytes))
             {
                 joinRejection = "native_material_or_layout";
                 rejectedDeferred = i;
@@ -6199,34 +6199,13 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             }
             const auto kind = entry.transparency == gameaux12::TransparentMaterial::Water ?
                 gameorder12::Surface::Water : gameorder12::Surface::Glass;
-            // m_textureKeys владеет именами, заимствуем их до конца записи.
-            const auto match = std::find_if(selected.surfaces.begin(), selected.surfaces.end(),
-                [&](const auto& surface)
-                {
-                    if (dynamic != surface.dynamic.has_value())
-                        return false;
-                    if (dynamic)
-                        return surface.draw.objectId == entry.object->id &&
-                            surface.dynamic->objectGeneration == entry.object->generation &&
-                            surface.dynamic->childOrdinal == entry.mesh->childOrdinal;
-                    return surface.draw.levelVisualId == entry.draw->visualId;
-                });
-            if (match == selected.surfaces.end())
-            {
-                joinRejection = "native_to_selected_identity";
-                rejectedDeferred = i;
-                break;
-            }
-            const auto texture = m_textureKeys.find(match->image);
             const uint32_t descriptor = dynamic ? entry.mesh->descriptor : entry.draw->descriptor;
-            if (texture == m_textureKeys.end() || texture->second >= m_textures.size() ||
-                descriptor != texture->second + 1)
-            {
-                joinRejection = "native_texture_descriptor";
-                rejectedDeferred = i;
-                break;
-            }
-            auto& surface = native.emplace_back(dynamic ? UINT32_MAX : entry.draw->visualId, kind, texture->first, i);
+            std::string_view image;
+            if (entry.transparency != gameaux12::TransparentMaterial::None &&
+                (dynamic || entry.draw->layout != 3) && descriptor > 0 && descriptor <= m_textures.size() &&
+                m_textures[descriptor - 1].image)
+                image = m_textures[descriptor - 1].sceneKey;
+            auto& surface = native.emplace_back(dynamic ? UINT32_MAX : entry.draw->visualId, kind, image, i);
             if (dynamic)
             {
                 const auto& mesh = *entry.mesh;
@@ -6256,7 +6235,8 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             ranges.push_back({selected.particles[emitter].order, i, end - i});
             i = end;
         }
-        hasVerifiedOrder = !joinRejection && gameorder12::Build(selected.surfaces, native, ranges, mixedOrder, &joinRejection);
+        hasVerifiedOrder = !joinRejection && gameorder12::Build(selected.surfaces, native, ranges, mixedOrder,
+            &joinRejection, gameorder12::StaticMembership::SelectedVisibility);
         static uint64_t reportedOrderEpoch = 0;
         if (!hasVerifiedOrder && (reportedOrderEpoch != lighting.levelEpoch || lighting.frame % 120 == 0))
         {
@@ -6266,7 +6246,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 { return candidate.surface == SurfaceMode::Translucent; });
             Msg("ph_dx12_particles: capture=ready draw=unavailable reason=mixed_transparency_order batches=%zu "
                 "domain=world join_reject=%s frame=%llu session=%llu epoch=%llu scene=%llu "
-                "r4_unmatched=%llu selected_surfaces=%zu native_surfaces=%zu joined_surfaces=%zu "
+                "r4_unmatched=%llu selected_surfaces=%zu native_surfaces=%zu indexed_surfaces=%zu "
                 "selected_emitters=%zu rejected_emitter=%u object_id=%u object_generation=%llu level_visual=%u child=%u",
                 batches.size(), joinRejection, static_cast<unsigned long long>(lighting.frame),
                 static_cast<unsigned long long>(lighting.levelSession), static_cast<unsigned long long>(lighting.levelEpoch),

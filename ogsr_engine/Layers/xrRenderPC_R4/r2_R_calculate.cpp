@@ -678,6 +678,13 @@ gameparticle12::Admission CRender::CaptureParticleSubmissions(gameparticle12::Sn
             uint32_t blend = 0;
             if (!water && !glass)
             {
+                // selflight.s normal содержит dumb/dumb с ZERO/ONE.
+                // Emissive E[4] — отдельный маршрут, данный leaf его не заменяет.
+                if (vs == "dumb" && ps == "dumb" &&
+                    (!pass->constants || std::ranges::none_of(pass->constants->table,
+                        [](const auto& binding) { return binding->type == RC_dx11UAV; })) &&
+                    pass->state->state->ReadNativePassState(state) && gamepass12::PreservesForwardTargets(state))
+                    return;
                 reject("shader_family");
                 return;
             }

@@ -109,5 +109,18 @@ int main()
     progressiveSelected[0].dynamic->window.geometry.indexCount -= 3;
     if (Build(progressiveSelected, progressiveNative, {}, result) || !result.empty())
         return 14;
-    std::puts("PASS selected static/dynamic identity, forward phases, squared-distance/ties, exact ST and nonzero PM index windows, fail-closed mutations");
+    const auto r4Visibility = StaticMembership::SelectedVisibility;
+    const std::array nativeCandidates{native[0], native[1],
+        NativeSurface{7068, Surface::Water, "outside-r4-visibility", 10}};
+    if (!Build(selected, nativeCandidates, particles, result, nullptr, r4Visibility) || result.size() != 5 ||
+        std::ranges::any_of(result, [](const auto& step) { return !step.particles && step.first == 10; }))
+        return 15;
+    if (Build(selected, nativeCandidates, particles, result) ||
+        Build(selected, std::span(nativeCandidates).subspan(1), particles, result, nullptr, r4Visibility))
+        return 16;
+    const std::array nativeWithExtraDynamic{native[0], native[1], progressiveNative[0]};
+    if (Build(selected, nativeWithExtraDynamic, particles, result, nullptr, r4Visibility) || !result.empty())
+        return 17;
+
+    std::puts("PASS selected static/dynamic identity, forward phases, squared-distance/ties, exact ST and nonzero PM index windows, R4 static visibility, fail-closed mutations");
 }

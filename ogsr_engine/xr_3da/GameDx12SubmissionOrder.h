@@ -134,10 +134,14 @@ struct Step
     std::optional<gameaux12::IndexWindow> indexWindow{};
 };
 
-// Предварительная проверка целого набора. Native fallback доступен до
-// записи любых смешанных команд, в том числе до первой копии воды.
+enum class StaticMembership : uint8_t { Exact, SelectedVisibility };
+
+// Проверяем полный порядок до записи команд и первой копии воды. Для
+// SelectedVisibility R4 HOM/portal/SSA определяет membership статики:
+// Native frustum образует набор кандидатов, а рисуются выбранные R4 листья.
 inline bool Build(std::span<const SelectedSurface> selected, std::span<const NativeSurface> native,
-    std::span<const ParticleRange> particles, std::vector<Step>& out, const char** rejection = nullptr)
+    std::span<const ParticleRange> particles, std::vector<Step>& out, const char** rejection = nullptr,
+    StaticMembership membership = StaticMembership::Exact)
 {
     const auto reject = [rejection](const char* reason)
     {
@@ -148,7 +152,7 @@ inline bool Build(std::span<const SelectedSurface> selected, std::span<const Nat
     if (rejection)
         *rejection = nullptr;
     out.clear();
-    if (selected.size() != native.size())
+    if (membership == StaticMembership::Exact && selected.size() != native.size())
         return reject("surface_count");
     struct KeyHash
     {
@@ -163,7 +167,7 @@ inline bool Build(std::span<const SelectedSurface> selected, std::span<const Nat
     for (const auto& surface : native)
     {
         const auto key = surface.dynamic ? surface.dynamic->key : SurfaceKey{UINT32_MAX, 0, surface.visualId};
-        if (key.part == UINT32_MAX || surface.image.empty() ||
+        if (key.part == UINT32_MAX ||
             (surface.dynamic && (!key.objectGeneration || key.objectId == UINT32_MAX || surface.visualId != UINT32_MAX)) ||
             !indices.try_emplace(key, &surface).second)
             return reject("native_surface_identity");
@@ -190,7 +194,8 @@ inline bool Build(std::span<const SelectedSurface> selected, std::span<const Nat
         auto found = indices.find(key);
         if (found == indices.end())
             return reject("selected_to_native_identity");
-        if (found->second->surface != entry.surface || found->second->image != entry.image)
+        if (found->second->image.empty() || found->second->surface != entry.surface ||
+            found->second->image != entry.image)
             return reject("surface_kind_or_image");
         if (std::memcmp(draw.placement.data(), found->second->placement.data(), sizeof(draw.placement)) != 0)
             return reject("surface_placement");
@@ -204,6 +209,9 @@ inline bool Build(std::span<const SelectedSurface> selected, std::span<const Nat
         result.push_back({draw, found->second->index, 1, false, window});
         indices.erase(found);
     }
+    for (const auto& remaining : indices)
+        if (membership == StaticMembership::Exact || remaining.second->dynamic)
+            return reject("native_to_selected_identity");
     size_t nextBatch = 0;
     for (const auto& entry : particles)
     {

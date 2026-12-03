@@ -23,6 +23,27 @@ struct State
     uint32_t stencilReference = UINT32_MAX;
 };
 
+// Для stock dumb/dumb: нулевой вклад в цвет и отсутствие побочных
+// изменений depth/stencil. Даже отключённая запись цвета не отменяет
+// проверку depth/stencil.
+inline bool PreservesForwardTargets(const State& state) noexcept
+{
+    const auto& depth = state.depth;
+    if ((depth.DepthEnable && depth.DepthWriteMask != D3D11_DEPTH_WRITE_MASK_ZERO) ||
+        (depth.StencilEnable && depth.StencilWriteMask != 0) || state.blend.IndependentBlendEnable)
+        return false;
+    const auto& color = state.blend.RenderTarget[0];
+    const auto rgbMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN |
+        D3D11_COLOR_WRITE_ENABLE_BLUE;
+    const bool preservesRgb = !(color.RenderTargetWriteMask & rgbMask) ||
+        (color.SrcBlend == D3D11_BLEND_ZERO && color.DestBlend == D3D11_BLEND_ONE &&
+            color.BlendOp == D3D11_BLEND_OP_ADD);
+    const bool preservesAlpha = !(color.RenderTargetWriteMask & D3D11_COLOR_WRITE_ENABLE_ALPHA) ||
+        (color.SrcBlendAlpha == D3D11_BLEND_ZERO && color.DestBlendAlpha == D3D11_BLEND_ONE &&
+            color.BlendOpAlpha == D3D11_BLEND_OP_ADD);
+    return color.RenderTargetWriteMask == 0 || (color.BlendEnable && preservesRgb && preservesAlpha);
+}
+
 // На owner thread, пока ShaderElement держит выбранный SPass.
 bool Read(const SPass& selected, const char* samplerName, bool ui, State& result, const char*& texture,
     CTexture** textureOwner = nullptr, const char* textureBinding = "s_base");

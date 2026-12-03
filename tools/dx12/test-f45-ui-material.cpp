@@ -2,8 +2,38 @@
 
 #include <cstdio>
 
+int CheckForwardTargetPreservation()
+{
+    gamepass12::State state{};
+    auto& color = state.blend.RenderTarget[0];
+    color.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    color.BlendEnable = TRUE;
+    color.SrcBlend = color.SrcBlendAlpha = D3D11_BLEND_ZERO;
+    color.DestBlend = color.DestBlendAlpha = D3D11_BLEND_ONE;
+    color.BlendOp = color.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    if (!gamepass12::PreservesForwardTargets(state))
+        return 41;
+    auto mutation = state;
+    mutation.blend.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+    if (gamepass12::PreservesForwardTargets(mutation))
+        return 42;
+    mutation = state;
+    mutation.depth.DepthEnable = TRUE;
+    mutation.depth.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+    if (gamepass12::PreservesForwardTargets(mutation))
+        return 43;
+    mutation = state;
+    mutation.depth.StencilEnable = TRUE;
+    mutation.depth.StencilWriteMask = 0xff;
+    if (gamepass12::PreservesForwardTargets(mutation))
+        return 44;
+    return 0;
+}
+
 int main()
 {
+    if (const int failure = CheckForwardTargetPreservation())
+        return failure;
     using namespace gameui12;
     gamepass12::State state{};
     state.raster.FillMode = D3D11_FILL_SOLID;
