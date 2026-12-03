@@ -1,847 +1,276 @@
-# 08 — План работ
+# OGSR RTX — инженерная дорожная карта
 
-> **Актуальная рабочая ветка DX12:** `experiment/f43-csm-r2-c`.
-> **Дата сверки:** 2026-11-27. Проверенный HEAD перед docs-only обновлением: `58d921785e631c9676c3367f8cb717d19fceb224`. Jupiter loading recovered; adaptive hardware GBV observed-window PASS and non-validation Banked/Adaptive A/B PASS WITH NOTES. Banked remains default; performance optimization active.
-> **Область сверки:** экспериментальная ветка DX12, не текущий production `prypiat`. На момент сверки ветки имеют 126/72 уникальных коммита соответственно (merge-base `01bcc0b7ad4ec858b5f72987248e747309c9beda`). Не выполнять автоматический merge/rebase. Это не разрешение на интеграцию в prypiat.
-> **Приоритет источника:** текущая сводка ниже и актуальная матрица F имеют приоритет над датированными историческими статусами и гейтами в этом файле. История сохраняется, но не используется как задание на повторную реализацию. Source-only, CPU PASS, WARP, hardware runtime и независимая приёмка — разные статусы.
-> **Параллельные треки:** V (clouds), P (PhysX), DX11 и другие направления сохранены с их последними документированными статусами; их отдельные рабочие ветки в этой сверке не проверялись. Не считать их состояния актуальными на 2026-11-27 без отдельной сверки.
+> **Актуализировано 21 ноября 2026.** Это практический план разработки: видение, архитектура, подэтапы, зависимости, тестовые сценарии и критерии приёмки, а также **отобранная история ключевых решений**. Не превращать файл обратно в ленту полных ревью-логов. [Полный исторический roadmap](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/521cde4e685d003a7ee8f4e0cf08a2730fb45ab8/docs/08-roadmap.md) сохранён в Git.
+>
+> **GitHub на момент сверки:** DX11/R4 остаётся главным рендерером `prypiat`. DX12 F4.1-E уже **опубликован** в [`feature/f41-full-static-jupiter`](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/tree/feature/f41-full-static-jupiter), HEAD `b9b3dd2279e3b5de4a970bcfb383b64f1099ad6f`. Merge не проводился. Истории `prypiat` и feature расходятся, поэтому дальнейшая интеграция требует отдельного review и разрешения.
 
-## Текущий статус и ближайшая работа — 2026-11-27
+## 1. Видение и принципы
 
-**Цель:** полноценный игровой native DX12 renderer с сохранением оригинальной логики, ресурсов и модификаций, затем hybrid raster + DXR. Не отдельная техническая демонстрация.
+Мы развиваем OGSR/X-Ray для *S.T.A.L.K.E.R.: Call of Pripyat*, сохраняя атмосферу Зоны, масштаб открытых локаций, погодные состояния, время суток, динамику NPC, физику, растительность и игровой сценарий.
 
-**Точка продолжения:** Jupiter Loading Recovery PASS; Hardware Performance Baseline PASS WITH NOTES. Adaptive shadows work on RTX 5070 Laptop; 28/29 lights shadowed vs 3/29, median frame 14.569 vs 11.390 ms, local GPU 1.677 vs 0.207 ms. **NEXT — F4.3 Shadow Caching, conservative per-slot content reuse**, then measured command batching/caster optimization, then Clustered Lighting according to profiling. [Hardware A/B review](dx12-f43-hardware-performance-review.md). No default switch or full visual parity claim.
+**Стратегия в два принципиальных шага.** **Сначала — функциональный перенос R4/DX11 в DX12**: все нужные исходные объекты и игровые визуалы, эффекты, частицы, декали, свет, погодные render paths, HUD и существующая постобработка, с проверкой по [матрице паритета](dx12-r4-render-parity.md). Только **после достижения игрового паритета и устойчивого lifecycle** — второй этап: улучшение красоты (новые текстуры, материалы/PBR, художественный свет, аппаратные RTX/DXR-тени, отражения и при измеренной пользе непрямое освещение). **Единственное раннее визуальное исключение по решению владельца — собственное небо OGSR RTX с нашим GPU volumetric cloud renderer:** его добавляем в игровой DX12 уже в ходе/сразу после F4.2, а не реализуем сначала полное старое небо ради последующей замены. Это **не** отменяет обязательную совместимость с игровой погодой R4 и безопасный Classic 2D fallback. Никакой переход ко второму шагу не заменяет пропущенные функции первого. *Control* показывает потенциал выборочных RT-эффектов, но архитектура больших наружных уровней требует собственных решений для visibility, foliage, GPU memory и суточной смены освещения.
 
-| Приоритет | Следующий результат | Зависимость |
+### Принципы и границы
+
+| Принцип | Что это означает для кода |
+|---|---|
+| **Реальная игра прежде демо** | Принимаем по настоящим игровым кадрам/камерам, gameplay, ресурсам и lifecycle, а не только по standalone |
+| **DX11/R4 — эталон** | Сохранять совместимость и обычный R4 gameplay; проверять реальные объекты R4 vs DX12 на одинаковой позе |
+| **Один рендерер владеет кадром** | Game-owned device/queue/swapchain/frame, GPU fences; эффекты не создают собственный игровой runtime |
+| **Оригинальные ресурсы X-Ray** | `level.geom`, `level.details`, spawn/game visuals, OGF, DDS/THM; не превращать рендерер в ручную коллекцию выбранных моделей |
+| **Безопасность и многопоточность** | Immutable snapshots, object/session generations, GPU owner-thread и fence-safe resource retirement |
+| **Большие результаты с проверкой** | Субагенты помогают с R4 audit, форматами, fixtures; основной агент реализует критический GPU-код |
+| **Честная приёмка** | Code written, author PASS, independent review, clean Windows build и production merge — разные состояния |
+
+### Контрольные игровые сцены
+
+Jupiter — вокзал с дверями, рельсы и вагоны, карьер/terrain, посёлок, улицы с растительностью и большие виды сверху. Zaton — второй уровень для проверки универсальности, reload и отсутствия Jupiter-специальных условий. Для каждого проблемного класса иметь одинаковую R4/DX12 позу и source identity. Проводить проверки движущейся камеры, level unload/reload и нормального выхода.
+
+## 2. Текущее состояние проекта и порядок работ
+
+| Направление | Что есть | Что ещё не принято |
 |---|---|---|
-| 1 | Windows baseline — PASS WITH NOTES | [Evidence review](dx12-f43-windows-baseline-review.md); повторять только затронутые проверки |
-| 2 | F4.3-P0-B3c2 — PASS WITH NOTES; targeted closure PASS | [B3c2 review](dx12-f43-b3c2-review.md), [B3d review](dx12-f43-b3d-review.md): SM5.0/5.1 banked parity and gated real draws verified |
-| 3 | F4.3-P0-B3d — PASS WITH NOTES | [Evidence review](dx12-f43-b3d-review.md): CPU 48 local views, WARP 12/42, dynamic lists/timestamps, page-local depth, rollback and reuse |
-| 4 | F4.3 Adaptive Native Runtime — PASS WITH NOTES (technical) | [Review](dx12-f43-adaptive-runtime-review.md): unified CSM/local, 44 passes, 7 pages, 130 exact readback records per mode; production opt-in source integration |
-| 5 | Hardware Preflight — PASS WITH NOTES | [Review](dx12-f43-hardware-preflight-review.md): targeted CPU/WARP, Release, launcher A/B/GBV preflight; configurable shared page-byte cap/reserve and priority-aware placement |
-| 6 | Hardware / Gameplay Validation — PASS WITH NOTES, scoped | Recovery PASS; hardware GBV observed-window PASS, non-GBV A/B clean exit; [review](dx12-f43-hardware-performance-review.md). Prior missing-archive failure resolved; visual completeness, device loss and full lifecycle pending. |
-| 7 | Shadow Caching — NEXT | Conservative per-slot content reuse, exact invalidation and submission transaction; cached-vs-full parity, no quality reduction. |
-| 8 | Shadow command batching / caster preparation | Measure and optimize remaining CPU record/submit/culling work without loss of caster coverage. |
-| 9 | Clustered Lighting: conservative overlap, variable-length lists, no silent truncation | Profile actual pixel-light work; preserve existing lighting/visibility and no arbitrary quotas. Research may start earlier. |
-| Параллельно | F4.4-A2b.2 particles; F4.5-A IUIRender/fonts/menu/frame modes | Согласованные общие контракты ресурсов; без конкурирующих heap/queue/registry |
-| Далее | F4.5-B/C/D, остальные raster/material/HDR/temporal/DLSS, F6, hybrid DXR | Гейты готовности соответствующих подсистем; G0–G2 research может идти отдельно |
+| **DX11/R4** | Полный стандартный рендерер, fallback | Нельзя ломать при общих DX12 изменениях |
+| **F4.0-B** | Нативный игровой DX12 vertical slice, реальные DDS, камера/Present, независимое ревью PASS WITH NOTES | Ограниченный участок, не вся игра |
+| **F4.1-E** | Jupiter: **20 880** source visual ID совпали с R4, **13 911** рисуемых static visuals, 0 dropped unreachable. Реальные игровые снимки, GBV logs | Отдельные game-owned объекты/двери, `level.details`, blend, свет, HUD; independent code review ещё нужен |
+| **Source F4.1** | Ветка [опубликована](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/tree/feature/f41-full-static-jupiter), 49 линейных feature commits, HEAD `b9b3dd227` | Не слита в `prypiat`, интеграционная clean matrix не пройдена |
+| **F4.2-A/B** | **PUBLISHED / GAMEPLAY AUTHOR EVIDENCE PASS WITH NOTES / FOCUSED SOURCE REVIEW WITH NOTES**: исходники опубликованы в [feature/f42-game-visuals-details](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/tree/feature/f42-game-visuals-details), SHA `7d5dc1858922`; real rigid visuals, динамическая дверь и оригинальные детали; [первичный independent review](dx12-f42-independent-source-review.md) | Windows build/evidence replay ещё не проверены независимо, требуется CPU timing/slot profiling [#16](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/16); weighted skinning, distortion, ветер, TDR и production approval остаются открытыми |
+| **DXR/RTX** | ADR и техническая концепция | Реальный ray-traced игровой кадр не принят |
+| **Volumetric Clouds** | Frozen R4-R1 snapshot; V-MATH-01 audit WITH NOTES; 02A transition corrections SOURCE PASS WITH NOTES; 02B bounded slab/thin optics **TARGETED SOURCE & CPU PASS WITH NOTES** (30.11), independently reconstructed patch and helper tests; author RTX summary evidence | **Volumetric 3D HOLD**; wind/time continuity, shared HDR/depth/ABI, GPU safety, final visual/performance gates and standalone R4-R2 unresolved. Restore original R4 sky/env cubemaps first (#15); next V-MATH-03A in parallel |
+| **PhysX** | Opt-in source integration через [PR #1](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/pull/1), 16-live controlled ragdoll тест | Full ALife/save/loot/performance и default-on HOLD, ODE fallback |
 
-Подробные статусы, ограничения и критерии: [актуальная матрица F](#актуальная-матрица-dx12-экспериментальная-ветка-2026-11-27). Обязательный [ADR модульности](dx12-modular-production-adr.md) и [AGENTS.md](../AGENTS.md) применяются ко всем новым DX12 изменениям.
+### Ближайшая очередь
 
-### Архитектурные правила текущей разработки
+**Сквозная очередь (сверка 28 ноября 2026):** [#51 ENGINE-HARDENING](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/51) H0 ACTIVE (remote baseline done, local inventory pending) + [#50 ARCH-0](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/50); существующий P0 #49 и R3 идут параллельно. После H0 review первый новый core package H1 VFS; дальнейшая последовательность H2–H6 в разделе 6. Таблица ниже сохраняет исторические F4 checkpoints и не заменяет свежую H0 сверку.
 
-- Production First: не переносить искусственные квоты прототипа в production; реальный аппаратный/OS бюджет, representability, проверка переполнений, backpressure и размер batch допустимы.
-- Модульность: Bridge/StaticScene сохраняют orchestration и точки интеграции; существенные новые подсистемы выделять постепенно, без blanket rewrite и пустых абстракций.
-- Единые frame/queue/fence owners, generation handles, immutable GR inputs, deterministic ordering, deferred release и quarantine при неизвестном завершении GPU.
-- Legacy Materials по умолчанию, Enhanced PBR опционально; оригинальные XML/LTX/Lua/OGF/DDS и DX11/R4 не ломать.
-- Microsoft DirectX documentation/specs, NVIDIA SDK docs и проверяемые исходники OGSR/IX-Ray — основа решений; не подменять проверку API предположениями.
-- Код, тесты и evidence привязывать к точным SHA; отсутствие Windows/GPU проверки указывать явно.
-
-### Историческая шапка (снимок 2026-11-11; не текущий план экспериментальной ветки)
-
-> **Актуальная ветка документа:** `prypiat` (форк ветки CoP `main_cop_cs`).
-> **Дата обновления планов:** 2026-11-11 (F4.0-J1 postmerge GPU ACCEPTED WITH NOTES; J2A R7 CPU-only production ACCEPTED WITH NOTES at `b484f8d795cfdbe37ea29e2282c1f4d18035e648`; J2B-M0 independent Codex PASS WITH NOTES and Tech Lead CPU compatibility ACCEPTED WITH NOTES; **project owner AUTHORIZED J2B-M1 CPU-only implementation with iterative Git commits and push to dedicated GitHub feature branch (2026-11-11)**, NOT direct unreviewed integration into `prypiat`; **J2B M2/M3 GPU implementation and J3 HOLD**, cloud/PhysX workstreams unchanged).
-> **Облачный трек V на 2026-11-11:** статические режимы, погодный timeline и прерывания технически пройдены; 01C-A-R1 shipping-contract proxy PASS WITH NOTES; **01C-B NEXT**, V-Q4 игровой composite **BLOCKED** до game-owned native DX12 frame/HDR/depth. Подробнее — V-WEATHER.
-> Исторические статусы A/B1/F/V и их даты оставлены как ранее зафиксированные
-> отчёты, а не результат новой проверки GPU/CI. Изменение roadmap **не означает**
-> реализации или тестирования добавленных этапов.
-
-### Порядок сопровождения roadmap — решение 2026-11-10, уточнение владельца 2026-11-11
-
-**Единственный ответственный за актуализацию `docs/08-roadmap.md` — ChatGPT в роли технического руководителя проекта (Tech Lead).** Владелец определяет приоритеты и отдельно разрешает production integration. По решению владельца 2026-11-27 **Codex — основной исполнитель дальнейшей разработки экспериментального DX12:** реализация, сборки MSVC/FXC/DXC по применимости, CPU/WARP/hardware tests, согласованные игровые прогоны, публикация коммитов и evidence. **ChatGPT — архитектура, технические задания, независимое ревью diff/тестов/логов и roadmap.** Codex может выполнять отдельные независимые READ-ONLY задания, но не утверждает собственную реализацию как независимый reviewer. DeepSeek и другие исполнители — только по отдельной задаче; исторические роли в старых отчётах сохранены. Не изменять roadmap в рамках обычного задания Codex без отдельного поручения.
-
-**Обязательная периодичность: после КАЖДОГО выполненного задания и КАЖДОГО подтверждённого обновления проекта**, о котором стало известно техлиду в активном обсуждении. Включает завершённые этапы и подэтапы, новые commits/PR/merge, поставки тестовых результатов, независимые ревью, выявленные дефекты, BLOCKED/HOLD и изменения ранее принятых решений. Не ждать окончания большого направления: при получении очередного результата техлид самостоятельно проверяет и обновляет roadmap в той же рабочей сессии, не перекладывая ведение на DeepSeek, Codex или владельца.
-
-**Порядок обновления:** сверить актуальный HEAD соответствующей рабочей ветки (для native DX12 — `origin/experiment/f43-csm-r2-c`; `origin/prypiat` отдельно при необходимости), точный source/tree pin, состав production и test-only изменений, статус сборок/проверок, реальные evidence и независимый verdict. Затем внести **отдельный docs-only коммит** в проверенной рабочей ветке; для экспериментального DX12 — `experiment/f43-csm-r2-c`, не `prypiat` и сообщить владельцу ссылку на коммит и краткое изменение статусов. Для каждого затронутого этапа фиксировать дату, ID, подтверждённый результат, источники/артефакты, ограничения, открытые риски, условия следующего гейта и ссылки на кодовые изменения; если доказательств недостаточно — честно указывать `IN PROGRESS`, `UNVERIFIED`, `NOT RUN`, `BLOCKED` или `HOLD` вместо объявления PASS.
-
-**Правило приёмки неизменно:** нельзя повышать статус по одному заявлению агента, промежуточному PASS или без соответствующего review/evidence; явно различать READ-ONLY review, source/CPU pre-review, авторские Windows/GPU evidence, независимое подтверждение, production commit и post-merge acceptance. Исторические результаты сохраняются; documentation-only обновление не разрешает production merge и не закрывает HOLD. При конфликте Git HEAD/blob SHA обновление прекращается до повторной сверки, без перезаписи чужих правок. **Автоматического фонового мониторинга нет**: события вне активного обсуждения будут учтены при следующем обращении к техлиду.
-
-**Исторический контроль prypiat / J2B на 2026-11-11 (не текущий гейт экспериментальной ветки):** J2B-M0 CPU compatibility accepted with notes: 9/105/106/107 supported by `ReadVisual`/debug-flat `BuildXrayLevelAsset12` per author real-asset logs, independently Codex-reviewed source/evidence; no independent game-payload replay. **J2B-M1 CPU-only IMPLEMENTATION AUTHORIZED in a published GitHub feature branch**, from fresh current `origin/prypiat` (at authorization HEAD `1ba4999dce60d12bab7c012ddb23e0a00bfda5b1`, recheck), with **incremental substantive commits and ordinary pushes**. Standalone worktree is optional, not a requirement to keep code uncommitted: protect other local WIP, never reset/force-push; branch stays available for review and history is preserved without squash. Scope: harden three test-only P3 (false determinism PASS/short read/BCrypt errors), immutable owner-thread snapshot and four-result all-or-nothing CPU batch, existing single GR pool with safe partial Submit/Wait/drain, OOM/exception/session invalidation and measured loading phase; no GPU handles/upload/Draw. **Direct merge/push of M1 changes to `prypiat` remains REVIEW HOLD** until reproducible Windows/CPU/game evidence, independent Codex READ-ONLY review and explicit owner + Tech Lead merge authorization. **M2 four-slot GPU registry, M3 four GPU Draw, J3 HOLD**. Roadmap changed by ChatGPT only; cloud and PhysX workstreams unchanged.
-
-**Конечная техническая цель:** сохранить стабильный DX11/R4 и поэтапно получить
-**нативный DirectX 12**, затем **аппаратный DXR** (сначала RT-тени, затем — при
-успешных измерениях — отражения/глобальное освещение).
-
-**Принятый архитектурный ориентир (решение 2026-10-22):**
-**X-Ray DX12/DXR — Hybrid Rendering Architecture**. Изучать гибридную
-реализацию RTX в *Control* (Remedy / Northlight) как эталон выборочных
-RT-эффектов и их интеграции в raster pipeline, а *Metro Exodus PC Enhanced
-Edition* (4A Games) — как исследовательский ориентир динамического RTGI для
-открытых пространств. **Это проектное решение, а не реализованный RT backend.**
-Приоритет F3.6/F4.0 и порядок F4 → G3/G4 → опциональный G5 не меняются;
-никакого обязательного path tracing, DDGI или RT для запуска игры.
-
-**Новый приоритет после F3.5.6A–C (решение 2026-10-21):** перейти к раннему
-**F4.0 — первому реальному игровому кадру CoP/OGSR на DX12**, не дожидаясь
-полного переноса освещения, прозрачности, HUD, постобработки и DXR.
-Это **план**, а не утверждение о готовом игровом DX12-рендерере; точные
-зависимости реальных ассетов и игрового frame loop сначала проверить аудитом.
-
-**G-CLAS / PTLAS — принятое направление исследований (решение 2026-11-03):**
-в будущей DXR-геометрии исследовать **CLAS → Cluster BLAS** и **Partitioned TLAS**
-для больших уровней, LOD, растительности и изменяющихся инстансов. Обычные
-**BLAS/TLAS остаются обязательным базовым и fallback-путём**; CLAS/PTLAS
-не реализованы, их экономия VRAM и ускорение в OGSR не доказаны. Исследование
-**не блокирует F4.0-J1.2B, первый игровой Draw и G1–G3**.
-
-**F4-PBR — принятое направление (решение 2026-10-30):** после раннего
-F4.0 развивать самостоятельный physically based material/lighting path
-для DX12 raster: Legacy/Enhanced, THM/DDS и совместимая модель для будущего
-DXR. IX-Ray 1.6 STCoP — референс для архитектуры (см. F4-PBR ниже),
-но не готовый DX12 renderer; PBR не блокирует F4.0 и первые G3-тени.
-
-**Исторический графический статус (2026-11-06; последующие результаты ниже):** G1B Game Bridge — source-only в Git (`bb62c00ac`); J1.1 — независимо принят standalone real-asset GPU Draw (`a1c751274`); J1.2A Round 2 — source/owner-lifetime (`c4a95c39`); J1.2B Round 2 — source-only RTV/depth/submit/readback (`3a9b7c926`). **F4.0-J1 Asset Recovery R3 — ACCEPTED как VFS/CPU compatibility gate:** после установки оригинальной CoP в новой проверке обнаружено 41 архивное хранилище, core files Jupiter/Zaton/Pripyat читаются через production VFS, `XRLC_version=14`, `CFORM=4`, реальные `fsL_VISUALS`/`fsL_SECTORS` и `ReadVisual` на drawable `MT_NORMAL` leaf проходят CPU-only checks. Оригинальный runtime не запускался; in-game OGSR DX12 Draw, GPU readback и R4 Present **NOT TESTED / BLOCKED до J1 runtime**. R2 фиксирует прежнее состояние неполного payload и не отменяется; R3 его supersedes. **F4.0-J1 R1 runtime attempt (2026-11-06) — BLOCKED:** изолированный OGSR x64 DX11/R4 достиг Zaton `LevelResources load completed`, но `g_pGameLevel->bReady` не достигнут из-за `bind_stalker.script:125` → `set_callback` (Lua/engine contract mismatch, `callback.actor_before_death` отсутствует в enum и Lua exporter). Caller откатан; DX12 game Draw/readback и R4 Present parity NOT TESTED. **J1 Runtime Compatibility R2 (2026-11-06) — DX11/R4 GAMEPLAY PASS:** уменьшенный compatible loose OGSR overlay (9 scripts/21 configs) и CoP archive fallback устранили R1 Lua fatal без изменения engine; пройдены Zaton New Game, Jupiter save load, level teardown/reload. Clean shutdown не подтверждён, feature-on runtime в R2 не запускался — это исторический статус R2. **F4.0-J1 First In-Game DX12 Readback R2 (2026-11-06): GPU EVIDENCE PASS** — реальный Jupiter sector 129 → root 17431 → leaf 9, игровой ViewProjection, один DX12 DrawIndexedInstanced(1314), fence 3, D32, 10 623 ненулевых пикселя PNG, GBV PASS, R4 Present и clean bridge shutdown; независимый пересчёт PNG и hashes PASS. **Исторически (на момент R2) production patch ещё не был закоммичен; принятый R2B source интегрирован позднее коммитом `656652be7` (2026-11-07).** **F4.0-J1 R2A diagnostic hardening (2026-11-07):** независимые hash/PNG/CPU-oracle и source-level проверки техлида **PASS WITH NOTES**: explicit level/session/epoch, zero-coverage image gate, readback buffer layout, long PNG-path fail-closed; реальный повторный Draw/Jupiter readback и GBV PASS по Windows evidence. **Codex review завершён: REQUEST CHANGES (P2)** — при reset до диагностического Draw `captureEpoch` и `geometry.LevelEpoch` обновляются, а `diagnosticLevelEpoch` остаётся старым, блокируя identity gate в той же сессии. GPU evidence R2/R2A не опровергнуто. **R2B fix и повторный review PENDING; production integration HOLD**; feature-off runtime и TDR в R2A NOT TESTED. F4.0 и GR game parallel recording J2/J3 впереди.
-
-**Сверка PhysX на 2026-11-06 (параллельный трек P):** предыдущий независимый аудит **P3.3-G4.2-R1 — EXPERIMENTAL PASS WITH NOTES** по переданному review-пакету; **G5 Real Gameplay Readiness — PLANNED / NOT ACCEPTED**. В отличие от ранее принятого evidence, GitHub commit `a02eca549b05e057a9fe6c1542bd0d5d9918a7d8` не найден при отдельном запросе к репозиторию; интеграция именно этого SHA в удалённую ветку **UNVERIFIED**. Это не новая независимая проверка архивов, Windows runtime и push. Полная provenance и матрица G5 приведены в разделе P.
-
-**Основные направления:**
-
-- **DX11 — A–D:** DLSS, NIS, контроль качества апскейла, исследовательский SSGI/Hi-Z.
-  Это полезно для текущей игры, но не является необходимым условием DX12.
-- **DX12/DXR — F–G:** аудит зависимостей, вертикальный прототип нового backend,
-  ранний каркас многопоточного CPU-side renderer в **F3.5 перед F4**,
-  перенос игрового кадра и аппаратные лучи. Этап F0 можно начинать параллельно B2.
-- **E:** технический долг и воспроизводимость сборки, без автоматического
-  расширения объёма правок.
-- **H:** поздний аудит и адресная оптимизация **всего игрового движка** после
-  RT-рубежей; не путать с архитектурным DX12 F3.5.
-- **I–L (новые планы, не реализованы):** секционный world streaming,
-  высотная видимость, растительность/тени, бесшовные миры и возможность
-  повторного использования DX12/DXR командой IX-Ray Platform.
-- **P — PhysX Ragdoll (самостоятельный параллельный трек):** первая игровая цель —
-  **ragdoll одного NPC в OGSR DX11/R4**, затем укрепление реализации и перенос
-  подтверждённого ядра в IX-Ray. ODE/движение NPC не заменять; DX12 F4.0 не блокировать.
-- **V — Volumetric Clouds (самостоятельный параллельный трек):** изолированный
-  DX12/compute-прототип процедурных 3D-облаков с ray marching; позже —
-  необязательная интеграция в игровой DX12 с выбором Classic 2D / Volumetric 3D.
-  **V0–V2 разрешено разрабатывать параллельно F4.0; V не является гейтом F4/G.**
-  **Актуальный приоритет V-Q (2026-11-07):** стабилизировать и квалифицировать
-  original V-SF Rain, а не запускать новые morphology experiments; подготовить
-  ранний cloud proof сразу после пригодного игрового DX12 (см. раздел V-Q).
-
-### Актуальная сверка — 2026-11-01: F4.0-B3-B2B Round 6 в `prypiat`
-
-**Статус: ✅ `INTEGRATED — INDEPENDENT CODEX PASS` в пределах standalone
-GPU consumer и evidence/verifier/harness.** Код опубликован отдельным коммитом
-[`fc3b0617e2a38664c8f8670476eab8a96bfe9029`](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/commit/fc3b0617e2a38664c8f8670476eab8a96bfe9029)
-поверх `8bbc9f0e0b7602ca5fb7610b7b08bfba79ad050c`. Это актуальный
-кодовый HEAD перед данным документационным обновлением. Коммит добавляет
-**ровно 14 test/evidence-файлов** исключительно в
-`ogsr_engine/Layers/xrRenderDX12/tests/` (**7779 insertions, 0 deletions**).
-Он не меняет shipping renderer, `xrGame`, `xr_3da`, DX11/R4,
-production B1–B5, named-pipe protocol, PhysX, DXR, PBR и roadmap.
-После публикации отдельно сверены remote HEAD, единственный commit,
-parent, полный whitelist и 14 Git blobs; различия LF/CRLF между
-отдельным ZIP-снимком и Windows worktrees были явно учтены.
-
-**Основание независимой приёмки:** Codex `Round6-independent-review.md`
-(2026-11-01), вердикт **`PASS — READY TO COMMIT`**, после чего DeepSeek
-выполнил commit/push с post-push проверкой; локальный основной checkout
-не менялся. Проверенный full patch:
-`B3B2B-Round6-full.patch`, SHA-256
-`9EBA72FFF288D3CE642D859AA2955356419F255DED581142204CB099EE0ED7E0`.
-Codex независимо проверил **1248/1248** записей evidence manifest,
-четыре цепочки применения на историческом `920a3f16`, прежнем `6e2d82dc`
-и актуальном на момент review `8bbc9f0e`; **14/14 postimages**
-совпали. Manifest и GPU-логи остаются внешними evidence-артефактами, а не
-добавленными в Git файлами.
-
-| Проверка / направление | Зафиксированное подтверждение | Граница результата |
+| Очередь | Цель | Гейт завершения |
 |---|---|---|
-| **R5-N1, real D3D12 InfoQueue** | Независимый before/after: Round 5 отвергал `INFO: No ERROR occurred`, Round 6 принимает; `ParseInfoQueue` использует structured severity, `ValidInfoQueue` применяет zero-policy к WARNING/ERROR/CORRUPTION | `pDescription` — произвольный текст; совпадения слов больше не подменяют severity; полный coherent rewrite всех mutable evidence без внешнего trust root не обнаруживается |
-| **Evidence source/build/CPU** | Codex: четыре MSVC x64 targets exit 0; portable evidence CPU `128/0` (`/W4 /WX`), persistent CPU `97/0`; fault `33/33` | Это test targets и standalone consumer, **не** combined `Engine.sln` / игровой DX12 renderer |
-| **Verifier и negative matrices** | Codex: full verifier 24 cases; runners `10/10` и `12/12`, self-tests `7/7` и `26/26`; R4 `21/21`, independent probes 20 negatives + control, extended 40 negatives + 6 controls | Проверены фактические baseline PASS, mutation/reject и fail-closed cases; не утверждать абсолютную защищённость evidence |
-| **Jupiter offline GPU** | Codex самостоятельно: RTX 5070 Laptop, D3D12 Debug Layer + GBV `ID1016`, frames `3/3/3`, sampled 3, fences `4/4`, InfoQueue `81/81`, warning/error/corruption `0/0/0`, verifier `0/PASS/PASS`; `format=v2` | Это **standalone DX12**, не кадр внутри игрового CoP/OGSR runtime |
-| **Named-pipe → GPU live** | Codex независимо: sample-every=1 `2/2/2/2`; sample-every=10 last `2/3/3/2` (третий `kind=last`); forced-final `2/2/2/2`; producer/consumer/verifier exit 0, protocol/CRC errors 0 | Источник — отдельный standalone producer, **не** реальный `xrGame` producer |
-| **B1–B5 Round 2** | Ранее опубликованы и имеют отдельный Codex `CONDITIONAL PASS`; Round 6 их не изменял | Два игровых shutdown crash и незавершённые transport/build gates остаются отслеживаемыми |
+| **Сейчас — контроль опубликованного F4.2** | F4.2-A/B опубликован в GitHub, exact HEAD `7d5dc1858922ebbbdee845b0967b44b8d679a42f`; начато независимое source review по игровым snapshots, OGF, деталям и GPU lifecycle | Закрыть [направленные замечания source review](dx12-f42-independent-source-review.md), подтвердить бинарники/доказательства и performance; merge в `prypiat` только по отдельному решению |
+| **Параллельная база** | F4.1-E опубликован на GitHub, его independent integration review всё ещё открыт | Проверить source/lifecycle/regression на актуальной ветке и будущий merge candidate |
+| **F4.2-SKY / P0 sky parity (актуализация 29.11)** | [#15](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/15): восстановить оригинальные R4 sky/`#small` env cubemaps, weather weight/rotation/tint, lighting/water consumers; V-MATH-02 cloud corrections параллельно | Сначала accepted original sky, shared immutable CEnvironment snapshot; Volumetric 3D HOLD до math и linear HDR/depth gates, opt-in только после отдельного решения |
+| **После F4.2** | F4.3 паритет исходных материалов, света и прозрачности R4; интеграция с новым sky pass | Нормальный opaque/cutout/**blended**, legacy shaders, sun/local lights; **без новых PBR-текстур** |
+| **Дальше** | F4.4 полный игровой контент и исходные render passes | NPC/оружие/HUD, частицы, декали/wallmarks, погодные эффекты и **существующая R4-постобработка** |
+| **Затем** | F4.5 полная матрица R4→DX12, стабильность и производительность | Нет необъяснённых пропусков объектов/эффектов, безопасный lifecycle, DX11 fallback, измеренный GPU budget |
+| **Параллельно** | V-MATH-02A/02B source corrections reviewed WITH NOTES; next V-MATH-03A wind/time continuity and coordinate precision; separate standalone R4-R2 diagnostic gate; PhysX G5.1-S3R-R2 | Узкие corrections, no automatic production merge; не подменять требования DX12 parity |
+| **Только после полного переноса** | F5 улучшение качества и масштабирования; DXR G0–G5 | Новые текстуры/PBR и художественная модернизация, temporal/DLSS/FSR, затем BLAS/TLAS и RTX с raster fallback |
 
-**Открытые гейты F4.0:** `CMainMenu::Activate` (`MainMenu.cpp:147`)
-и `CGamePersistent::OnFrame` / `Level().name()` до проверки
-`g_pGameLevel` — оба **P2 / UNRESOLVED**, baseline A/B ещё нужен;
-B3 reconnect/handle stress на финальном игровом binary **NOT TESTED**;
-автоматический `-BuildRelease` bootstrap **не принят**.
-Не проверены combined current-prypiat game build,
-in-game `xrGame` producer, реальный игровой DX12 кадр и
-DX12→DX11 fallback, другие GPU/драйверы, ASan, long stress и реальный TDR.
-Ни аппаратный standalone PASS, ни принятый test harness не закрывают
-**F4.0 native in-game renderer acceptance**.
+## 3. F4.1-E — подтверждение реальной статической сцены
 
-**Следующие независимые задачи:** (1) отдельное baseline A/B и lifecycle
-regression обоих shutdown crashes; (2) read-only аудит игрового frame loop,
-встраивание реальной геометрии Jupiter в opt-in DX12 runtime при сохранении
-R4 fallback; (3) отдельные reconnect/handles и build/bootstrap проверки.
-Любые production исправления требуют собственного patch, тестов и Codex review.
+### Что работает и что именно было исправлено
 
-Ниже сохранены **исторические** сверки на 2026-10-31 и 2026-10-30.
-Указания в этих старых таблицах, что B3-B2B «не в Git» или ожидает re-review,
-не являются текущим статусом после `fc3b0617`.
+Оба рендерера нумеруют `level` visuals одинаково: индекс `fsL_VISUALS(3)` = R4 `CRender::Visuals` = индекс DX12 geometry inventory. По инструментированному сравнению — **20 880/20 880**, type mismatch 0.
 
-### Актуальная сверка — 2026-10-31: B1–B5 Round 2 в `prypiat`
+| Visual type | Записей | Роль |
+|---|---:|---|
+| `MT_NORMAL` | 7 903 | Static geometry |
+| `MT_PROGRESSIVE` | 789 | Progressive terrain |
+| `MT_TREE_ST` | 3 035 | Static flora |
+| `MT_TREE_PM` | 2 184 | Ранее отсутствовал: SWI читается из `level.geom`, не `level` |
+| `MT_HIERARHY` | 3 954 | Structural containers |
+| `MT_LOD` | 3 015 | Группы, для near R4 traversal нужны все дети |
+| **Итого** | **20 880** | 13 911 drawable, 6 969 структурных groups |
 
-**Состояние Git после финальной независимой приёмки:** production-only изменения
-Claude B1–B5 Round 2 опубликованы поверх `9b46385540e19c4655c6c8637a0a8c6043faaadd`
-двумя последовательными коммитами:
+Геометрия читает shared `level.geom` pools: 36 VB/11 IB (~93,8 МБ), без массовой переупаковки. В текущем evidence-слое 365 запрошенных DDS без unsupported; это **не** доказательство всех legacy shader/material semantics. R4↔DX12 compared screenshot выявляет реальные динамические двери в R4 и пустые проёмы DX12 — это *не static sector visuals*. [F4.1 report](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/feature/f41-full-static-jupiter/docs/dx12-f41-full-static-scene.md) · [R4 comparison](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/feature/f41-full-static-jupiter/docs/dx12-f41e-r4-dx12-comparison.md).
 
-- `54c5ea039be2ccf20a9aa252681804c6667d4a28` —
-  `fix(dx12): harden B1-B5 production camera and GPU lifecycle`;
-- `c67a04cbed38c72ecb6f1b43482dfb88486361bf` —
-  сохранение исходных CRLF в `GameCameraCaptureAdapter.cpp/.h`.
-  Второй коммит только восстанавливает побайтовую идентичность принятого
-  патча; итоговые **7/7 Git blob SHA совпадают** с независимым production-only
-  Round 2 review (включая новый `GameCameraCaptureExportPath.h`).
+### Следующий шаг до начала F4.2
 
-**Основания приёмки:** Codex `Round2-independent-review.md`:
-`CONDITIONAL PASS`; Windows `B1-B5-Round2-Integration-Report.md`:
-`CONDITIONAL PASS`; Codex `Final-integration-review.md`
-(2026-10-31): **`CONDITIONAL PASS — READY TO COMMIT WITH TRACKED RISKS`**.
-Это разрешение на узкий production-коммит, **не** полное принятие игрового
-DX12 renderer/F4.0 и **не** закрытие двух crashes.
+1. Сверить remote feature HEAD, source ancestry F4.0-B → F4.1-E и реальные файлы. Ничего повторно пушить не требуется.
+2. Прочитать `GameDx12StaticScene`, `GameDx12Bridge`, `level.geom` parser, tree PM, MT_LOD traversal, материалы и legacy R4 instrumented code, проверить input bounds и GPU ownership.
+3. Запустить адресную clean camera-on Release сборку на выбранном exact SHA; Jupiter native DX12 Present/camera/GBV. Отдельно R4 feature-off Jupiter/Zaton с **exit 0**, по возможности feature-on. Предыдущий R4 smoke достиг уровня, но normal quit 0 ещё не доказан — [#7](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/7).
+4. Ветки feature и `prypiat` разошлись. Для integration candidate использовать отдельный worktree от актуального main, сопоставить shared files и PhysX, протестировать объединённую версию. Не force-push и не blind merge.
+5. Независимое code review: concrete source findings, verified tests, scope limitations, рекомендация. **Merge отдельным решением владельца**.
 
-| Направление | Состояние на 2026-10-31 | Доказательства / условия |
+**Гейт F4.1-E:** реальный static ID/type/mesh coverage, GPU-safe lifecycle, R4 clean regression и понятная source/binary provenance; динамическая сцена F4.2 не требуется для статического gate, но без неё «вся игровая карта» ещё не готова.
+
+## 4. F4.2 — подробный план игровых объектов и level details
+
+**Результат:** двери, висящие лампы, ящики и другие игровые rigid props в оригинальных координатах и состоянии; затем трава/малые детали в исходных местах. Не возвращать hardcoded sector IDs и не создавать второй VFS loader.
+
+**Checkpoint 21–22 ноября 2026 — F4.2-A/B опубликован; независимое ограниченное source review начато.** Опубликованная [ветка F4.2](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/tree/feature/f42-game-visuals-details) имеет проверенный remote HEAD `7d5dc1858922ebbbdee845b0967b44b8d679a42f`, подтверждённый базис F4.1-E и 11 коммитов F4.2. Заявленный tested code SHA `5bbf53966`. [Проверены непосредственно C++-пути snapshots, rigid OGF, level.details, frame buffers, lifecycle](dx12-f42-independent-source-review.md): no confirmed critical error in the reviewed paths; **independent Windows build and GPU/evidence replay NOT RUN**. Ни один F4.2 кодовый коммит не слит в `prypiat`.
+
+| Область | Авторское игровое evidence | Открытая граница |
 |---|---|---|
-| **Claude B1–B5 Round 2 (production-only)** | ✅ **В Git (`prypiat`), Codex CONDITIONAL PASS** | 7 разрешённых файлов, включая новый header; B1 порядок `Execute → Signal → Present`, B2 `GetCommandLineW` и Unicode export, B3 first-instance, B4 throttling, B5 lifecycle; test hooks находятся за compile-time guards и **не включены** в проверенных shipping defines |
-| **Build и обычный runtime** | ✅ **Feature-on сборка и игровые тесты по Windows evidence**, независимое delta-review | Ручные `Release|x64` и `ReleaseDX12|x64` MSVC exit 0, post-build 0; новый `xrEngine.exe`: две реальные Jupiter-сессии, epoch `1→2→3→4`, teardown=2, exit 0; game IPC 1201 кадров/0 protocol/CRC errors; Unicode export. Codex проверил compilation logs/артефакты, самостоятельно повторил standalone DX12 и Unicode export, **не** полный Jupiter/IPC runtime |
-| **Standalone DX12 smoke** | ✅ **Независимый аппаратный повтор Codex** | Fence 49/0, geometry 245/0, visibility 1519476/0, GPU resize/GBV/InfoQueue/Shutdown; **не** игровой DX12 frame |
-| **F4.0-B3-B2B persistent GPU evidence (P1–P4)** | 🔴 **Отдельный патч, НЕ в Git; Codex REQUEST CHANGES** | Исходные single repro и hardware GPU replay проверены, но extended audit нашёл 8 нарушений integrity (включая sampled-set false PASS, false FAIL hash, fence sentinel и Unicode relocation); Round 3 исправления требуют отдельной независимой приёмки |
-| **Shutdown: `GamePersistent::OnFrame`** | 🔴 **P2, UNRESOLVED** | Возможный `Level().name()` при `g_pGameLevel==nullptr`; старый crash `0xC0000005` после teardown. Причина и статус pre-existing/regression не доказаны. Отдельный guard fix, baseline A/B и регрессия перед следующим F4.0 acceptance |
-| **Shutdown: `CMainMenu::Activate`** | 🔴 **P2, UNRESOLVED** | Direct-start `-start ...` + `quit`: null `m_startDialog`, `MainMenu.cpp:147`, `0xC0000005`; PDB/minidump сопоставлены. Связь с B1–B5 **не подтверждена**, baseline A/B не выполнен; отдельный issue/fix/review |
-| **B3 IPC reconnect / handles** | ◻ **NOT TESTED на новом integration binary** | Проверены single connection/1201 кадров и отдельные B3 Win32/transport тесты. Перед последующим transport acceptance: потеря receiver во время overlapped write, reconnect, порядок/CRC, handle counting и teardown |
-| **Build bootstrap/automation** | 🟡 **P3, не закрыт** | `prepare-b1b5-integration.ps1 -BuildRelease` завершился exit 1 (нет gitignored vendored dependencies, нехватка места `D:`, ошибка создания корня `D:`); последующая ручная feature-on сборка exit 0. Исправить зависимости и явные feature properties в отдельной задаче, не объявлять script PASS |
-| **F4.0 — игровой DX12 frame** | ⬜ **НЕ ПРИНЯТ** | Ещё нет принятой отрисовки реальной геометрии Jupiter внутри OGSR DX12 runtime; standalone consumer и корректная камера не заменяют in-game frame/renderer, DX12→DX11 fallback и full lifecycle acceptance |
+| **Rigid objects** | 559 объектов с валидной rigid-позой; 115 отправлены в 130 draw calls; реальные двери/ящики/лампы видны | 5 отклонено из-за weighted vertices или неподдержанного материала; все dynamic/animated классы ещё не охвачены |
+| **Динамическая поза** | Створка изменила bone pose на ~1,35 рад при прежней world matrix; удалённая дверь исчезла со следующего Present; физический ящик прошёл около 4,5 м за 30 кадров | Проверить actual OGF/bone source, полный lifecycle и отсутствие stale draw на других уровнях |
+| **Level details** | 16 оригинальных моделей; дорожная сцена: 3573 экземпляра / 7 draws; участок интерьера: 2898 / 13 | Проверить parity распределения, LOD/ветер/opacity и VRAM на движении и дальних ракурсах |
+| **GPU** | В нормальных DX12 прогонах Debug Layer/GBV/InfoQueue reported 0 warnings/errors, есть 30 consecutive frames; resize, Jupiter→Zaton прошли | Системный TDR **NOT RUN**; synthetic device-loss прекратил новые кадры и удержал ресурсы до выхода — восстановление device **не доказано** |
+| **DX11/R4** | По сообщению исполнителя feature-off Jupiter и Zaton дали реальный кадр и normal exit=0 | Независимая проверка exact binaries/run scripts и сравнения с `prypiat` ещё предстоит |
 
-**До следующего F4.0 milestone acceptance:** отдельно закрыть либо доказательно
-классифицировать оба shutdown crashes (с сохранением GamePersistent cleanup),
-протестировать нужные reconnect/handle и интеграционные lifecycle gates и
-проверить итоговую игровую DX12-сборку. Реальный TDR, Engine ASan и полный
-игровой DX12→DX11 fallback не были проверены в рамках данного B1–B5 review;
-не записывать их как PASS. Исправления B3-B2B Round 3, PhysX и PBR **не**
-входят в эти два производственных коммита.
+**Визуальные расхождения на приложенных кадрах:** R4 интерьер значительно темнее, с NPC и действующим освещением, тогда как DX12 ещё имеет плоское освещение и отсутствие показанных NPC; на левом арочном проёме DX12 заметны границы/прямоугольные участки, требующие source-backed проверки; открытая сцена DX12 имеет однотонное небо вместо погодных облаков R4. Не объявлять эти отличия исправленными в F4.2: часть относится к F4.3/F4.4 и запланированному [F4.2-SKY #15](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/15). Декали остаются [Issue #13](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/13).
 
-Ниже сохранена **историческая сверка на 2026-10-30**: её предыдущие статусы
-`B1–B5 Round 2 не в Git` больше не являются актуальными после данной записи.
+**Tech Lead gate:** F4.2-A/B **PUBLISHED; AUTHOR GAMEPLAY EVIDENCE PASS WITH NOTES; FOCUSED INDEPENDENT SOURCE REVIEW WITH NOTES; FULL ACCEPTANCE/PRODUCTION MERGE HOLD**. Из исходников подтверждён [риск CPU frame preparation/timing #16](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/16), но факт падения FPS пока не установлен. Нужны адресные Windows/GPU и R4 проверки на финальном бинарнике, не очередной общий аудит. Следующий функциональный пакет — собственное небо [F4.2-SKY #15](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/15), затем остальные R4 paths из [матрицы паритета](dx12-r4-render-parity.md).
 
-### Актуальная сверка статусов проекта — 2026-10-30
 
-**Источник истины и уровни доказательств:** ветка `prypiat` после
-документального коммита `3e9fe8b7`; последний коммит **с исходным кодом
-F4.0** — `920a3f168d8820ffbb065c1027b739eaaac27788` (B3-B2A).
-Ниже **«в Git»** означает наличие кода в ветке, **«отчёт DeepSeek»** —
-тесты Windows/GPU, заявленные и документированные исполнителем, а
-**«ревью Codex»** — независимая проверка в указанном объёме. Эти уровни
-не взаимозаменяемы. Необъединённые патчи, локальные worktree и отчёты
-не повышают статус кода в `prypiat` автоматически.
 
-| Направление | Состояние на 2026-10-30 | Доказательства / оставшийся гейт |
+### F4.2-A — game-owned skeletal rigid visuals
+
+Проверить `CPhysicObject`, `Render->model_Create`, `CKinematics` и реальные `MT_SKELETON_RIGID` OGF: дверь может содержать bone `door`; одной identity/world matrix не всегда достаточно. Поддержка анимированных NPC с несколькими костями — отдельная F4.4 задача.
+
+| Шаг | Реализация | Доказательство |
 |---|---|---|
-| **DX11/R4: A–C** | ✅ Исторически подтверждён рабочий baseline; нового полного ретеста нет | Старые результаты DLSS/NIS не считать свежей проверкой всех режимов |
-| **D — DX11 SSGI/Hi-Z** | 🔎 Исследование, без подтверждённого игрового PASS | D0–D2, отдельное решение о продолжении; не гейт DX12 |
-| **F0–F3.5.6A/B** | ✅ Standalone DX12 foundation и геометрия в Git | Исторические smoke/CPU/GPU результаты; **не игровой DX12 renderer**, не заявлять полного runtime/perf PASS |
-| **F3.5.6C — material/PSO** | ◻ Отдельный независимый PASS не подтверждён | Проверить перед полным F4 либо формально принять документированный минимальный эквивалент |
-| **F3.6A — X-Ray Asset Bridge** | ✅ Закоммичен `ccf0d22d` | Настоящий SoC OGF/DDS в standalone; не полноценная игровая сцена |
-| **F4.0-B1 / B2 / B2.3** | ✅ Код в Git | Jupiter geometry reader `0ef5aaf2`; game camera snapshots `77e71e47`; opt-in capture `60f2030e` |
-| **F4.0-B3A** | ✅ Код в Git | `4b120ca8`: standalone Jupiter DX12 offscreen validation, не игровой DX12 кадр |
-| **F4.0-B3-B1** | ✅ Код в Git | `61a75650`: real-game camera capture → standalone DX12 offscreen replay/validation; не подмена R4 |
-| **F4.0-B3-B2A** | ✅ Код в Git; Codex CONDITIONAL PASS в истории этапа | `920a3f16`: camera mailbox и Named Pipe → **standalone CPU receiver**; producer/consumer, не GPU renderer в игре; runE не закрыт |
-| **F4.0-B3-B2B — persistent GPU consumer / evidence** | 🟡 **Изолированный patch, НЕ в Git; DeepSeek: `READY FOR CODEX RE-REVIEW`** | После исходного Codex `REQUEST CHANGES` исправлены P1–P4; Windows по отчёту: CPU 97/0, evidence CPU 38/0, fault 33/33, два P4 harness 10/10 и 11/11, offline DX12 3/3 с Debug Layer/GBV и 0 InfoQueue errors/corruption; **повторное независимое Codex review не получено** |
-| **Claude B1–B5 Hardening (отдельный patch)** | 🔴 **Codex: `REQUEST CHANGES`; НЕ в Git** | B1 fence-ordering, B3 pipe, B4 logging, B5 duplicate teardown в основном подтверждены; B2 реальный Unicode CLI/quoted-tail не исправлен, B1 fault hooks не изолированы, full feature-on `xrGame` lifecycle не доказан, post-build `dbghelp.dll` завершался ошибкой |
-| **Claude B1–B5 Round 2** | 📝 Задание DeepSeek подготовлено, выполнение НЕ подтверждено | Исправить B2/guards B1, пересобрать feature-on `xrGame`, проверить lifecycle, успешный post-build; затем Codex re-review |
-| **runE / shutdown** | 🔴 `0xC0000005`, UNRESOLVED | Codex подтвердил null read после unload и опасный доступ к `Level().name()` до null-check в `GamePersistent.cpp:515`; **точный root cause и «pre-existing» не доказаны baseline A/B**. Отдельный worktree/fix |
-| **F4.0 — полноценный игровой DX12 frame** | ⬜ **НЕ ПРИНЯТ** | Нужны draw/submit в CoP runtime, реальный уровень/материалы, управляемая камера, validation, resize/reload/shutdown и DX11 fallback; standalone GPU PASS недостаточно |
-| **F4-PBR.0–4** | 📝 Архитектурный план в Git (`3e9fe8b7`), **код не реализован** | IX-Ray PBR проанализирован как референс; ещё нужны аудит OGSR THM/DDS, Material/PSO, G-buffer, GGX/IBL, игровой A/B и общий material lookup для DXR. Не гейт F4.0 или G3 |
-| **F5/F6 и G0–G5 (DXR)** | ◻ Запланированы; рабочего игрового DXR PASS нет | F5 temporal/F6 perf после игровой базы; G0–G2 можно исследовать отдельно, G3 — RT-тени, G5 — отражения после принятого PBR raster/material path |
-| **V — Volumetric Clouds** | 🔴 V2.3h-A03b-R02: независимый CPU audit **BLOCKED / STOP** (2026-11-01); V2 NOT ACCEPTED | HCS1/HCS2 не портировать в HLSL; следующий **R03A architecture review (PLANNED)**; GPU/игровой PASS отсутствуют. V независим от F4/G; см. датированный срез ниже |
-| **P — PhysX ragdoll** | 🔎 ODE/скелетная архитектура исследованы; P0–P2 НЕ ПРИНЯТЫ | Один NPC ragdoll сначала в OGSR DX11/R4; ODE fallback; не блокировать F4 |
-| **H, I–L, VFX, AUDIO** | 📝 Запланировано или исследуется; новые runtime PASS не предъявлены | Гейты и зависимости указаны ниже; не считать roadmap-решения реализованными возможностями |
+| **A0** | Source audit game entity creation/delete, visual type, bone/current pose, transform, visibility | Схема game→render object ownership |
+| **A1** | Game-thread immutable frame snapshot: object handle/generation, visual id, session, world/bone transform, visibility/bounds | Нет GPU worker чтения mutable game objects |
+| **A2** | Existing asset/GPU registry cache, real OGF geometry/material, bounded parsing | Не подменять игровые объекты тестовыми кубами |
+| **A3** | DX12 draw input/root constants, depth/material, serial owner GPU command recording | Двери, лампы и ящики появляются в сцене |
+| **A4** | Spawn/despawn, изменённая физическая поза двери/предмета, unload/epoch/fences | Нет stale draws/UAF |
+| **A5** | Source identity/type counters `candidates/visible/drawn/unsupported(reason)` | Понятно, что R4 рисует, а DX12 ещё нет |
+| **A6** | Same-camera R4/DX12: закрытая/открытая дверь, лампа, предмет | Реальные кадры, 30+ consecutive native Presents, GBV |
 
-**Проверяемые артефакты, не опубликованные в `prypiat`:**
+Объекты без visual и multi-bone unsupported типы не скрывать и не давать им фиктивные geometry IDs. [#11](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/11) / [#9](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/9).
 
-- **B3-B2B P1–P4:** DeepSeek Windows report
-  `F4.0-B3B2B-P1P4-Verify`, patch `B3B2B-P1-P4-final.patch`,
-  SHA-256 `C0F1982E854E6650117B75605D9AA4C9137ACD89A0A99F1C25315200CC8A4E6D`;
-  fresh apply / 11 из 11 файлов заявлены и зафиксированы в evidence.
-  **Недостаточно для ACCEPTED без повторного Codex review.**
-- **Claude B1–B5:** `B1-B5-full.patch`,
-  SHA-256 `A1C01996A1247AAF61A1BE9435A2C0D7BD5FA550CC422F8E2408F649003C10F9`,
-  14 файлов; DeepSeek первоначально заявил `CONDITIONAL PASS`, но
-  **последний независимый Codex verdict — `REQUEST CHANGES`**.
-  Production-only patch тоже не принят целиком из-за B2.
-- Факты тестирования всегда разделять на **independently executed**,
-  **log/evidence-verified**, **author-reported** и **NOT TESTED**.
-  Нет подтверждённых аппаратного TDR, полного current-format live
-  Jupiter с финальным `last` sample и штатного feature-on lifecycle.
+### F4.2-B — настоящие детали земли
 
-**Ближайший порядок (не означает разрешение на слияние патчей):**
+`level.details` — отдельный path `CDetailManager`; он не входит в 20 880 `level` visual ID. Нужно воспроизвести original instances, а не создать произвольную траву.
 
-1. **Codex re-review B3-B2B P1–P4:** независимо повторить исходные
-   false-PASS мутации, проверить оба harness и валидный GPU run.
-   Только после положительного вердикта планировать интеграцию.
-2. **DeepSeek Claude B1–B5 Round 2:** исправить B2 Unicode/CLI, изолировать
-   B1 fault hooks, доказать штатный B4/B5 feature-on lifecycle и post-build,
-   затем отправить в Codex. Не смешивать с B3-B2B.
-3. **runE:** отдельно воспроизвести baseline vs patched, подтвердить root
-   cause и провести regression disconnect/reload/quit; не маркировать
-   pre-existing без A/B.
-4. Продолжить **F4.0** до реального игрового DX12 кадра; после этого
-   реализовать **F4-PBR** для полноценного raster/material lighting.
-   Сохранять DX11/R4 fallback. B3-B2C/DXR не объявлять начатыми
-   лишь из-за наличия планов или подготовленных тестовых патчей.
-
-**Фиксация статуса:** изменения roadmap не выполняют сборку, тесты,
-интеграцию, перенос патчей или независимую приёмку сами по себе.
-Всё ниже, датированное 2026-10-25 и раньше, — исторический срез,
-который следует читать вместе с этой таблицей.
-
-### Историческая сверка выполнения DX12 и смежных направлений — 2026-10-25
-
-**Основание:** коммиты, доступные в `origin/prypiat` на момент сверки
-(HEAD `4b120ca81`), отчёты этапов и независимого аудита. Ниже отдельно
-различаются **наличие кода в Git**, **PASS по представленным тестам** и
-**полноценная приёмка игрового runtime**. Эта сводка исправляет устаревшие
-`NEXT / NOT STARTED` в исторических таблицах ниже, но не переписывает
-историю прежних решений. Сама правка roadmap не выполняет GPU-тесты.
-
-| Этап | Фактическое состояние на дату сверки | Основание / оставшийся гейт |
+| Шаг | Реализация | Проверка |
 |---|---|---|
-| **F0–F2** — аудит, ADR, bootstrap | ✅ Реализованы и зафиксированы; standalone DX12 bootstrap проверялся ранее | `b396cfb4`, `786e34f8`, `5520318e`; исторические GPU-тесты F2, не игровой renderer |
-| **F3.0–F3.3** — GPU-основа, GR Job System, CPU preparation | ✅ Standalone реализация и тесты по отчётам | `7ae6958d`, `09ca02357`, `5b0e4bbcb`; общий GR pool, Serial/Parallel/Verify, CPU snapshot; не FPS игры |
-| **F3.5.0–F3.5.2B** — ADR, representative snapshot, visibility/compaction, ordering | ✅ Код закоммичен, CPU/ASan и regression PASS по отчётам | `8b1c0525`, `84de634e`, `d6592f97`, `3ac497d3`; порядок opaque/transparent/HUD относится к representative CPU-пути |
-| **F3.5.3A/B** — sequential multi-list и parallel D3D12 command recording | ✅ Реализовано и проверено в standalone Smoke | `b5232622`, `53b82c5`; исторический H1 fence был **FAIL** для старой ревизии и позднее исправлен `d38ea6d8` |
-| **F3.5.4A/B** — scaling/telemetry | ✅ Инструменты и 1–8 draw lists закоммичены; ⚠️ полный performance acceptance не заявлен | `de162d81`, `98a1e0fc`; p99 дополнен в Audit Hardening; синтетические замеры не являются FPS или доказательством ускорения |
-| **F3.5.5A/B/C** — packet-driven GPU recording, batch planning, parallel packets | ✅ Реализовано для standalone | `aeb6a674`, `d02e2a44`, `6daa0b44`; игровой traversal по-прежнему не подключён |
-| **F3.5.6A/B + Audit Hardening** — object CB, indexed geometry registry, fault/timing fixes | ✅ Код и независимый delta-review PASS; **CONDITIONAL PASS** для всего проверенного standalone HEAD | `0659303f`, `5b025aaa`, `738d143c`; M1/L1 закрыты, H1 исправлен; не тестировались все реальные driver failures/TDR, race detector и полный игровой runtime |
-| **F3.5.6C** — material/PSO milestone | ◻ Отдельный PASS не подтверждён в просмотренной истории | Не подменять возможными минимальными ресурсами F3.6A; проверить нужный контракт перед полноценным F4 |
-| **F3.6A — X-Ray Asset Bridge** | ✅ Закоммичен реальный standalone X-Ray OGF/DDS path; **не** игровой CoP renderer | `ccf0d22d`, `docs/dx12-f3-6a-xray-asset-bridge.md`; SoC static mesh, external loose files, textured fallback, без публикации игровых ресурсов |
-| **F4.0-B1** — Jupiter geometry reader | ✅ CPU-only исходники закоммичены | `0ef5aaf2`; это декодирование данных уровня, не GPU игровой кадр |
-| **F4.0-B2 / B2.3** — game camera snapshots и opt-in capture | ✅ CPU-only camera и opt-in интеграционный код закоммичены | `77e71e47`, `60f2030e`; наличие кода не доказывает полноценный runtime DX12 capture |
-| **F4.0-B3A** — offscreen Jupiter validation | 🛠 Код standalone offscreen validation добавлен в Git; независимый GPU PASS этой сверкой не подтверждён | `4b120ca81`; отделять test harness от кадра игрового процесса |
-| **F4.0 целиком** — реальный игровой DX12-кадр | ⬜ **НЕ ПРИНЯТ** | Нужны CoP/OGSR runtime, управляемая камера, видимая реальная геометрия и текстуры через DX12, depth/GBV, визуальный контроль и DX11 fallback |
-| **V — Volumetric Clouds** | 🔴 **2026-11-01:** V2.3h-A03b-R02 — BLOCKED на CPU geometry gate; V2 не принят | Исторически V0 audit PASS WITH NOTES, V2.1 checkpoint, V2.2 — этап отчётов до R02; R03A (READ-ONLY) — следующий предложенный гейт; не блокирует F4/G |
-| **P — PhysX ragdoll** | 🔎 Архитектура и исследование ODE locomotion; **ragdoll P0–P2 не приняты** | Аудит ODE не равен интеграции PhysX; целевой первый NPC ragdoll в OGSR DX11/R4, ODE fallback |
-| **G — Hybrid DXR** | ✅ Архитектурное направление принято, реализация DXR не подтверждена | `22875a0`; Control/Metro — ориентиры, не готовый RT pipeline |
+| **B0** | Source audit detail format, slots, object IDs, transforms, R4 draw/LOD | Доказаны структуры и units |
+| **B1** | Level/session-owned VFS snapshot, bounded parsing, deterministic errors | Нет чтения/декомпрессии в frame loop |
+| **B2** | Cache исходных detail meshes и alpha DDS/THM | Нет дублированных VB/IB на каждый instance |
+| **B3** | GPU instancing, camera visibility/distance/LOD/density, per-instance data | Реальное расположение и плотность как у R4 |
+| **B4** | Shared game queue/frame/descriptor policy и safe retirement | InfoQueue/GBV; VRAM budget |
+| **B5** | Matched улица/трава/лес, camera move, stat counts | Нет систематических пропусков/pop-in |
 
-**Границы:** работающий в Smoke DX12 путь, включая параллельную запись и
-поддержку настоящего SoC mesh, **не тождественен** замене R4 в игре.
-В F4.0 пока нельзя ставить PASS из-за наличия CPU readers, capture adapters
-или standalone GPU harness. Не считать тестовые hashes и p50/p95/p99
-доказательством стабильного игрового FPS. Legacy DX11/R4 должен сохраняться.
+**Критерии F4.2:** реальные объекты и оригинальные детали, source-backed game/world transforms, корректное создание/удаление, GBV + R4 regression. Wind и advanced foliage LOD возможно отдельно, но нельзя выдавать отсутствие detail vegetation за завершённый этап. [#12](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/12).
 
-### Историческая сводка статусов (снимок 2026-10-14/19; актуальная сверка — 2026-10-30 выше)
+### F4.2-SKY — ранняя интеграция нашего неба (решение владельца 2026-11-21)
 
-| Этап | Статус | Следующее действие |
+**Историческая цель (21.11):** ранний перенос собственного sky/cloud без предварительного полного повторения R4. **Актуальное решение владельца от 29.11, #15 — supersedes прежний порядок:** сначала восстановить оригинальное небо R4 и directional weather cubemaps (visible A/B + `#small` env A/B, weight/rotation/tint) для общего sky/lighting/water; плоский clear RGB и tint-only water fallback не приняты. После этого готовить **opt-in Volumetric 3D** из существующего ray marcher, не второй sky/weather engine. [Issue #15](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/15) · [R4 owner Jupiter baseline](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/706d5fdf6da87cc817052b3ff63cee4d61282c53/docs/dx12-f43-q-r4-owner-jupiter-baseline.md) · [R6 environment boundary](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/c78c9465d08eb0da2df3b64799fdc5ce6ef37824/docs/dx12-f43-q-r6-ixray-solar-environment-plan.md).
+
+**Порядок (29.11):** SKY-0/1 сначала — общий environment snapshot и original R4 sky parity в актуальном native renderer. Математический аудит V-MATH-01 завершён WITH NOTES, V-MATH-02 — отдельные исправления transition P1 параллельно восстановлению неба, без нового игрового pass. SKY-2 остаётся **HOLD** до принятых sky parity, source math, shared scene depth/linear HDR и GPU lifetime contracts. Не останавливать H0/ARCH-0, R6 solar visibility, текущие работы F4 и PhysX.
+
+| Шаг | Работа | Acceptance |
 |---|---|---|
-| A · DLSS 310.9.1 | ✅ Подтверждён: сборка и запуск CoP | Сохранить baseline и логи |
-| B1 · NIS submodule | ✅ Подтверждён в исходном roadmap | Зафиксировать SHA и проверить CI на чистой машине |
-| B2–B4 · NIS в движке | ⬜ Не реализован | Проверить compute-dispatch и ресурсы SDK |
-| C · Тюнинг DLSS | ⬜ Не реализован | Качество и семантика флагов |
-| D · DX11 SSGI / Hi-Z | ⬜ Исследование | D0 → D1 → D2, решение по результатам |
-| E · Техдолг | 🔎 Диагностика | Отдельные согласованные изменения |
-| F · Нативный DX12 | 🛠 Standalone F3.6A и частичные F4.0-B1/B2/B3A в Git; игровой F4.0 ещё не принят | Актуальная сверка 2026-10-25 выше; следующий гейт — реальный игровой DX12-кадр |
-| F3.2 · GR Job System (DX12 only) | ✅ Коммиты и тесты standalone подтверждены по отчётам | Сохранить GR только для DX12; DX11/R4/physics не подключены |
-| F3.5 · Multithreaded Renderer Foundation | ✅ F3.5.1–F3.5.6B в Git; standalone CONDITIONAL PASS по независимому аудиту | Не выдавать за игровой runtime; закрыть непроверенные hardware fault/race/perf гейты |
-| F3.5.1 · Representative snapshot prototype | ✅ Закоммичен `84de634e` | Далее выполнены F3.5.2A/B: culling, compaction, draw ordering |
-| G · DXR | 🆕 План, зависит от F | G0: проверка возможностей GPU/драйвера; архитектурный ориентир Control + Metro закреплён 2026-10-22, реализация не начата |
-| H · Многопоточность | ⬜ План | H0: базовые профили, H1 после RT-теней и отражений |
-| I · World Streaming | ⬜ Концепция | I0: аудит X-Ray ресурсов/уровней и ownership |
-| J · Высота / LOD / растения / тени | ⬜ Концепция | J0: инвентаризация LOD/detail/CSM |
-| K · Seamless World | ⬜ Возможность на базе I/J | K0: формат регионов и A-Life/AI constraints |
-| L · DX12/DXR portability / IX-Ray | ⬜ Предложение | L0: лицензии, сравнение API и границ интеграции |
-| P · PhysX ragdoll (OGSR DX11 → IX-Ray) | 🆕 Архитектура принята, реализация не начата | P0 → P1: аудит скелета и headless PhysX ragdoll; P2: один игровой NPC в OGSR DX11 |
-| V · Volumetric Clouds (DX12, параллельно F4.0) | 🔴 V2.3h-A03b-R02 **STOP / NOT ACCEPTED** (CPU audit 2026-11-01) | R03A — следующий READ-ONLY архитектурный этап (не начат); без HLSL-порта HCS1/HCS2; V-L и V-S остаются отложенными, V не блокирует F4.0 |
+| **SKY-0 — data contract** | Прочитать реальный R4 `CEnvironment`/CurrentEnv и stand-alone sky/cloud source; source of truth — игровое время суток, weather cycle/WeatherFX, солнце, ветер, fog и coverage. Один immutable per-game-frame snapshot | Никакого второго погодного таймера, world weather RNG или чтения mutable CEnvironment из GPU worker |
+| **SKY-1 — original R4 sky parity (P0)** | Visible sky cubemaps A/B, separate env `#small` cubes A/B, interpolation/rotation/tint, original Classic cloud overlay; shared texture ownership/bindings for sky/lighting/water in game-owned DX12 | Matched R4/Native Jupiter/Zaton, indoor/outdoor/day-night/weather, correct directional water reflection inputs; no new cloud pass or automatic HDR acceptance |
+| **SKY-2 — облачный volume pass (HOLD)** | Только после SKY-1 acceptance, 2 math P1 correction, shared scene depth/linear HDR and ABI contracts; cloud-only RGB/T из существующего ray marcher, сначала static opt-in, затем corrected transitions | Реальный game-owned кадр без второго tone map/fog, correct depth/occlusion and depth-aware upscale, fence-safe lifetime; не production PASS |
+| **SKY-3 — fallback & quality** | В DX12 режимы Classic 2D и optional Volumetric 3D; Classic безопасен при отсутствии/ошибке 3D. DX11/R4 не меняем | При выключении 3D корректное обычное небо, без сломанного кадра; без двойного слоя старых и новых облаков |
+| **SKY-4 — validation** | Jupiter indoor/outdoor, Zaton, day/night, rain/overcast, camera motion, resize/reload/close; GPU Debug Layer/GBV, 30+ captures, GPU ms/VRAM | Targeted game evidence, прозрачная таблица NOT RUN/known gaps, измеренная цена и нормальная lifetime |
 
-### Обязательные правила работы
-
-1. **Не ломать рабочий DX11:** каждый эксперимент из F/G изолирован веткой/
-   конфигурацией; первоначально DX11 остаётся основным путём и способом отката.
-2. **Сборка ≠ работающий рендер:** отдельно фиксировать compile/link, запуск,
-   кадр, переключение режимов, визуальные регрессии и производительность.
-3. **Никаких оценок FPS без измерений:** сохранять сопоставимые сцены, разрешение,
-   настройки, логи, GPU timings и скриншоты (желательно RenderDoc/Tracy).
-4. **Текущие записи о выполнении не переносить автоматически:** статус меняется
-   только при предъявлении проверяемого результата и коммита.
-5. **Путь CoP:** `Game/Resources_CoP_1.6.02/gamedata/`; точные регистры
-   имён файлов проверять по реальному дереву, а не по старым описаниям.
+**Текущее ограничение:** standalone V-WEATHER-01C-B всё ещё **HOLD** с нерешёнными R4-R2 диагностическими issues, а V1/V2 formal visual/performance acceptance ещё нет. **Раннее подключение не превращает экспериментальные облака в production-approved**: не переносить опасный standalone control/diagnostic loop в игру, исправить source/ownership issues перед продвижением. В игре нет отдельного cloud-owned device, swapchain, queue, GR scheduler или погоды. Не ломать существующий R4 fallback, не сливать renderer code в `prypiat` без отдельного решения.
 
 ---
 
-## Этап A — Обновить DLSS SDK 310.7.0 → 310.9.1
+## 5. Следующие этапы F4.3–F5 и DXR
 
-**Приоритет:** высокий · **Риск:** низкий · **Сложность:** дни
-**Статус:** ✅ **выполнено 2026-10-14** — правка внесена, совместимость проверена,
-сборка подтверждена.
+| Пакет | Работа | Acceptance |
+|---|---|---|
+| **F4.3 — оригинальные материалы и освещение** | R4 DDS/THM/shaders, opaque/cutout/**blend**, normal/depth, исходный sun/local light/shadows и связка с нашим ранним F4.2-SKY | Исходные R4 материалы/свет совместимы с нашим sky, вода и стекло без неверных opaque patches; [#6](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/6) |
+| **F4.4 — полная функциональность R4** | Multi-bone NPC/mutants, оружие/HUD, particle groups, muzzle flashes, следы попаданий, кровь, wallmarks, scripted draw, погодные эффекты, **исходная постобработка R4** | Инвентарь [R4→DX12](dx12-r4-render-parity.md) закрывает реальные gameplay классы и пассы; matched scenes без необъяснённых пропусков |
+| **F4.5 — проверка полного переноса** | Матрица эффектов/объектов и визуальные регрессии; `vid_restart`, level change, resize/alt-tab, device loss, repeated teardown, CPU/GPU/VRAM budgets | No unexplained R4-only rendering family, no UAF/GBV errors, normal exit, genuine DX11 fallback |
+| **F5 — качество и масштабирование после паритета** | Motion vectors, jitter/history, TAA/DLSS/FSR, upgrade legacy textures/materials в отдельном контролируемом пакете | Исходные сцены не деградируют; качество в движении и GPU/latency budget |
+| **DXR G0–G2 — после паритета** | Feature detection, ordinary BLAS/TLAS, geometry IDs, RayQuery/DispatchRays | Correct hit geometry и safe AS lifetime, raster-only fallback |
+| **DXR G3–G5 — развитие RTX** | RT shadows → reflections → при необходимости GI, dynamic/foliage AS | Прирост качества при контролируемой стоимости и сохранении функциональности R4 |
 
-### Что сделано
+**Жёсткая граница между переносом и модернизацией:** пока не обеспечен полный перечень необходимых R4 render paths (объекты, инстансы, эффекты, декали, освещение, существующая постобработка, HUD) и рабочий gameplay на DX12, **новые художественные текстуры/PBR и RTX не являются приоритетом и не заменяют недостающие системы**. Исключение — минимально необходимая реализация старого материала/света/паса, без которой невозможно воспроизвести существующее содержимое. Крупные открытые уровни X-Ray затем получат hybrid raster/RT, а не обязательный full path tracing. Совместимость исходных DDS/THM и R4 shader semantics сохраняется.
 
-`Update_Components.cmd:26`:
-```diff
--git clone --branch v310.7.0 --depth 1 ... 3rd_party/Src/NVIDIA_DLSS/DLSS
-+git clone --branch v310.9.1 --depth 1 ... 3rd_party/Src/NVIDIA_DLSS/DLSS
-```
+### F4.3-MT / F4.4 — оставшиеся функции игрового рендера (уточнение 2026-11-24)
 
-### Проверка совместимости (по исходникам SDK, не предположение)
+**База инвентаризации:** [Draft PR #22, FR2](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/pull/22), проверенный source HEAD `35b463272f8a06e0036dbac5c9b4de5e26d3d62f`. В [#32](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/32) собраны остаточные дефекты света, теней, flora bounds, воды и стабильности. Экспериментальные FR3-исправления и [GR preparation](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/tree/experiment/f43-mt-preparation) опубликованы раздельно, но не означают Windows/GPU/gameplay acceptance. Их объединение — отдельная экспериментальная интеграция после технической проверки. [#40](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/40) и #33–#39 задают GR lifecycle, snapshots, packets, parallel preparation/recording, ordered submission и scaling; не создавать новый scheduler. Игровая приёмка владельцем, merge кода только по отдельному разрешению.
 
-| Проверка | Результат |
+**Нумерацию сохраняем:** F4.4 — восстановление оригинальных игровых графических возможностей; F4.5 — полная приёмка; F5/PBR/G и расширенные VFX — модернизация после соответствующих гейтов. F4.2-SKY остаётся согласованным ранним исключением. Подэтапы ниже — детализация уже существующего F4.4, а не параллельный второй roadmap.
+
+| Подэтап | Обязательный перенос / остатки | Acceptance |
+|---|---|---|
+| **F4.4-A — Classic Particles** | Оригинальные ParticleEffect/ParticleGroup, эмиттеры, billboard/ориентация/анимация кадров, texture/material flags, alpha/additive blend, depth test, сортировка, время жизни и attachment; огонь, дым, пар, искры, пыль, взрывы, вспышки, брызги, декоративные и scripted particles. Сначала сохранить CPU-симуляцию и игровые события; GPU-симуляция — отдельное улучшение. | Костёр, пыль, взрыв, выстрел, брызги и scripted emitter на matched R4/DX12; spawn/stop/reload, bounded upload и корректная прозрачность |
+| **F4.4-B — Dynamic Wallmarks** | Runtime decals: следы пуль, кровь, копоть, статические и skeletal wallmarks; проекция/clip, материал, освещение, depth bias, lifetime/capacity и деформация с костями. Не путать с уже частичными запечёнными накладками F4.3 / [#13](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/13). | Попадания в разные поверхности, движущийся NPC, серия попаданий, устойчивость при движении камеры, удаление/reload |
+| **F4.4-C — Classic Anomalies & Special FX** | Визуальные события CustomZone/FryupZone/TorridZone/GraviZone/ParticlesObject; электрические дуги, огненные/гравитационные вихри, кислотные/пространственные эффекты, пыль, пси-воздействия по фактическим ресурсам; distortion (тепловое и пространственное), emissive/glow, soft/depth-aware particles, исходные screen FX. Переиспользовать A и общие прозрачные проходы; не менять damage/collision/bolt/звук/тайминги. | Idle/awake/blowout/bolt, вход/выход зоны, несколько эффектов, правильное перекрытие геометрией, те же gameplay события; все реальные классы из gamedata классифицированы |
+| **F4.4-D — Combat & Viewmodel** | Отдельный first-person HUD render pass (руки/оружие/позы, прицелы и scope depth, анимации, фонари/лазеры), трассеры, вспышки, гильзы, debris/малые projectile visuals и эффекты попаданий по фактическим путям R4. Проверить оставшиеся visual types, attachments/equipment, mutants, LOD, breakables; не дублировать имеющийся skinning/rigid pipeline. | Стрельба, перезарядка, смена оружия, scope, фонарь, движение NPC/attachments, разрушение; правильные camera/depth semantics |
+| **F4.4-E — Environment & Weather** | Закрыть F4.2-SKY [#15](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/15)/[#21](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/21), используя существующие облака и Classic 2D fallback; fog, дождь/брызги, wet surfaces, puddles/water, thunderbolt/lightning, lens flare, солнечные лучи, ветер/анимация foliage, погодные переходы и выбросы. Один CEnvironment snapshot, не новый погодный runtime. | День/ночь, помещение/улица, дождь, гроза, выброс, ветер и переходы, совпадающее игровое время; проверка воды/луж, HDR/depth compositing |
+| **F4.4-F — Native UI / Fonts** | DX12 backend UI render primitives, шрифты, HUD indicators, crosshair, minimap, inventory, PDA, dialogue/menu, loading screen, subtitles, scripted overlays/debug draw; совместимость render interfaces и оригинальных атласов. | Полный цикл меню→игра→инвентарь/PDA→save/load→выход; правильное масштабирование, resize и input, без второго владельца swapchain |
+| **F4.4-G — Legacy Postprocess & Frame Composition** | Оригинальный R4 набор по source inventory: linear HDR scene color, tone mapping/exposure, bloom, исходные AA/AO (SSAO/HBAO где есть), DoF, motion blur, color correction, raindrops, night/thermal vision, hit/psy screen FX, distortion composite. Проверить порядок sky/opaque/transparent/water/FX/HUD/UI, depth read/copy, gamma и RT lifetime. Новые temporal upscalers — F5, не путать с наличием DLSS в R4. | Matched weather/exposure, независимые toggles, корректность screen effects/vision modes, UI читаем, GPU timestamps/VRAM, отсутствие двойной gamma и конфликтов SRV/RTV/DSV |
+| **F4.4-H — Rare Paths & Mod Compatibility** | Инвентаризация остальных зарегистрированных R4 visual/material/render interfaces, scripted/mod draw, LOD/HOM/portal и специальные shaders/feature flags. Неизвестные или редкие классы не скрывать в aggregate draws. | Для каждого реального path явный статус, source→DX12 counterpart, test/обоснованный fallback; обновлённый [реестр паритета](dx12-r4-render-parity.md) |
+
+**Референсы существующего кода (не разрешение на слепое копирование):** [ParticleEffect](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/35b463272f8a06e0036dbac5c9b4de5e26d3d62f/ogsr_engine/Layers/xrRender/ParticleEffect.cpp), [ParticleGroup](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/35b463272f8a06e0036dbac5c9b4de5e26d3d62f/ogsr_engine/Layers/xrRender/ParticleGroup.cpp), [WallmarksEngine](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/35b463272f8a06e0036dbac5c9b4de5e26d3d62f/ogsr_engine/Layers/xrRender/WallmarksEngine.cpp), [CustomZone](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/35b463272f8a06e0036dbac5c9b4de5e26d3d62f/ogsr_engine/xrGame/CustomZone.cpp), [ParticlesObject](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/35b463272f8a06e0036dbac5c9b4de5e26d3d62f/ogsr_engine/xrGame/ParticlesObject.cpp), [Tracer](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/35b463272f8a06e0036dbac5c9b4de5e26d3d62f/ogsr_engine/xrGame/Tracer.cpp), [R4 render phases](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/35b463272f8a06e0036dbac5c9b4de5e26d3d62f/ogsr_engine/Layers/xrRenderPC_R4/r4_R_render.cpp), [Environment](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/35b463272f8a06e0036dbac5c9b4de5e26d3d62f/ogsr_engine/Layers/xrRender/dxEnvironmentRender.cpp), [UI](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/35b463272f8a06e0036dbac5c9b4de5e26d3d62f/ogsr_engine/Layers/xrRender/dxUIRender.cpp), [Font](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/35b463272f8a06e0036dbac5c9b4de5e26d3d62f/ogsr_engine/Layers/xrRender/dxFontRender.cpp). Проверить фактические callers и материалы в актуальном source/gamedata перед реализацией.
+
+**Зависимости:** сначала стабилизировать F4.3 и GR-костяк (#32/#40); A/B — ближайший функциональный пакет, C использует A + общий distortion/composite, D использует A/B/F, E идёт по существующему SKY/V треку, F может идти независимо, G предоставляет необходимые frame targets по мере потребности A–E (не откладывать обязательный HDR/depth контракт до конца). F4.5 закрывает общую матрицу, lifecycle и производительность. Не требовать строго последовательной разработки независимых модулей; не сливать непринятый код.
+
+**Общие контракты:** один native device/queue/frame; owner capture существующих game events и immutable snapshots; GR только безопасная CPU preparation/recording, не live game object access. Fence-safe dynamic buffers и descriptor ranges, bounded particle/decal budgets, deterministic order там, где это требуется; сохранение оригинальных эффектов до улучшения. Для stochastic FX — event/seed/timing tolerance и видео, не ложное совпадение pixel hash. F4.4-C — классический перенос аномалий, **не** замена запланированного в §12 A-VFX0–2 улучшения через compute/Flow/PhysX. Функциональный перенос не зависит от NVIDIA Advanced.
+
+### Сквозной принцип: ни одна графическая возможность R4 не должна потеряться
+
+**Обязательный реестр полноты R4 → DX12:** [техническая матрица путей рендера](dx12-r4-render-parity.md) · [Issue #14 — No feature left behind](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/14). **Статическое совпадение 20 880 visual ID не подтверждает полной функциональности игрового рендера.** Кроме геометрии есть независимые GPU paths: динамические игровые объекты, детали, частицы, wallmarks/декали, кровь/следы попаданий, свет и тени, небо/погода, UI/HUD, оружие, постобработка и редкие игровые эффекты. Список продолжают уточнять по **реальному source R4**, а не считать закрытым по этой формулировке.
+
+| Шаг | Обязательный инженерный результат |
 |---|---|
-| 42 API-символа `NVSDK_NGX_*` / `NGX_*` из движка в 310.9.1 | 42/42, отсутствующих 0 |
-| `nvsdk_ngx_helpers.h` тянет `nvsdk_ngx_helpers_d3d.h` | да, `:116` |
-| 4 `.lib` из `AdditionalLibraryDirectories` | все на месте |
-| `rel/` + `dev/` DLL для post-build | обе на месте |
-| `NVSDK_NGX_DLSS_Hint_Render_Preset_*` | без перенумерации |
-| `NVSDK_NGX_PerfQuality_Value` | идентичен побайтно |
+| **Инвентаризация R4** | Перечень всех producer→render interfaces→draw/phase функций; source file/function, тип, эффект, нужные материалы и состояние. Каждая строка имеет статус `VERIFIED / PARTIAL / MISSING / DEFERRED / UNKNOWN` |
+| **Машинная проверка** | Создать структурированный `render-parity.json/csv`, source/visual/effect IDs и deterministic matched gameplay events; отличать loaded, submitted, visible, culled и skipped с причинами |
+| **Игровые сценарии** | Сравнение R4/DX12 в интерьере и на открытой локации, при стрельбе и взрывах, появлении крови/декалей/частиц, в дождь и ночью, с HUD и спецэффектами; transient effects сравнивать с учётом времени и недетерминированности |
+| **Контроль новых этапов** | F4.2–F5 обновляют реестр вместе с кодом и адресными тестами; обнаруженный неизвестный R4-only класс не должен silently disappear |
+| **Общая приёмка DX12** | **Не принимать «полный игровой DX12»**, пока не классифицированы все обнаруженные R4 render paths, а нужные для игры классы не реализованы, не проверены или явно не отложены с обоснованным fallback |
 
-Preset L/M включатся автоматически через `DlssDllVersionAtLeast(310,5,0)`
-(`RenderTargetPhaseAA.cpp:248`).
+Это **не новый блокер для текущей разработки F4.2**: read-only аудит может выполнять отдельный субагент, пока основной разработчик пишет DX12-код. Не проводить бесконечные повторы старых проверок: по каждому классу — одна отслеживаемая строка, evidence, ответственный этап и Issue при дефекте. Мерцание декалей уже зафиксировано отдельно в [#13](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/13).
 
-### Результат сборки
+## 6. Сохранённые архитектурные решения F/GR/PBR
 
-```
-bin_x64\xrEngine.exe     31 463 424 Б (CoP)   валидный PE
-bin_x64\nvngx_dlss.dll   310,9,1,0   NVIDIA Deep Learning SuperSampling
-bin_x64\OpenAL32.dll
-23 проекта, 1315+ объектов, ошибок компиляции — 0
-```
+> **Инженерная спецификация из истории проекта — Один GR Job System и CPU preparation.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
 
-### Рантайм-проверка CoP (подтверждено)
+### ENGINE-HARDENING — Integration Architecture & Correctness (2026-11-28; H0 ACTIVE)
 
-Билд установлен в `D:\Games\S.T.A.L.K.E.R. Call of Pripyat`; оригинальные
-`xrEngine.exe` и `OpenAL32.dll` сохранены рядом как `.bak`.
+**Единая координация:** [Issue #51](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/51) — сводный реестр 17 TD Hydrogen, 9 AUD-R3 и существующих задач, доказательства, coverage gaps и последовательность H0–H6. [#50](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/50) — архитектура рендерера; [#41](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/41) — quality, [#40](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/40) — GR, [#14](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/14) — parity. Не дублировать implementation issues; #51 координирует интеграцию и Core/engine correctness, #50 — границы графических подсистем. Аудит Hydrogen принят WITH NOTES, R3 source findings не равны доказанным runtime root causes.
 
-| Проверка | Результат |
-|---|---|
-| `r_aa_dlss_version` | 310.9.1 |
-| Апскейлинг Balanced | 1485x928 -> 2560x1600 |
-| Пресеты DLSS | переключаются и применяются |
-| FSR3 / TAA / SMAA | работают без падения |
+**Повторная удалённая сверка 28 ноября:** до этого документационного изменения prypiat `bb904905f58c8d8c8040afd1cb739a0264397c0a`, experiment/f43-csm-r2-c `29dce4080154a0b1873609f1ba42f63fb26fdaf9`; [Git comparison](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/compare/bb904905f58c8d8c8040afd1cb739a0264397c0a...29dce4080154a0b1873609f1ba42f63fb26fdaf9): diverged, 147 ahead / 73 behind, merge base `01bcc0b7ad4ec858b5f72987248e747309c9beda`. Старый показатель 199 относился к другому срезу. Не объединять все коммиты одним merge. [Утверждённый Modular Native DX12 Production ADR от 27 ноября](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/29dce4080154a0b1873609f1ba42f63fb26fdaf9/docs/dx12-modular-production-adr.md) присутствует в experiment, отсутствует по этому пути в prypiat; F4-ARCH развивает его, не заменяет. H0 планирует перенос согласованных документов и исправлений в интеграционный baseline, без автоматической интеграции кода.
 
-### Что осталось
+**Подтверждено чтением обоих refs:** VFS TD-14 — отдельный локальный mutex в register/unregister общего `g_open_files` и unsafe `*desc` в miss fallback присутствуют в обеих ветках. TD-05 — transactional insertion / DestroyOpenReader rollback существует в experiment, отсутствует в prypiat. CLevelGraph missing/truncated AI graph guard существует в experiment, отсутствует в prypiat; не писать повторно, проверить перенос и ресурсы. NativeFrame в experiment уже сигнализирует fence до Present и проверяет device removal/UINT64_MAX в Wait; TD-06/15 — исследовать failure states и callers, не объявлять release-before-ResizeBuffers нарушением lifetime. Точные source links и полный реестр — в #51. Сборок и GPU-тестов при этой сверке не было.
 
-Косметическая ошибка A1 (`XR_3DA.vcxproj:395-397`, post-build `dbghelp.dll`).
-EXE линкуется; падает только шаг копирования. Либо поставить
-«Debugging Tools for Windows», либо пропатчить в форке (этап E).
+| Этап | Работа | Гейт / связь |
+|---|---|---|
+| **H0 — Integration Provenance (ACTIVE)** | Remote baseline уже сверён; локальный git/worktree/build/evidence inventory, уникальная незакоммиченная работа, commit-to-feature matrix, exact refs, карта уже исправленного/открытого, ordered integration slices | Read-only plan, independent review, owner approval; без удаления worktrees и merge |
+| **H1 — Core/VFS Correctness** | TD-14 common locking всех readers/writers + safe null fallback; TD-05 reuse OOM rollback; перенос существующего CLevelGraph guard при необходимости | Изолированные slices, concurrent/absolute/missing/archive reads, fault injection, rollback, negative AI graph tests, R4 regression. Первый новый core code package после H0 |
+| **H2 — NativeFrame Safety** | TD-06/15 resize/create-target failure, Present, device removed/reset, known/unknown completion, quarantine, DRED | #19, #2/#3/#7 related; state table, fault injection, restart/reload/close, no unsafe reuse |
+| **H3 — F4.3 Hardware Acceptance** | Production PSO gate #49 (P0 уже сейчас), #41/#32, R3 findings #50; actual B/F modes, matched Jupiter | RTX production draw/readback, Debug Layer/GBV отдельно от perf, owner visual acceptance; не ждать H0/H1 для P0 |
+| **H4 — Reproducibility / Modular Enforcement** | TD-01/02/04/08–13/16: pinned deps, manifests/CI, warnings/ABI, docs/license, measured thread utilization, ADR enforcement | #50 ARCH-0/7, #40/#38/#39, #14. Без массового переноса файлов, объединения пулов по числу потоков или cleanup без инвентаризации |
+| **H5 — PhysX & Test Integrity** | G5.1-S3R-R2, story_id, disconnect/reload, save/load, acceptance logic, ODE fallback | ODE primary, PhysX opt-in; raw evidence, negative tests, separate visual/lifecycle acceptance; не расширять на живых NPC до ragdoll gates |
+| **H6 — Integration & Renderer Development** | Малые проверяемые интеграционные slices, ARCH-1–8, F4.4/F4.5/F5/DXR | R4 parity first, F4.2-SKY exception сохраняется; isolated DXR research only with separate approval, production enhancements after parity; merge отдельно |
 
-### Откат
+**Исполнение:** H0 и ARCH-0 координируются, не повторяют инвентаризацию. #49 P0 и уже начатое расследование R3 продолжаются параллельно; не останавливать ради общего рефакторинга. Следующая новая задача — H1 после H0 design/branch review. Raw Windows artifacts, local worktrees и исходные CSV Hydrogen требуют локального агента; source-only verification не заменяет runtime. Не менять production code в H0, не запускать игру без разрешения владельца, не закрывать issues автоматически. Для GPU safety использовать [официальные контракты DXGI/D3D12](https://learn.microsoft.com/en-us/windows/win32/direct3d12/directx-12-programming-guide) и [DRED](https://learn.microsoft.com/en-us/windows/win32/direct3d12/use-dred). Каждый этап — exact SHA, evidence, независимое ревью, affected builds/negative tests и аппаратная/визуальная приёмка по области.
 
-Вернуть одну строку и перезапустить `Update_Components.cmd`.
+### F4-ARCH — OGSR RTX Unified Rendering Architecture (решение 2026-11-28; PLANNED)
 
----
+**Статус:** целевая архитектура согласована владельцем как направление развития, не как готовая реализация. [Tracker #50 — ARCH-0–ARCH-8](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/50). Первый шаг — read-only ARCH-0 и review архитектурного документа. Текущие F4.2–F4.5, R4 parity и ранее согласованное исключение F4.2-SKY сохраняют приоритет. Не прерывать R3 investigation; [#32](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/32), [#40](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/40), [#41](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/41) и P0 [#49](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/49) остаются отдельными задачами. Согласовать крупные изменения с будущим дизайном до интеграции; не считать их автоматически принятыми.
 
-## Этап B — NVIDIA Image Scaling
+**Цель:** перейти от реализации разрозненных эффектов к устойчивой графической платформе, сохраняя семантику X-Ray, оригинальный контент, DX11/R4 fallback и действующие GPU/CPU инварианты. Архитектурные правила закреплять в контрактах, ADR, коде и автоматических проверках, не только в промптах агентов.
 
-**Приоритет (DX11-направление):** высокий · **Риск:** средний до первой
-успешной проверки compute-шейдера · **Сложность:** недели
-**Статус:** B1 ✅; B2–B4 ⬜.
+**Логический поток данных и исполнения (TO-BE, названия условны):**
 
-### Зачем
-
-NIS — официально поддерживаемый NVIDIA пространственный апскейлинг + шарпинг,
-идущий **одним шейдером на DX11**. Для движка, у которого DLSS доступен
-только на NVIDIA, это логичный fallback для AMD/Intel и старых карт.
-
-`README.md` самого SDK: *«It contains compute shaders that can be integrated
-with **DX11**, DX12, and Vulkan.»* — цитата проверена локально.
-
-На момент диагностики submodule `NVIDIAImageScaling` (SHA
-`35e13ba3…`) не инициализировался из-за отсутствия
-`--recurse-submodules` в `Update_Components.cmd`.
-
-**Статус B1:** ✅ **выполнено 2026-10-14 по исходному roadmap** — скрипт
-поправлен, `NVIDIAImageScaling v1.0.3` активирован в рабочем дереве
-(333 файла). **Осталось проверить воспроизводимость клона в чистом CI**;
-локальная инициализация не доказывает её автоматически.
-
-### B1. Починить скрипт — ✅ СДЕЛАНО
-
-```diff
--  git clone --branch v310.9.1 --depth 1 https://github.com/NVIDIA/DLSS.git 3rd_party/Src/NVIDIA_DLSS/DLSS
-+  git clone --branch v310.9.1 --depth 1 --recurse-submodules https://github.com/NVIDIA/DLSS.git 3rd_party/Src/NVIDIA_DLSS/DLSS
+```text
+X-Ray Game Runtime (R4 semantics / original assets)
+    -> X-Ray Render Adapter (owner-thread capture, immutable snapshots)
+    -> Render Scene
+       Geometry / Material / Light Registry
+       Object Lighting / Environment State / Visibility & LOD
+    -> OGSR Render Pipeline (pass-specific techniques / draw packets)
+       Geometry / Shadows / Lighting / Vegetation / Water
+       Atmosphere & Clouds / Particles / Post / HUD & UI
+       Temporal / optional DXR
+    -> Minimal Render Graph (pass/resource dependency tracker)
+    -> NativeFrame + GR Job System
+    -> DX12 Backend (resources, descriptors, PSO, queues, fences)
 ```
 
-Активация сабмодуля в существующем дереве (без перекачки 2 ГБ):
-```cmd
-git -C 3rd_party\Src\NVIDIA_DLSS\DLSS submodule update --init --recursive
-```
+Стрелки описывают логические границы, не буквальную последовательность каждого GPU-прохода; граф определяет реальные зависимости. Один game-owned device/queue/swapchain/frame lifecycle; render scene не читает изменяемые игровые объекты из worker jobs. Стабильные identity/generation, immutable snapshots, owner-thread capture, явные read/write dependencies, корректные resource states, fence-safe retirement. Не создавать второй Geometry Registry, NativeFrame, GR Job System или независимый игровой runtime для эффектов. Сохранить и сопоставить с новыми контрактами Adaptive Shadow Runtime, Shadow Content Cache и Clustered Lighting; переиспользовать работающие структуры вместо механической замены.
 
-### B2. Compute-гейт и загрузка NIS HLSL
+**Логические области исходников:** Core/Backend (device, NativeFrame, resources/descriptors/PSO), Scene (registries, lighting, visibility), RenderGraph (pass declaration, dependency validation, execution), Features (отдельные графические модули), Integration/XRayAdapter, Shaders, Diagnostics, Tests. Это распределение ответственности, не указание массово переносить файлы или создавать новые классы с дублирующей функцией. ARCH-0 должен сопоставить его с фактическим деревом исходников.
 
-Текущее состояние: `.cs`-файлов в `gamedata` **ноль**, хотя
-`ShaderTypeTraits<SCS>` (`ShaderResourceTraits.h:47-63`) умеет `cs_5_0`,
-и `CResourceManager` имеет пул `m_cs` (`ResourceManager.h:39-49`).
-
-1. **B2.0 — короткий тест:** создать минимальный compute-шейдер, реально
-   выполнить `Dispatch`, записать предсказуемый результат в UAV и прочитать/
-   показать его в ImGui/RenderDoc. Пройти путь компиляции и дискового кэша
-   (`r4.cpp:823-869`) до конца. Без этого NIS не начинать.
-2. Изучить `NIS_Main.hlsl`, `NIS_Scaler.h`, `NIS_Config.h` **ровно версии
-   подключённого submodule**. Определить необходимые `NIS_*` defines,
-   thread-group layout и поддерживаемые форматы.
-3. Выбрать способ интеграции: исходный HLSL + рантайм-компиляция через
-   действующий `CRender::shader_compile()` либо отдельно управляемый DXBC.
-   **Не считать `.cs` в `gamedata` готовым исполняемым шейдером само по себе.**
-4. Подключить shader-resource создание (`ShaderResourceTraits.h:137-144`),
-   проверить путь `getShaderPath()` и очистку/инвалидацию shader cache.
-
-> Это первый реально используемый compute-проход на данном пути рендера.
-> Конкретный вызов создания (`s_nis.create` или отдельный compute handle)
-> выбирать по фактическому API ResourceManager после B2.0.
-
-### B3. Обёртка и ресурсы
-
-По месту вызова ориентироваться на `PhaseAA()` и `Fsr3Wrapper`
-(`RenderTargetPhaseAA.cpp:685-851`), **но не копировать temporal-контракт FSR3**:
-
-```
-Вход:  rt_Generic_0 (render-res, SRV)
-NIS:   config/constants + коэффициенты фильтра (SRV) + sampler
-Выход: rt_Generic_combine (display-res, UAV)
-Далее: BeginPostprocess(..., temporalOutput=true) / проверенный путь resolve
-```
-
-- Подать корректные коэффициенты scaler/USM и constant buffer по
-  `NIS_Config.h`; задать `NIS_HDR_MODE` в соответствии с фактическим
-  цветовым пространством `rt_Generic_0`.
-- Проверить формат текстур, bind flags, SRV/UAV, sampler, размер dispatch,
-  выход за границы viewport, отсутствие конфликтов одновременных RTV/UAV/SRV.
-- NIS пространственный: история, jitter и `RequestHistoryReset` для самого
-  NIS не требуются. CAS/другой sharpen не применять дважды.
-- **Не изменять автоматически текущую цепочку отказа DLSS → FSR3 → TAA/SMAA.**
-  Сначала ввести NIS как явный режим и сравнить качество/скорость. Порядок
-  fallback менять только отдельным решением после тестов.
-- При смене render-res обеспечить пересоздание зависимых RT или штатный
-  `vid_restart`; просто вызов `u_setrt` проблему resize не решает.
-
-### B4. Интерфейс
-
-Добавить в `pp_aa_mode_token` (`xrRender_console.cpp:37-47`) и `enum`
-(`xrRender_console.h:264-272`) значение `NIS`.
-
-**Обязательно синхронизировать Lua-UI** —
-`Game/Resources_CoP_1.6.02/gamedata/scripts/ui_mm_opt_video_adv.script`:
-строки `:27-29` объявляют `dlss_quality` / `dlss_preset` / `fsr3_quality`;
-строка `:174` читает `r_aa_mode`. Это **реальный путь в GitHub**
-(нижний регистр `scripts`), старое написание `Scripts/` было ошибкой документации.
-Новый режим нужно поддержать как в C++ токенах, так и в Lua-UI.
-
-### Критерии приёмки
-
-- B2.0: минимальный `Dispatch` корректно пишет в UAV; RenderDoc/ImGui показывает ожидаемые пиксели.
-- `r_aa_mode <зарегистрированный токен NIS>` даёт корректный полный кадр
-  на native и на пониженном render-res; CPU/GPU validation не сообщает ошибок.
-- Работает без DLSS на совместимой DX11-видеокарте; NIS не должен требовать RT cores.
-- Переключение DLSS/FSR3/TAA/SMAA/NIS и resize не приводят к падениям,
-  чёрным кадрам, использованию устаревших ресурсов или неправильному aspect ratio.
-  `vid_restart` допустим, **если это осознанный контракт UI**; без рестарта
-  применять режим только после явной реализации пересоздания ресурсов.
-- В Lua-меню правильные доступность/подсказка/качество; сохранённые настройки
-  не меняют смысл. Нет двойного CAS/sharpen; HDR-яркость и альфа не ломаются.
-- Сравнение NIS/FSR3/DLSS в одинаковых сценах: скриншоты, резкость,
-  мерцание травы, задержки GPU (Tracy/RenderDoc), обоснованный выбор fallback.
-
-### Риски
-
-| Риск | Оценка | Митигация |
+| Этап | Содержание | Гейт |
 |---|---|---|
-| Тег NIS/повторяемость CI | Средняя | Закрепить проверенный submodule SHA и выполнить clean checkout |
-| Первый `.cs` в проекте — неисследованный путь | Средняя | B2.0: отдельный тест `Dispatch` + UAV + RenderDoc |
-| HDR/linear/PQ и коэффициенты NIS | Средняя | Следовать версии `NIS_Config.h`, визуальный тест |
-| Двойной sharpen с CAS | Средняя | Не включать CAS поверх NIS без явного выбора |
-| Смена render/display размеров | Средняя | Рестарт/пересоздание RT по контракту |
-| Меню опций рассинхронизируется | Низкая | Правка `ui_mm_opt_video_adv.script` в том же коммите |
+| **ARCH-0 — Audit & design** | Exact SHA prypiat и рабочих feature refs, AS-IS data flow, карта типов/владельцев, pass/resource matrix, R3 review, TO-BE design и incremental migration plan | Документ Unified Rendering Architecture + ADR proposal, ссылки на реальные файлы/функции, независимый design review и решение владельца; без production code |
+| **ARCH-1 — Render Scene** | Каноническое графическое представление static/rigid/skinned/details, geometry identity, snapshots, visibility/LOD | Нет второго registry; корректные lifetime/generation, R4 coverage и unload/reload |
+| **ARCH-2 — Materials** | Единая legacy-first семантика материалов, pass-specific techniques (opaque/cutout/blend, depth/shadow) | Согласованные material/texture/alpha contracts и R4 parity; не вводить новые PBR в обход F4 |
+| **ARCH-3 — Lighting** | Единый object/environment lighting: hemi, sun, local, shadows, входы потребителей | Согласованные данные для vegetation, NPC, world, water и прочих passes; targeted visual A/B |
+| **ARCH-4 — Modular passes** | Модульные geometry/shadow passes, pass packet builders и подготовка/запись через существующий GR | Детерминированные draw packets, parity, race/lifetime safety и измерения |
+| **ARCH-5 — Minimal Render Graph** | Центральный pass/resource dependency tracker: declared reads/writes, transitions, resource lifetime, validation, deterministic execution | Нет неявных опасных зависимостей, корректный GPU lifecycle; расширять граф только по доказанной необходимости |
+| **ARCH-6 — Render Inspector** | ImGui: фактические passes, CPU/GPU timing, размеры/состояния ресурсов, draw/caster counts, причины исключения, intermediate targets | Проверяемые данные настоящего кадра; диагностический режим не меняет production output |
+| **ARCH-7 — Regression infrastructure** | CI/preflight, unit/HLSL/affected Windows builds, WARP где применимо, hardware RTX production PSO/readback, visual regression | Независимые воспроизводимые результаты на exact SHA, включая негативные тесты; WARP не заменяет RTX |
+| **ARCH-8 — Integration & acceptance** | Интеграционные срезы, real Jupiter/Zaton gameplay, visual/performance/lifecycle regression, DX11 fallback | Независимое review, hardware evidence, визуальная приёмка владельца и отдельное решение о merge |
 
----
+**Порядок внедрения:** ARCH-0 — сначала инвентаризация, не переписывание рендерера. После design review дробить миграцию на небольшие проверяемые изменения и совмещать с действующими F4/GR/quality задачами, а не дублировать их. На ARCH-5 достаточно существующих очередей и явных зависимостей; async compute, memory aliasing и сложное scheduling — только по измеренным основаниям и отдельному решению. Полный R4→DX12 parity прежде новых PBR/RTX-эффектов; F4.2-SKY остаётся ранее утверждённым исключением.
 
-## Этап C — Тюнинг текущего DLSS
+**Acceptance и организация:** Architecture Contract → GitHub Issue → implementation branch → независимое review → automated preflight → hardware gate → отдельно согласованная интеграция → visual acceptance владельцем. AGENTS.md, ADR, module contracts, CI/test manifest и ownership (CODEOWNERS при необходимости) должны согласованно отражать принятый дизайн. Постоянные эталонные сцены: interior (local lights/NPC), vegetation (hemi/alpha/casters), water (reflection/transparency), characters (skinning/object lighting), weather/sky; фиксировать камеру, погоду, время, ресурсы и конфигурацию. Для мерцания проверять последовательности кадров, не только скриншоты. Эталон не перезаписывать автоматически при регрессии. Игровой запуск и управление камерой требуют отдельного разрешения владельца. Code written / author PASS / independent review / hardware PASS / production approval — разные состояния.
 
-**Приоритет:** средний · **Риск:** низкий · **Сложность:** дни
+**Инженерные ориентиры:** [IX-Ray rendering](https://github.com/ixray-team/ixray-1.6-stcop/blob/f431540477ecc9f4216e28bde26e720a64222533/docs/engine/rendering.md) и [OpenXRay](https://github.com/OpenXRay/xray-16) — семантика X-Ray и фазозависимые материалы; [Unreal Mesh Drawing Pipeline](https://dev.epicgames.com/documentation/en-us/unreal-engine/mesh-drawing-pipeline-in-unreal-engine) и [RDG](https://dev.epicgames.com/documentation/en-us/unreal-engine/render-dependency-graph-in-unreal-engine) — scene representation/draw commands; [Frostbite FrameGraph](https://www.gdcvault.com/play/1024612/FrameGraph-Extensible-Rendering-Architecture-in) — зависимости проходов; [Unity Graphics](https://github.com/Unity-Technologies/Graphics) — модульность, diagnostics и visual tests. Control/Northlight и Metro Exodus EE остаются DXR-ориентирами раздела 7. Нормативные контракты API: [Microsoft D3D12](https://learn.microsoft.com/en-us/windows/win32/direct3d12/directx-12-programming-guide), [Resource Barriers](https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-resource-barriers-to-synchronize-resource-states-in-direct3d-12), [Fence-based lifetime](https://learn.microsoft.com/en-us/windows/win32/direct3d12/fence-based-resource-management), [DXR specification](https://microsoft.github.io/DirectX-Specs/d3d/Raytracing.html). Внешние архитектуры — ориентиры, не прямой перенос чужого RHI/рендерера.
 
-### C1. `AlphaUpscaling`
-
-`RenderTargetPhaseAA.cpp:341`. Проверить, поддерживается ли флаг выбранной
-версией DLSS и соответствует ли он реальной семантике alpha на входе.
-**Не включать вслепую:** сравнить траву, дым, дождь и UI до/после.
-
-### C2. `MVJittered`
-
-`:337`. Наличие camera jitter (`:418-419`) само по себе **не доказывает**,
-что motion vectors передаются jittered. Сначала сверить генерацию `rt_Velocity`,
-знаки `InMVScale*` и контракт NGX, затем решить вопрос с флагом.
-
-### C3. `DoSharpening` — требует решения
-
-`:332`. Без него `InSharpness` игнорируется (`:316-317`), но движок
-имеет собственный CAS (`ProcessCAS`, `:611`), вызываемый в `PhaseAA()`
-для всех режимов кроме SMAA (`:966-967`).
-
-Варианты: оставить внешний CAS; использовать DLSS sharpening, если режим
-поддерживается активной версией SDK; либо предоставить явный выбор
-в настройках. **Критерий:** одна активная стадия sharpening, а не
-предположение, что включённый флаг обязательно улучшает картинку.
-
-### C4. Задокументировать DLAA как дефолт
-
-`xrRender_console.cpp:58`. Пользователь может не понимать, почему
-при «DLSS» нет апскейлинга. Отражено в `ui_mm_opt_video_adv.script`.
-
-### Критерии приёмки C
-
-Флаги проверены по контракту соответствующего SDK; видимые различия
-сохранены скриншотами в статике и движении, артефакты не усилились,
-производительность не ухудшилась непредсказуемо. Изменения независимы
-и могут быть откатаны по одному.
-
----
-
-## Этап D — SSGI / Hi-Z на compute-шейдерах
-
-**Приоритет:** высокий по ценности, **высокий** по сложности · **Месяцы**
-
-**Это один из путей получить приближение к трассируемому освещению
-в DirectX 11.** Hi-Z/DDA — **screen-space ray marching** с ограничениями
-вне экрана и за заслоняющими поверхностями; это **не DXR** и не замена
-аппаратным acceleration structures. Hardware RT в выбранной D3D-архитектуре
-требует перехода на DX12/DXR (направление F–G).
-
-### Что уже есть
-
-| Актив | Где |
-|---|---|
-| Компиляция `cs_5_0` | `ShaderResourceTraits.h:47-63` (`:54`) |
-| Пул CS-шейдеров | `ResourceManager.h:39-49` |
-| UAV-таргеты | `r4_rendertarget.cpp:287-292` |
-| **Нормали** | `rt_Position.xy` — закодированы, см. `common_iostructs.h:287-293` |
-| **Gloss → roughness** | `rt_Color.a` |
-| **Material ID** | `rt_Position.w` (закодирован с hemi) |
-| Отладка в движке | `r4_imgui.cpp:75-81` — `DrawTexture` показывает `rt_Color`, `rt_Position`, `rt_heat`, `rt_Generic_1/2`, `rt_Bloom_1` |
-| Тайминг-инструменты | Tracy с `PIX_EVENT` |
-
-### Чего ещё нет
-
-- Ни одного `.cs`-файла (блокер; снимается этапом B).
-- Metallic/emissive в 4 MRT.
-- Hi-Z пирамиды.
-- Равномерного доступа к треугольникам.
-- Денойзера.
-
-### Подэтапы
-
-| # | Подэтап | Содержание | Видимый результат |
-|---|---|---|---|
-| D0 | Compute-гейт | Минимальный `.cs` + UAV (можно использовать результат B2.0) | Работающий `Dispatch` и запись результата |
-| D1 | Hi-Z | Построить и визуализировать mip-пирамиду глубины; выбрать доступный для compute формат и преобразование depth | Корректные mip-уровни в ImGui |
-| D2 | Screen-space tracing | Проверить декодирование normal/depth, reconstruction позиции, DDA/Hi-Z и критерии hit/miss | Отладочная маска попаданий, предсказуемые экранные ограничения |
-| D3 | SSGI lighting | Применить screen-space hit к освещению, учитывать emissive отдельным входом при необходимости | Измеримый непрямой свет без явных GPU-ошибок |
-| D4 | Temporal/filter | Reprojection по motion vectors, rejection, spatial denoise, camera-cut reset | Стабильность в движении, контролируемый ghosting |
-| D5 | Интеграция | Добавить независимый runtime-флаг, debug modes, профилирование и возврат к исходному освещению | Toggle в консоли без порчи baseline |
-| D6 (опц.) | Off-screen geometry | Отдельно оценить программную структуру геометрии (BVH/SDF/voxel) | **Отдельное решение:** это уже не обычная Hi-Z SSGI, не делать без замеров |
-
-**Первый шаг:** найти используемые шейдерами функции распаковки G-buffer,
-переиспользовать их в compute-проходе, сверить преобразования координат
-и `rt_Position.xy/.z/.w`. Наличие закодированной normal **не означает**,
-что весь вход для GI уже подготовлен.
-
-### Критерий приёмки
-
-Для D0–D2: воспроизводимая маска попаданий на нескольких сценах,
-сопоставление с depth и нормалями, известные ограничения на краях экрана.
-Для D3–D5: видимое улучшение непрямого освещения без заметного ghosting,
-управляемая стоимость в GPU ms и без регрессии исходного DX11 при выключенном
-эффекте. Любой шаг может завершиться решением **не продолжать**.
-
-### Риски
-
-| Риск | Оценка |
-|---|---|
-| Hi-Z требует корректного доступа к глубине и форматов compute/UAV | Средняя |
-| Screen-space не видит невидимую геометрию | Высокая, алгоритмический предел |
-| Off-screen BVH/гриды (D6) — отдельный большой проект | Высокая |
-| Temporal/reprojection, leakage/ghosting | Высокая |
-| Reconstruction позиции/нормали и coordinate spaces | Средняя |
-
-### Рекомендация
-
-Начинать только с D0–D2. Если Hi-Z + DDA не покажут полезного качества и
-приемлемого GPU time — остановиться. Для достижения DXR **не требуется**
-завершать D3–D6. Часть screen-space наработок пригодится позднее, но
-программный BVH не является обязательной ступенью перед BLAS/TLAS.
-
----
-
-## Этап E — Гигиена репозитория
-
-**По договорённости — только диагностика, без правок.**
-
-| Пункт | Файл | Что предложить |
-|---|---|---|
-| Закрепить коммиты | `Update_Components.cmd` | Заменить 12 веток на SHA |
-| Проверить `--recurse-submodules` на чистом CI | `Update_Components.cmd:26` | **B1 уже выполнен локально**; проверить воспроизводимость |
-| Условный `dbghelp.dll` | `XR_3DA.vcxproj:395-397` | `IgnoreExitCode="true"` или `Condition` на `Exists(...)` |
-| `ReleaseTracyProfiler` как настоящая конфигурация | `Engine.sln` | Добавить в SolutionConfigurationPlatforms |
-| Поправить устаревший комментарий | `build_config_defines.h:63-64` | Сказать 128, а не 768 |
-| Убрать мёртвый код | `xrRender/*`, `xrPhysics.cpp`, `lua_studio.cpp`, `PHSynchronize.cpp` | см. §B |
-| Защитить `Game/` | `.gitignore` | Добавить `Game/Resources_CoP_1.6.02/bin_x64/` |
-| Проверить DirectPlay 8 на поддерживаемых Windows | `xrNetServer` / запуск CoP | Документировать runtime-требования; **не копировать системные DLL вслепую** |
-| dependabot на зависимости | `.github/dependabot.yml` | изучить ограничения для сторонних git clone |
-| Исправить пути `Configs/`/`Scripts/` в документации | `docs/*`, `Game/` | сверить с реальным деревом: `gamedata/scripts` |
-
----
-
-## Этап F — Нативный DX12 (игровой raster-путь реализован частично; полный F не принят)
-
-**Цель:** запустить CoP с настоящим D3D12-backend и сохранить рабочий DX11.
-**Приоритет:** стратегический для DXR · **Риск:** высокий · **Оценка срока:**
-только после F0–F2, без обещания «готово за N месяцев».
-
-**Важное архитектурное наблюдение:** `xrRender_R4` собирает файлы из
-`xrRenderPC_R4`, `xrRender` и `xrRenderDX10` **в одну статическую библиотеку**;
-`RImplementation`, `HW`, `CBackend` и ресурсные классы сильно привязаны к D3D11.
-`RenderFactory` — фабрика игровых/render-объектов, **не готовый RHI**.
-Решение «новый `xrRender_R5`» принимать **после F0**, не заранее.
-
-| Подэтап | Работа | Гейт / проверяемый результат |
-|---|---|---|
-| **F0 — аудит** | Карта зависимостей `CHW`, `CBackend`, `CResourceManager`, `CRT`, `CTexture`, `dx10StateManager`, `CRender`, `dxRenderDeviceRender`, оконного цикла и статической линковки. Инвентаризация HLSL, 64 RT, deferred/forward/HUD/particles, DX11 SDK-обёрток. | `docs/dx12-port-audit.md`: таблица классов, lifetime, владельцев и D3D11-вызовов; предлагаемая граница backend; сравнение альтернатив по риску. **Никаких переписываний.** |
-| **F1 — проектирование** | Выбрать: отдельная build-конфигурация / временный DX12 harness / поэтапный API separation. Описать интерфейсы device, swapchain, command recording, shader & resources и правила совместного сосуществования. | ADR с явными правилами ABI, ownership, переключения/отката, статической линковки. DX11 baseline собирается без изменений поведения. |
-| **F2 — DX12 bootstrap** | D3D12 device, DXGI swapchain, graphics queue, allocators/command list, frames-in-flight, fences, RTV/DSV/SRV/UAV descriptor heaps, resize, debug layer, DRED. | Независимый DX12-путь стабильно выполняет `Clear → Present`, корректно переживает resize/minimize, без validation errors. **Это ещё не игровой рендер.** |
-| **F3 — ресурсы и геометрия** | Upload/default heaps, constant/vertex/index buffers, PSO, root signatures, descriptors, resource transitions/barriers, простые текстуры. Раздельно исследовать D3D11-legacy shader state и `D3DVERTEXELEMENT9`. | Текстурированный mesh из реального формата OGSR, depth test, camera movement, без leaks и GPU faults. |
-| **F3.5 — multithreaded renderer foundation** | До массового переноса кадра: минимальные immutable render snapshots/draw packets, дизайн frame scheduling, per-worker/per-frame allocators и lifetime; небольшой тестовый parallel command recording path с последовательным fallback. Детали и гейты ниже. | Повторяемые тесты корректности на 1/2/4/8 workers, CPU/GPU timeline, p95/p99, sync overhead; нет data races, GPU errors, регрессий DX11. Сложную job system не внедрять без измерений. |
-| **F4.0 — первый игровой DX12 кадр (ранний vertical slice)** | После F3.5.6A–C — ограниченная интеграция реальных ассетов и камеры CoP в игровой DX12-путь, без ожидания полного F4. Сначала геометрия и depth, затем базовые текстуры/материалы и навигация. | Открывается реальная локация OGSR (целевая — Кордон, допустимая альтернатива — Припять) именно через DX12; есть видимые объекты, управляемая камера, depth и базовые текстуры; runtime/debug/GPU validation и DX11 fallback проверены. Не объявлять весь F4 завершённым. |
-| **F4 — игровой кадр** | Перенос/de-risk основных проходов: sky, G-buffer, CSM/sun, dynamic lights, прозрачность, HUD/оружие, particles, postprocessing. Сохранение нормалей `rt_Position.xy`, gloss `rt_Color.a`, motion vectors, view depth/material ID. | Одинаковая тестовая локация реально загружается и рендерится на DX12 и DX11. Скриншоты ключевых буферов и визуальный diff. |
-| **F5 — temporal и совместимость** | DX12-обёртки для выбранных DLSS/FSR, jitter, history reset, upscale input/output, прицел 3DSS, ImGui, Tracy/PIX/RenderDoc, HDR/ReShade там, где поддерживается. | DLSS/FSR fallback без device loss, нет ошибок resize/async lifetime и серьёзного ghosting. |
-| **F6 — стабилизация** | Измеренная настройка/расширение прототипа parallel command recording из F3.5, memory budgeting/residency, CPU/GPU profiling, regression suite. | Без известных GPU validation errors, сравнение GPU ms/CPU ms/VRAM на нескольких сценах, контролируемый rollback DX11. |
-
-### Актуальная матрица DX12 — экспериментальная ветка 2026-11-27
-
-Основание: reviewed hardware A/B HEAD `58d921785e631c9676c3367f8cb717d19fceb224`, loading fix `97b5194397e375e0b61ccce9a306df69127c814c`, [hardware performance review](dx12-f43-hardware-performance-review.md), [initial failure review](dx12-f43-first-hardware-failure.md) and [preflight review](dx12-f43-hardware-preflight-review.md). Scoped technical/hardware PASS WITH NOTES. No independent Windows execution.
-
-| Этап | Состояние | Доказательства и оставшиеся гейты |
-|---|---|---|
-| F0/F1 | ACCEPTED (исторически) | [Аудит](dx12-port-audit.md), [ADR](dx12-architecture-adr.md), актуальное [правило модульности](dx12-modular-production-adr.md). |
-| F2/F3 | Standalone foundation implemented / historical PASS | [Bootstrap](dx12-f2-bootstrap.md), [first frame](dx12-f2-first-frame.md), [real asset](dx12-f3-6a-xray-asset-bridge.md). Не полный игровой backend. |
-| F3.5 / native GR | Source integrated; historical CPU/WARP/runtime evidence | [GR architecture](dx12-f3-5-architecture-adr.md), [MT validation](dx12-f43-mt-native-validation.md), [CSM GR runtime](dx12-f43-csm-gr-runtime.md). Owner capture + immutable snapshots, serial/parallel/verify, ordered legacy/multi/parallel recording. Полный scene scaling, MT6 и актуальные тесты открыты. |
-| F4.0 | Game vertical slice implemented; historical runtime evidence | [Vertical slice](dx12-f40-b-gameplay-vertical-slice.md), [M23 report](dx12-j2b-m23-four-visual.md). Старые J2B M2/M3/J3 HOLD относятся к историческому контролю prypiat, не к наличию GPU draw/GR в экспериментальной ветке. Не объявлять независимую production acceptance M2/M3/J3 без её отдельного evidence. |
-| F4.1 | Static level rendering implemented; historical runtime PASS as reported | [F4.1 report](dx12-f41-implementation-report.md). Jupiter: 20 880 visual records, 10 514 drawable objects, 341 textures, historical Debug/GBV PASS. Не все material/LOD/vegetation families и уровни подтверждены. |
-| F4.2 | Game rigid visuals/details implemented in part; historical runtime evidence | [F4.2 report](dx12-f42-game-owned-visuals-and-details.md). Jupiter/Zaton, rigid pose, details instancing, resize/reload and simulated RemoveDevice; weighted skinning, wind, blended/distortion, real TDR and full parity remain open. |
-| F4.3 | IN PROGRESS | CSM/local lights, GR and shadow pages; details below. |
-| F4.4 | IN PROGRESS | CPU capture, draw plan and DDS eligibility; no native particle draws yet. |
-| F4.5 | IN PROGRESS | UI command core/overlay seam; native producers and HUD rendering not integrated. |
-| F4-PBR | PLANNED / full implementation not verified | Legacy/Enhanced material contract; audit existing material shading before expanding. |
-| F5/F6 | PLANNED / NOT ACCEPTED | HDR/temporal/motion vectors/upscaling, profiling, residency, lifecycle and runtime parity. |
-| G0–G5 | PLANNED / NOT ACCEPTED | Hardware DXR capabilities → baseline BLAS/TLAS → ray pass → RT shadows → dynamic/material support → optional reflections/GI; no mandatory PBR conversion. Research G0–G2 may be independent of full F. |
-
-### F4.3 — Lighting, CSM, Adaptive Local Shadows (current work)
-
-| Work package | Status on reviewed source / evidence | Next gate |
-|---|---|---|
-| CSM/GR baseline | Historical WARP PASS and real Jupiter parallel recording on `1b2b545f30dafe6f3d774ed9d021dbd355c8be2a`; [runtime report](dx12-f43-csm-gr-runtime.md) | Historical game run: 14 lists/12 views/3 participants, forced close after 70s; no GPU timestamps/runtime GBV or clean shutdown confirmation. Checkerboard root-cause/visual fix not accepted. |
-| R2-C sampling hardening | `6c4fe804`: CPU reference и шесть GPU mutations; Windows baseline подтвердил 6/6 targeted mutations на `db33bbee` | [Hardening](dx12-f43-csm-r2-sampling-hardening.md); [baseline evidence](dx12-f43-windows-baseline-review.md). Production pipeline/hardware visual acceptance отдельно. |
-| Legacy local banked shadows | `a438fb2c`: source implemented, historical CPU allocator PASS | [Banked path](dx12-f43-lsa-banked-shadows.md); hardware/runtime validation after ABI changes. |
-| P0-A paired box PCF | `cd8ee6a4`: CPU 240 000 checks PASS; WARP readback modes 1–8 присутствуют в финальном логе | GPU timing/hardware visual parity pending; mode 8 добавлен, preserve modes 1–7. |
-| P0-B1 | `19e5d9b7`: logical policy, 2048 synthetic candidates CPU PASS | Real demand, global budget and physical allocation integration. |
-| P0-B2a | `8137ef36`: CPU frame-slot placement PASS, MSVC regression PASS | Complete groups, stable ranges and actual whole-page accounting; native runtime pending. |
-| P0-B2b | `ded6a3b7`: physical D3D12 page owner source implemented; WARP resource fixture PASS at `db33bbee` | Not wired to native frame; fixture verifies allocation/DSV readback/SRV copy/fenced reuse, not multi-page shader sampling. |
-| P0-B3a | `71f14be5`: t13/t14 growable structured uploads, FrameCB stride 768; MSVC/FXC/WARP baseline PASS | Production game/hardware validation pending. |
-| P0-B3b | `33b4a994`: remove top-16 / candidate mask for supported world point/spot lights; 8192 synthetic capture records CPU PASS | Native spatial capture/high-density scene pending; legacy shadow bank limits remain. |
-| P0-B3c1 | `2b04d361`: 80-byte projection records; CPU address test and updated WARP baseline PASS | Current single bound physical page 0; multi-page descriptor sampling/runtime pending. |
-| P0-B3c2 | `ab701796`: source integrated + targeted Windows/WARP PASS WITH NOTES; two closure checks PASS at `ac987a8b` | t15, SM5.1 nonuniform index, 3/3 prior mutations, native Signal/cancel. Banked SM5.0/5.1 parity and real gated draws across disjoint ranges verified; production hardware acceptance and descriptor capacity/budget policy remain open. |
-| P0-B3d | `ac987a8b`: source integrated + CPU/WARP PASS WITH NOTES | 48 local views CPU; 12 legacy/multi/parallel and 42 serial multi/parallel WARP; dynamic per-slot list pool/timing IDs, actual depth, rollback/reuse. No mixed CSM+adaptive local frame or real game caster draw verified. |
-| Adaptive native runtime | `f0ff2894` + `3cdad61f`: opt-in source/CPU/WARP and actual hardware path PASS WITH NOTES | Jupiter non-GBV 108 sampled adaptive presents, fallback none; initial 143 local views/26 pages, 28 shadowed lights. Scoped owner visual report, full visual/lifecycle/device loss pending. |
-| Hardware Preflight / Gameplay | Loading recovered; GBV and A/B PASS WITH NOTES | [Hardware review](dx12-f43-hardware-performance-review.md): 420 matched frame samples each, 418 GPU; median 11.390/14.569 ms; local GPU 0.207/1.677 ms. Keep banked default. |
-| Local shadow content cache | NEXT | Per-slot physical-resource generation, stable light/projection/face and exact caster input validity; dirty passes only, retain all valid sampling mappings; commit on Signal, cancel/quarantine and no extra waits. |
-| Clustered Lighting | PLANNED | Conservative overlap, variable-length lists, no silent per-cluster truncation; compare against brute-force reference and measure dense scenes. |
-| P1 / DXR shadows | PLANNED | Caster visibility/LOD/invalidation and safe caching; optional DXR visibility without double shadowing. |
-
-Authoritative implementation details and Microsoft API references: [Hybrid Shadow Evolution](dx12-f43-hybrid-shadow-evolution.md). Current legacy physical caps: 3 banks / 24 local layers / 9 shadowed local sources / 28 total views, 32-bit timing mask; dynamic light capture does not remove these. Unmapped local shadows may leak by default; `-SuppressUnmappedLocalLights` is a diagnostic A/B, not the final pressure policy. Shading still loops over all admitted lights per pixel. Do not claim improved FPS or complete adaptive shadows before measurement.
-
-### F4.4 — Native particles (current work)
-
-| Work package | Status and next gate |
-|---|---|
-| A1 — original quad capture | `9ce6ab9f`: owned snapshot and GR CPU packet preparation, portable CPU PASS; actual R4 producer/Windows diagnostic runtime pending. Active-system inventory is not visible/submitted parity. [Capture](dx12-f44-a1-particle-capture.md). |
-| A2a — draw plan | `790142d6`: original six blend contracts and batch planning, CPU PASS; no GPU rendering. [Draw plan](dx12-f44-a2a-particle-draw-plan.md). |
-| A2b.1 — material inventory | `42e44166`, `36fd6a46`: source metadata and sequential DDS eligibility, remove 128-texture / aggregate 32 MiB quotas. Synthetic 1024 unique textures CPU PASS; not actual DDS readback or GPU cache. [Materials](dx12-f44-a2b1-particle-materials.md). |
-| A2b.2 — GPU material/cache | NEXT for F4.4: existing frame/descriptor/texture ownership, six classic PSO/blend contracts (SET opaque/deferred distinct), actual uploads and draw/readback, alpha/depth/order/lifetime checks. No generic-alpha substitution. |
-| Production capture / rendering | PLANNED: remove total scene caps through checked growable storage; audit non-ps_active/attached effects, simulation cadence, original ordering, visibility, soft particles, fog/HDR, distortion and HUD. Real campfire/smoke/anomaly/combat and R4 parity; zero eligible quads is not rendering PASS. |
-
-Remaining caps: A1 32 768 quads, 1024 emitters, 4096 visuals and VFS 16 MiB per DDS; 4096 quads per batch is granularity, not a scene-wide limit. MSVC CPU regression for A1/A2 PASS in Windows baseline; actual particle capture against game assets and GPU rendering still NOT RUN.
-
-### F4.5 — Native HUD/UI (current work)
-
-| Work package | Status and next gate |
-|---|---|
-| Architecture | `6ade4372`: three domains (screen UI, depth-aware item UI, HUD 3D), original XML/LTX/Lua/input, screen UI after upscale, future HUDless Color/UI alpha. [ADR](dx12-f45-hud-ui-architecture.md). |
-| A — command core | `17aeb652`: ordered owned UI commands, material identity, overlay seam and extracted menu render-only section; CPU test 100 003 draws / 600 019 vertices PASS as reported. [Command core](dx12-f45-a-ui-command-core.md). Overlay seam not invoked by game runtime. |
-| A — native producers/backend | NEXT for F4.5: original IUIRender/font producers, real material registry/PSOs/uploads and draw recording; no-level startup/loading/menu, HUD2D, inventory/PDA/console/dialogs/input/resize. Remove forced startup menu close only with replacement flow. |
-| B — HUD3D | PLANNED: real hands/weapon/attachments, skinning, HUD FOV/depth/motion vectors, lighting, muzzle effects. `3d7b8041`: required IX-Ray-inspired HUD Contact Shadows, no dependency on DXR. |
-| C — optics/detectors/video | PLANNED: scope depth, depth-aware item UI, dynamic textures and composition. |
-| D — acceptance | PLANNED: interactive native UI in all application states, original asset compatibility, R4 parity, hardware/GBV, lifecycle/performance. |
-
-MSVC UI command core CPU regression PASS in Windows baseline; native UI rendering, menu regression and GPU UI validation remain NOT RUN. Preserve separate screen and world/HUD depth domains; validate actual R4 order and future temporal/upscale contracts.
-
-### Технический долг и архитектурные зависимости F
-
-| Item | Current condition | Planned treatment |
-|---|---|---|
-| Bridge / StaticScene | 4444 / 5653 lines at source baseline; mixed responsibilities | Incremental feature-oriented extraction under [Modular ADR](dx12-modular-production-adr.md), start B3c2. No file-length quota or blanket rewrite. |
-| Descriptor heap / texture registry | B3c2 shared material heap tail ranges grow within actual capacity; scene still attempts Tier-2 maximum heap and retains `kMaxTextures=16384` / 16 MiB DDS cap | Budget-aware capacity sizing/versioning, telemetry and shared CPU descriptor sources in future registry work; no competing heap. Do not confuse range growth with heap reallocation or full global budgeting. |
-| Shadow views and timings | Adaptive path uses dynamic unified CSM/local schedule and per-slot shadow timestamp heap; banked retains fixed topology | Real scene/hardware timing, retained pool high-water memory, safe trimming and measured batching; no scene quotas. |
-| Particle snapshots | Fixed diagnostic total counts | Dynamic checked allocation/backpressure; maintain original batch semantics. |
-| HUD and no-level frames | Bridge requires loaded level, native path skips R4 render callbacks and forces startup menu closed | F4.5-A native frame modes and render-only producers; preserve game logic and DX11. |
-| Geometry/materials | Partial skinning, vegetation, transparency and legacy material coverage | Feature-specific modules and evidence; retain legacy compatibility, optional PBR. |
-| Memory and lifetime | Cross-slot coordinator with actual page cost, peak/final distinction, configurable shared page-byte cap and DXGI reserve; priority-aware packing | Validate actual hardware observations, retained banked resources, driver usage lag, equal-half slot policy and pressure transitions; high-water pools and whole-renderer memory ownership remain technical debt. Device-loss evidence pending. |
-
-### Windows Baseline Validation — пройденный технический гейт (PASS WITH NOTES)
-
-1. Sync the experimental branch with ordinary fast-forward and record exact tested SHA/tree, working-tree state, build properties and binary hashes; protect other worktrees and prypiat.
-2. Clean Release x64 feature-on and feature-off with actual MSVC/SDK; verify native bridge/camera flags, shader compilation and R4 compatibility. Record compiler/SDK and commands.
-3. Execute current [combined runner](../tools/dx12/test-f43-csm.ps1): CSM math/reference, local allocator/capture, paired PCF, adaptive policy/pages/addresses, particle packets/draw/materials, UI commands, physical page resource WARP and CSM WARP. Check actual runner options and all exit codes. Use Debug Layer/GBV and full InfoQueue with discarded/hidden counts; no false PASS via filtering.
-4. Preserve exact current ABI reflection, all eight current filter modes where applicable, six real HLSL mutation cases (actual execution and intended mismatch), all readback pixels, legacy/multi/parallel parity, GR accepted/completed and observed error handling. Check current fixture expected counters rather than hard-code historical 7/7 or 8/8 without source audit.
-5. If tests fail, fix minimal root cause, preserve assertions and independent oracle, rerun affected and regression tests. Publish logs and evidence; no new feature work on an unexplained build/GPU correctness failure. No game launch until separately agreed; hardware/game runtime remains a distinct gate.
-6. After baseline: B3c2 → B3d → adaptive runtime → hardware and game A/B (Jupiter, dense lights, resize/reload/shutdown, Debug/GBV separately from profiling). Capture actual GPU timings, CPU frametimes, memory budget/usage and visual parity; no claim of performance from CPU fixture or theoretical sample count.
-
-**Current verdict:** Technical baseline and hardware A/B PASS WITH NOTES; initial load failure resolved. [Hardware performance review](dx12-f43-hardware-performance-review.md). Next conservative shadow content caching and measured optimization. Full visual/lifecycle/device-loss acceptance and default switch remain separate.
-
-### Исторические статусы F — снимок 2026-11-06 (prypiat)
-
-Следующая таблица и ранние J1/J2/J3 гейты оставлены для provenance и истории. Для экспериментальной ветки действует текущая матрица выше, а не прежние HOLD/PLANNED. Решения о production merge остаются отдельными. 
-
-**Исторический статус подэтапов F — 2026-11-06** (ветка `prypiat`; сверка по
-исходникам, отдельным независимым review и Git-коммитам до `1c2b5752`;
-VFS Readiness R2 — внешний evidence-пакет, а не production-изменение):
-
-| Подэтап | Актуальный статус | Подтверждение и оставшиеся ограничения |
-|---|---|---|
-| **F0 — аудит** | ✅ PASS | `docs/dx12-port-audit.md`; исходный этап завершён. |
-| **F1 — проектирование** | ✅ PASS | `docs/dx12-architecture-adr.md`; DX12 architecture ADR принят. |
-| **F2 — bootstrap** | ✅ PASS для standalone | DX12 device/queue/fence, Debug Layer, GBV/DRED, resize/shutdown и smoke CI; исторические аппаратные результаты приведены в `docs/dx12-f2-first-frame.md`. Это **не** игровой renderer; реальный TDR NOT TESTED. |
-| **F3 — GPU-ресурсы и геометрия** | ✅ Реализовано в standalone; **не** игровой renderer | DX12 GPU geometry/registry, CB, indexed draw, F3.6A OGF/DDS asset bridge и реальные X-Ray ресурсы; результаты standalone Smoke и J1.1. Массовый игровой traversal и текстурный кадр ещё не приняты. |
-| **F3.5 — многопоточная основа** | ✅ Standalone foundation реализована | GR Job System на enkiTS, CPU preparation, immutable snapshots/packets, parallel D3D12 command-list recording и serial fallback. **В игровом GameDx12Bridge GR workers ещё не используются**; подключение запланировано на F4.0-J2/J3. Standalone perf ≠ игровой FPS. |
-| **F3.5.6C — material/PSO** | ◻ Отдельный PASS не подтверждён | Перед полным F4 проверить исходный material/PSO contract либо формально принять достаточный минимальный эквивалент. |
-| **F4.0-G1B — in-process bridge** | ✅ Source-only PASS, в Git | `bb62c00ac`: opt-in DX12 bridge, служебный single-list submit, без игрового Draw; full device lifetime diagnostics остаётся UNVERIFIED. |
-| **F4.0-J1.1 — real-asset GPU Draw** | ✅ Независимый standalone GPU PASS, в Git | `a1c751274`: Visual 9 и 315 из настоящих `level` + `level.geom`, fence/readback/PNG и GBV; используется изолированный GPU adapter и тестовая камера, **не** игровой Draw. |
-| **F4.0-J1.2A — игровой geometry adapter** | ✅ Source-only + owner-side lifetime PASS, в Git | `c4a95c39`: VFS/geometry, world constants, lifecycle/epoch и quarantine, feature-off/on Release x64 PASS. Использованы cached sibling libraries: clean `Engine.sln`/Debug x64 NOT TESTED; полноценный игровой runtime не запускался. |
-| **F4.0-J1.2B — первый in-game Draw** | ✅ **Source-only PASS, в Git; in-game Draw BLOCKED** | `3a9b7c926`: реальный DX12 RTV RGBA8, D32 depth/DSV, barriers, clear, viewport, owner submit/fence/readback, WIC PNG; fence/device identity, COM lifetime и command-list recovery независимо приняты. На момент source-only milestone отсутствовал полный payload; Asset Recovery R3 (2026-11-06) подтвердил его VFS/CPU-совместимость. **IN-GAME DRAW всё ещё BLOCKED:** не проверены OGSR game-level boot, подтверждённый runtime caller/visual placement и GPU readback. R4 Present, G1-M parity и игровой level lifecycle NOT TESTED. |
-| **F4.0-J1.2B — VFS Readiness R2** | ✅ **Evidence-only PASS (2026-11-06)** | Исправлен вызов `CLocatorAPI::exist` через alias/resolved path; в проверенной CoP-конфигурации положительный/отрицательный контроли и `file_list` согласуются, но полноценный игровой payload отсутствует. Нового in-game GPU Draw, production diff и тестов на других установках нет; см. детальный gate ниже. |
-| **F4.0-J1 — Asset Recovery R3** | ✅ **PASS (VFS + CPU-only compatibility); runtime gate PENDING** | Новая проверка оригинальной CoP: 41 архив, `level`/`level.geom[x]`/`level.ltx`/`level.cform`/`level.ai`/`level.game`/`level.spawn`/`level.hom` доступны из VFS; `XRLC_version=14`, `CFORM=4`, sector-root linked hierarchy и `ReadVisual` прошли на Jupiter leaf 275, Zaton 405, Pripyat 1002. Настоящий OGSR level boot и GPU readback **NOT TESTED**; J1 Draw не принят. |
-| **F4.0-J1 — First In-Game Draw R1 / runtime blocker** | 🔴 **BLOCKED (2026-11-06)** | Feature-off/on baseline Release x64 builds PASS по логам; изолированный Zaton runtime загрузил level resources, но скриптовое исключение в `bind_stalker.script:125`/`set_callback` остановило game boot до `bReady`. Отсутствующий в C++ enum/Lua export `callback.actor_before_death` подтверждён; полный источник/совместимость gamedata не подтверждены. Caller откатан, GPU Draw NOT TESTED; детальный гейт ниже. |
-| **F4.0-J1 — Runtime Compatibility R2** | ✅ **DX11/R4 runtime PASS with notes** | Изолированный runtime Zaton UI New Game, Jupiter save load, level reload и реальный first-person HUD; Lua active callbacks 19/19 по evidence, 9 loose scripts/21 configs и оригинальные CoP archive scripts. feature-off clean baseline rebuild PASS; feature-on clean/runtime в R2 NOT TESTED; clean shutdown NOT CONFIRMED; DX12 first GPU Draw NOT TESTED. |
-| **F4.0-J1 — First In-Game DX12 Readback R2** | ✅ **GPU evidence PASS / source review PENDING (2026-11-06)** | Внутри OGSR успешно выполнен настоящий GPU Draw статического visual 9 Jupiter (545 verts/1314 indices) с игровым VP, owner fence=3, RTV/DSV и PNG readback; 10 623 non-clear pixels независимо проверены. Код только локальный, 3 production files +282/-5; до Git нужны небольшие поправки и независимый Codex review. |
-| **F4.0-J1 — Diagnostic Hardening R2A** | 🔴 **Codex REQUEST CHANGES (P2); GPU evidence PASS (2026-11-07)** | Техлид audit PASS WITH NOTES и ранее пройденные Jupiter Draw/readback, pixel oracle, GBV не аннулируются. Codex доказал source-баг: `OnDeviceReset()` увеличивает bridge и geometry epoch, но не обновляет `diagnosticLevelEpoch`; до первого Draw после reset identity mismatch сохраняется. R2A production patch HOLD, следующий R2B reset-recovery fix + повторный review. |
-| **F4.0-J1 — Reset Recovery R2B / production integration** | ✅ **source integrated + post-merge GPU ACCEPTED WITH NOTES (2026-11-08)** | MSVC Release x64 feature-off/on Rebuild and d3d12 imports 0/1, Zaton R4, Jupiter visual 9 1 Draw/fence3/nonclear 10 623 px; reset-before harness 7 430 px, reset-after no repeat, GBV PASS, R4 Present, teardown/shutdown. Fresh zero-coverage postmerge NOT TESTED (carried R2B). |
-| **F4.0-J2A — CPU hierarchy/GR packet candidate** | 🔴 **REQUEST CHANGES; J3 HOLD (2026-11-08)** | Positive evidence: Jupiter sector129/root17431, 5 instances / 4 visible packets, stable EC3EAADD55DFCD6C, Serial=Parallel=Verify and 17/17 oracle PASS independently rebuilt. P2 independently reproduced: accepted depth79 despite max64. P3: duplicate empty-first OGF_CHILDREN_L accepted. CPU-only prototype not committed. |
-| **F4.0-J2A R2 — hierarchy parser hardening** | 🔴 **Codex REQUEST CHANGES (2026-11-08); J2A/J3 HOLD** | Targeted parser fixes depth DAG / seenChildren and CPU oracle 26/26 remain valid, but full cumulative patch contains 3 independent P2: exponential DAG traversal without visit budget, sectors misidentified when chunks reordered, silent global 100 000 instance truncation causing wrong sector selection; 3 P3: duplicate dx12packetplan.cpp MSBuild (MSB8027/LNK4042), false-positive compressed fixture, VFS reader exception leak. J2A R3 required; no production commit. |
-| **F4.0-J2A R3 — traversal/provenance/resource safety** | 🔴 **Codex REQUEST CHANGES (2026-11-09); J2A/J3 HOLD** | Earlier 6 R2 findings addressed and targeted CPU oracle 55/55 PASS, but full R3 independent review found **P2 false sector lookup through terminal MT_NORMAL children**, **P2 default maxInstances=8 cannot collect Jupiter evidence requiring ≥20** (run used 24), and **P3 incomplete accounting for index build + reverse search initial node**. J2A R4 fix and new negative/default-env tests required; no J2A source integration. |
-| **F4.0-J2A R4 — lookup semantics/default capacity/budget accounting** | 🔴 **Independent Codex REQUEST CHANGES (2026-11-09), J2A/J3 HOLD** | R3's 2 P2 + 1 P3 targeted fixes and 72/72 CPU oracle remain confirmed. Full R4 review found **P2**: target visual9 exists in `selected` but `ReadVisual(9)` failure or invalid geometry identity is skipped; with >=2 other valid objects J2A returns PASS and snapshot lacks visual9. Codex reproduced both with unchanged R4 function using injected VFS/ReadVisual. Valid visual9 culled by frustum remains legitimate PASS. Narrow R5 fix + independent review required; no J2A source commit. |
-| **F4.0-J2A R5 — Validated Target Survival** | 🔴 **Full independent Codex REQUEST CHANGES (2026-11-10), J2A/J3 HOLD** | Prior R4 target-survival P2 fixed, 72/72 hierarchy and 9/9 target fault-injection PASS. But blocking P3: a late packetIds.reserve/insert allocation failure after success metadata and PASS log leaves false PASS in logs and nonzero hash/counters despite returned false; independently injected bad_alloc confirms. Nonblocking P3: ParseVisuals duplicate ID scan is O(N²), 65536 visual parser-only fixture ~2.31s owner-thread. J2A R6 transactional-result and parser-scaling corrective gate required; no production commit. |
-| **F4.0-J2A R6 — transactional result and parser scaling** | 🔴 **Full independent Codex REQUEST CHANGES (2026-11-10); J2A/J3 HOLD** | Prior R5 false-PASS and O(N²) parser P3 fixed; independent MSVC 72/72 hierarchy, 9/9 target, 6/6 transaction and R5/R6 parser scaling PASS. New **blocking P2**: persistent OOM can make `result.reason = error.what()` or `Msg` throw inside RunJ2A catch, escaping GameDx12J2A_Run and bridge frame caller; CPU fault injected two variants (`escaped=1`, no final FAIL). P3 double terminal `result=FAIL` (wrapper+bridge); P3 one-entry transient over-limit in `seenIds` and reverse reachable. R7 fail-closed corrections + Codex review required, no source commit. |
-| **F4.0-J2A R7 — no-throw failure boundary / strict budgets** | 🟢 **PRODUCTION ACCEPTED WITH NOTES (2026-11-10), `prypiat` commit `b484f8d79`, opt-in CPU-only one-shot. J2B GPU/J3 HOLD** | G6 published exact 24 files (22 added/2 modified), GitHub SHA/tree/parent and 24 Git blob postimages independently verified. G7 post-push author 3 x64 Release Rebuilds (feature-off has no d3d12.dll import), hierarchy74/74, target9/9, transaction6/6, no-throw12/12, VFS5/5, guard5/5, GR10/10, ASan74/74, Jupiter default/limits/repeat and Zaton R4 PASS WITH NOTES; Tech Lead verified package SHA/CRC/130/130 manifest, binary SHA/imports, log invariants and both-on J1+J2A evidence (J1 one Draw, fence3/GBV PASS, readback PNG 10623 nonclear). **No independent Windows runtime replay by Tech Lead**; VFS OOM/live GR failure/pending reset/J1 pre-draw reset remain notes. **J2B-M0 design/source compatibility NEXT; GPU implementation & J3 HOLD.** |
-| **F4.0-J2B-M0 — 4-real-Jupiter-asset CPU compatibility audit** | 🟢 **Codex PASS WITH NOTES / Tech Lead M0 CPU ACCEPTED WITH NOTES (2026-11-11), M1 feature-branch implementation authorized, mainline merge HOLD** | Author real Jupiter evidence 9 (545v/1314i), 105 (99v/312i), 106 (120v/192i), 107 (385v/876i), stride32 and bounds; Codex independently checked package 53/53 and code provenance, did not replay proprietary source assets. 3 test harness P3 must be fixed and fault-tested before trusting M1 gates. Owner approved iterative commits/push in dedicated feature branch; no unreviewed source push to `prypiat`. M2/M3 GPU and J3 HOLD. |
-| **F4.0-J2B-M1 — immutable 4-visual CPU batch / loading-phase handoff** | 🟠 **IMPLEMENTATION AUTHORIZED ON GITHUB FEATURE BRANCH; incremental commits/push YES; `prypiat` merge HOLD (2026-11-11)** | Read latest `AGENTS.md`, source/GR contracts, create `feature/j2b-m1-cpu-asset-batch` from actual `origin/prypiat` with separate WIP protection. First close 3 M0 test harness P3 with negative exit/short-read/crypto-fail injection, then implement owner VFS immutable snapshot + transactionally publish exactly four CPU-only assets; source vs instance identity, bounded memory, correct GR accepted-job partial Submit/Wait drain, worker exception/late OOM/stale session/epoch tests. Full source/hash/build/real Jupiter evidence and independent Codex READ-ONLY review before separately approved non-squash merge. **No M2 GPU registry/resources/upload, no Draw, no J3.** |
-| **F4.0-J2B PREP — Jupiter serial 4-visual offscreen architecture** | 📐 **Design ACCEPTED WITH NOTES (historical 2026-11-09); M0 CPU compatibility accepted 2026-11-11; GPU implementation NOT STARTED** | Original R5 prerequisite superseded by J2A R7 CPU-only source + postmerge production acceptance. M0 four actual visuals source/conversion author PASS, independent Codex PASS WITH NOTES (no live asset rerun). NEXT conditional M1 immutable owner snapshot + all-four transactional CPU batch with single GR pool; then separately reviewed bounded four-slot owner GPU registry/upload/fence (M2), four GPU Draw + per-visual contribution/occlusion oracle (M3), lifecycle hardening (M4). Each production milestone requires distinct owner authorization. DX11/R4 Present retained, J3 separate HOLD. |
-| **F4 — полный игровой renderer** | ⬜ **НЕ ПРИНЯТ** | F4.0 не завершён: нужны настоящий игровой DX12 кадр, управляемая камера, depth/текстуры, затем основные raster-проходы и обязательные runtime/rollback проверки. |
-| **F5 — temporal / upscaling DX12** | ◻ Не принят / впереди | Игровой DX12 temporal history, jitter, DLSS/FSR integration и history reset не подтверждены. |
-| **F6 — стабилизация** | ◻ Не принят / впереди | Измерение реального игрового CPU/GPU frametime, memory residency и FPS; standalone profiling не является F6 PASS. |
-
-**Историческая ближайшая работа после Asset Recovery R3 PASS (не текущая задача):** создать отдельный тестовый OGSR runtime без модификации оригинальной CoP, подтвердить штатную загрузку Jupiter и DX11/R4 baseline, затем выполнить строго opt-in **F4.0-J1 serial in-game DX12 Draw** для provenance `sector 0 → root 16926 → MT_NORMAL leaf 275` с настоящей игровой камерой, identity world, depth, owner submit/fence/readback и R4 Present. Это отдельный GPU gate, не следствие CPU PASS. Затем F4.0-J2/J3 — подключить существующий GR Job System к игровой CPU-подготовке и параллельной записи command lists. R4/DX11 сохраняется; ни F4.0, ни полный F4 пока не приняты.
-
-### F3.2 — GR Job System: сначала только DX12 (решение 2026-10-18)
+#### F3.2 — GR Job System: сначала только DX12 (решение 2026-10-18)
 
 **Архитектурный статус:** GR Job System — самостоятельная библиотека уровня Engine Core
 (`ogsr_engine/Layers/JobSystem/`), а не часть `xrRender_R5_DX12`. Backend — закреплённый
@@ -907,7 +336,9 @@ Multithreaded Renderer Foundation до F4. Ссылки F3.3/F3.4/F3.5 в таб
 
 ---
 
-### F3.5 — Multithreaded Renderer Foundation: архитектура ДО массового переноса F4
+> **Инженерная спецификация из истории проекта — Immutable frame snapshots и foundations многопоточности.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
+
+#### F3.5 — Multithreaded Renderer Foundation: архитектура ДО массового переноса F4
 
 **Мотивация:** D3D12 позволяет записывать независимые command lists с нескольких CPU threads, но это не делает устаревший frame loop X-Ray автоматически многопоточным. После F3 достаточно рабочего 3D-пути, чтобы проверить модель владения состоянием; откладывание этих границ до H создаёт риск переписывать F4. **F3.5 — архитектурный минимальный прототип, не обещание прироста FPS и не переписывание simulation scheduler.**
 
@@ -935,526 +366,24 @@ Multithreaded Renderer Foundation до F4. Ссылки F3.3/F3.4/F3.5 в таб
 
 **Ограничения, сохраняемые без изменений:** ручной визуальный осмотр окна, интерактивный minimize/restore и специализированный race detector (TSan) **не выполнены**; отсутствие гонок не доказано. Синтетические замеры F3.2C.2 — не FPS и не игровой рендер.
 
-### F4.0 — ранний вертикальный срез: первый игровой кадр на DX12 (исторический план)
+> **Инженерная спецификация из истории проекта — Исторический vertical slice F4.0-B.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
 
-**Новая приоритетная цель после принятия F3.5.6A–C:** как можно раньше
-увидеть реальную локацию **S.T.A.L.K.E.R.: Call of Pripyat / OGSR**
-в нашем нативном DX12-рендерере. F4.0 — промежуточный, строго ограниченный
-гейт **до полного F4**, а не обещание завершённого движка или FPS-прироста.
+#### F4.0-B-VSLICE — real game DX12 geometry + textures + frame lifecycle (2026-11-20; EXPERIMENTAL REVIEW PASS WITH NOTES / PRODUCTION MERGE HOLD)
 
-**Порядок работ и проверяемые результаты:**
+**Актуальный результат:** см. сводку F4.0-B выше: B1–B4 подтверждены для ограниченного Jupiter sector/asset subset на локальном feature HEAD `81956aa1a`; 30 игровых native DX12 кадров и реальный BC3 alpha-test, CPU/GBV/GR и R4 проверки имеют указанные ограничения. **Не утверждать, что вся карта загружается или код уже опубликован в `prypiat`.**
 
-1. **F4.0-A — integration audit (READ-ONLY).** Проследить путь от игрового
-   level loader, renderable/visual и камеры до R4 traversal и frame submit;
-   составить карту форматов реальной геометрии/текстур, ownership, shader
-   contracts и точек включения DX12. Решить, как подключить экспериментальный
-   путь без подмены DX11 или копирования mutable игрового состояния в workers.
-2. **F4.0-B — first real geometry frame.** В контексте запущенной игры
-   загрузить и нарисовать на DX12 реальную статическую геометрию выбранного
-   уровня OGSR, согласовать игровую камеру, World/View/Projection,
-   depth test и базовый raster pass. На этом промежуточном гейте временный
-   плоский цвет допустим, **но синтетическая сцена в xrDX12Smoke не считается
-   игровым кадром**.
-3. **F4.0-C — textured navigable preview.** Добавить минимально необходимый
-   путь существующих OGSR текстур и материалов (включая документированную
-   цветовую/sRGB-политику), базовый sampler/descriptor binding и управление
-   камерой в уровне. Без обязательной конвертации всего набора игровых ассетов.
-   Unsupported материалы временно показывать диагностически, а не выдавать
-   за корректно отрендеренные.
-4. **F4.0-D — evidence and rollback gate.** Проверить DX12 draw/dispatch
-   действительно в игровом процессе (command captures / GPU markers),
-   корректность геометрии, depth и текстур; записать скриншоты/контрольные
-   точки, ошибки Debug Layer/GBV, resize/reload/shutdown, используемые
-   ресурсы и список неподдерживаемых проходов. Сохранить рабочий DX11/R4
-   и проверяемый переключатель/откат экспериментального DX12.
+**Ниже сохранён первоначальный контракт/план работ F4.0-B как историческое основание, а не текущий список невыполненных задач.**
 
-**Критерий F4.0 PASS:** игра загружает реальную локацию через существующий
-игровой data path, камера движется, реальные mesh и базовые текстуры
-отрисовываются **через D3D12**, depth работает, нет известных GPU
-validation errors, DX11 baseline не сломан. Первый геометрический кадр
-F4.0-B можно принимать как частичный milestone, но **не как весь F4.0**.
+- **Policy / meaning:** owner selected big integrated work package B after M23-R1 Codex PASS WITH NOTES. F4.0-B-VSLICE bundles **(B1) game world-space real static geometry and M1 CPU→GPU handoff, (B2) minimal OGSR texture/material/UV/normal preview and (B3) owner-owned true DX12 multi-frame camera/depth/swapchain frame runtime**, plus minimal F4.0-J3 foundation if measured/needed. This is **one engineering milestone** with incremental source commits but only **one final independent Codex READ-ONLY review**; no separate review after each B1/B2/B3. Naming is a new umbrella tag, does not rewrite historical F4.0-B/C/F4/J3 statuses.
+- **Nonnegotiable actual demonstration:** start OGSR CoP Jupiter real level, move camera and record a **sequence of 30+ genuine DX12 game frames** with non-synthetic level geometry at world transforms, depth and at least a repeatable textured subset using real OGSR DDS and safely interpreted UV/normal/material metadata; two+ distinct camera positions, correct occlusion/visibility, measurable draw count/coverage, GPU frame fences and DX12 Present originating from a game-owned queue/swapchain. Explicitly show DX11/R4 fallback in separate run. If native DX12 swapchain takeover cannot be made safe without broad rewrite, record BLOCKED for final B3 (no false PASS based on offscreen-only images); keep partial B1/B2 on feature branch.
+- **Architecture:** derive from accepted M23-R1 feature HEAD `009ed868b431180f6c567c24cbe5444f7f4671b3` and previous M1-R2 source. Directly reuse validated immutable CPU four-asset source identity/session/epoch and M23 bounded GPU uploads/last-use fence/quarantine; no separate VFS→convert duplication in the main new path. Bounded sector/instance static traversal, source reuse and stable per-object constants. Keep one GR Job System only (no new worker pool); owner-serial recording initially, optionally prove limited per-worker allocator/list J3 route after owner frame sound, never move VFS/game mutability/allocator sharing to workers. Genuinely owner-managed device/queue, frame-slot fence before allocator reuse, descriptor/RT/backbuffer generation and completion-safe retire, resize/minimize/windowed Present/teardown.
+- **Materials minimum (NOT full PBR):** audit CoP/OGSR OGF/source declaration, DDS/THM and actual normal/UV/material mapping; implement deterministic supported legacy material subset with sRGB decode and linear lighting policy, SRV/sampler and texture upload barriers/fences; clear fallback for missing/unsupported alpha/detail/foliage, no fabricated full PBR/shipping equivalence. Full F4-PBR.1–3, sky/CSM/HUD, DXR, clouds V-Q4 and physically complete lighting are separate future milestones.
+- **Development / evidence:** dedicated published GitHub branch `feature/f40-b-game-dx12-vertical-slice` from pinned `009ed868b431180f6c567c24cbe5444f7f4671b3`; no force-push/amend/squash, no source merge into `prypiat`, protect existing worktrees and preserve unrelated cloud/PhysX roadmap. Checkpoint commits for CPU→GPU instances/geometry, textures/materials, owner frame runtime, optional GR J3 foundation, evidence; only local targeted compile/smoke per checkpoint, no repeated full matrix. Once complete one final full clean feature-off/on/camera Release x64, CPU negative/ASan/GR and GPU GBV/InfoQueue/draw/fence/reset/resize/window lifecycle, Jupiter real camera+DX11/R4 Zaton, artifacts raw screen captures/PNG hashes, frame sequence/metrics and one joint Codex review. Fail fast on known memory/GPU UAF rather than postpone to final test. No FPS promises without measurements.
+- **Formal gate:** M23-R1 current code is `PASS WITH NOTES` for diagnostic only; production `prypiat` remains unmerged and **choosing B is NOT owner authorization to merge**. Even after successful B result and Codex `PASS/PASS WITH NOTES`, require **distinct explicit owner + Tech Lead GO for controlled non-squash integration** and focused postmerge R4/DX12 smoke. If performance/scaling of worker CL is not convincingly beneficial, preserve owner serial. Keep VFS `-file_activity` concurrency limitation documented and do not imply blanket fix.
 
-**Зависимости:** завершить и принять F3.5.6A (object transforms),
-F3.5.6B (geometry handles/VB/IB), F3.5.6C (material/PSO state) либо
-документировать минимальный эквивалент и причину отклонения. Не блокировать
-F4.0 ожиданием полного F3.5.7/F3.5.8: нужный для preview минимальный
-texture/SRV/sampler path входит в F4.0-C; развитую texture/material
-совместимость вести отдельными этапами. Реальный integration audit может
-выявить дополнительные обязательные зависимости, которые нужно явно
-согласовать до кодирования.
+> **Инженерная спецификация из истории проекта — Совместимость legacy материалов и целевая PBR модель.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
 
-**Вне F4.0:** sky/полное освещение/CSM, прозрачность, HUD/оружие,
-particles, сложный postprocess, temporal upscalers, RT-тени/отражения/GI,
-streaming, оптимизация FPS. Их перенос остаётся в полном F4/F5/F6/G.
-До прохождения полноценных гейтов F4–F5 DX12 не выдавать пользователям
-как штатный завершённый игровой режим.
-
-**Состояние на 2026-10-30:** в `prypiat` после B3A закоммичены также
-`F4.0-B3-B1` (offscreen replay игровой камеры) и `F4.0-B3-B2A`
-(IPC/CPU receiver). Изолированный B3-B2B GPU consumer ожидает повторного
-Codex review после P1–P4; отдельный Claude B1–B5 patch получил
-`REQUEST CHANGES`. Ничего из этого не подтверждает завершение F4.0.
-
-### F4.0-G1B / J1.1 — принятые промежуточные результаты
-
-- **F4.0-G1B Round 2.4 (source-only): принят.** Коммит
-  `bb62c00ac3109464ff1304d3cfa46c014b10bf63`,
-  `feat(dx12): add experimental in-process game bridge`: 10
-  production/build-файлов, 2254 insertions. Это source-only milestone:
-  in-process bridge не является игровым DX12 renderer.
-- **F4.0-J1.1 (standalone real-asset GPU Draw): принят независимым review.**
-  Source-only коммит `a1c75127427bc05597adba0711f8092cad5de256` добавляет
-  `dx12xraylevelasset.h/.cpp`. Visual 9 (545/1314/438) и Visual 315
-  (90/333/111) отрисованы из strict `level` + `level.geom` через
-  существующий GPU registry. Подтверждены fence 2, readback/PNG SHA-256,
-  Debug Layer/GBV без ERROR/CORRUPTION и
-  `GetDeviceRemovedReason() == S_OK`. Это isolated adapter с тестовой
-  камерой, **не** игровой кадр.
-- **F4.0-J1.2B (исторический статус на 2026-11-03): BLOCKED.** На тот момент полный совместимый Jupiter payload отсутствовал в проверяемой установке; требования к `level.graph`/`level.gct` ещё не были уточнены. **Asset Recovery R3 от 2026-11-06 заменяет этот результат:** core CoP level files обнаружены, `level.ai`/`level.game` доступны, совместимый sector leaf найден. Но реальный игровой `DrawIndexedInstanced` всё ещё не выполнен и J1 runtime остаётся BLOCKED.
-- **R4 Present / G1-M parity: NOT TESTED.** F4.0 renderer не завершён;
-  standalone GPU evidence не заменяет игровой runtime.
-
-### F4.0-J1.2A Round 2 — статус 2026-11-03
-
-- **F4.0-J1.2A Round 2 (source-only): принят.** Коммит
-  `c4a95c39e3e994e21b6768985b1005612ae5ec71`,
-  `feat(dx12): integrate Jupiter geometry with game bridge`: 6
-  production/build-файлов. Закрыты P1 unknown completion/quarantine,
-  visual ID 0, небезопасное Draw confirmation и epoch/generation reset.
-  Независимый owner-side GPU lifetime/quarantine — PASS в проверенных
-  сценариях, без аппаратного TDR. Feature-off / feature-on Release x64
-  project builds — PASS (без / с импортом `d3d12.dll`); CPU adapter 17/17,
-  strict reader 114/114, visual ID 0 — 14/14, lifecycle 27/27, bridge
-  failure modes — 6/6. Использованы cached sibling libraries с
-  неподтверждённой полной ABI/commit-совместимостью: clean `Engine.sln`
-  и Debug x64 — NOT TESTED. Это source-only milestone, **не** игровой
-  DX12 renderer.
-- **F4.0-J1.2B Round 2 (source-only): принят.** Коммит
-  `3a9b7c926be4a19e0a3ec579488e1a2d19ed7439`,
-  `feat(dx12): add experimental in-game offscreen render pass`: 8
-  production/build-файлов. Реализованы offscreen RTV `R8G8B8A8_UNORM`,
-  D32 depth/DSV, barriers, clear, viewport, owner command submission,
-  fence, readback и WIC PNG под feature guard. Независимо приняты fence/device
-  identity, COM lifetime `SavePng`, command-list recovery и owner-side
-  GPU quarantine; offscreen GPU clear/readback — PASS, feature-off/on
-  Release x64 project builds — PASS. **IN-GAME DRAW остаётся BLOCKED:**
-  на момент J1.2B source-only проверки отсутствовали полный Jupiter payload и подтверждённый visual placement/caller; R3 (2026-11-06) доказал доступность payload и CPU drawable leaf, но runtime caller/placement и реальный игровой readback ещё не проверены. R4 Present, G1-M parity
-  и полный game level lifecycle — NOT TESTED. Это source-only milestone,
-  **не** игровой DX12 renderer. Использованы cached sibling libraries:
-  clean `Engine.sln` и Debug x64 — NOT TESTED.
-- **J1.2B P3 ownership boundary.** При неизвестном GPU completion текущий
-  Bridge обязан удерживать owner fence/device через process-lifetime
-  quarantine. Захваченные внутри `GameDx12LevelGeometry` `ComPtr` сами по
-  себе не гарантируют сохранение ресурсов после уничтожения geometry; для
-  текущего Bridge это не production use-after-free, поскольку geometry
-  находится в function-static `BridgeStateData`, а `QuarantineObjects()`
-  отдельно удерживает fence/device. Любой новый caller обязан сохранять
-  fence/device до подтверждённого completion либо до process exit; его
-  ownership contract проверяется отдельно.
-- **F4.0-J1.2B runtime — BLOCKED.** Следующий рубеж — полный совместимый
-  игровой payload, реальный visual/sector ownership, игровая камера и первый
-  настоящий indexed Draw с readback. Без этих компонентов in-game GPU PASS
-  не заявляется.
-
-### F4.0-J1.2B VFS Readiness R2 — evidence gate (2026-11-06; ACCEPTED)
-
-- **Причина R2:** первоначальный диагностический probe ошибочно вызывал одноаргументный `CLocatorAPI::exist("$level$/level")`, не разрешая алиас. Старые результаты `MISS` были **TEST INVALID**. R2 применяет `FS.update_path(resolved, "$level$", name)`, `FS.exist("$level$", name)` и `FS.exist(resolved)` с проверкой согласованности.
-- **Проверенный runtime:** production `CLocatorAPI` и реальный `fsgame.ltx` проверенной установки CoP, уровни `jupiter`, `zaton`, `pripyat`. Положительный контроль `level.puddles`: **HIT** (4038 / 3591 / 6680 байт соответственно, loose file); отрицательный контроль: **MISS**; `FS.file_list($level$)` — **ровно один файл на уровень**. Обязательные `level`, `level.ltx`, `level.geom[x]`, `level.cform`, graph/AI/HOM и игровые spawn/game/gct — **FILE NOT FOUND IN VFS**.
-- **Архивы:** `ARCHIVE_COUNT 0` для проверенного корня установки (`gamedata.db*`/`.xdb`); проверка **не рекурсивная**. Другие установки, внешние архивы и восстановленный полный level payload — **NOT TESTED**; нельзя обобщать отсутствие архивов за пределы проверенной конфигурации. SoC `gamedata.db0..dbd` не использовать как замену CoP.
-- **Независимая приёмка evidence:** `F4.0-First-InGame-Draw-Readiness-R2-All-Files.zip`: ZIP CRC 14 файлов PASS; `MANIFEST.sha256` 13/13 PASS; `SHA256SUMS.txt` 10/10 PASS; JSON-manifest 9/9 PASS. SHA-256 R2-отчёта `4C5D7A42057FA8C7A2CFAD7672AEA65E6AC872B2A8C18CF25EB2E6BFE0DF8039`, объединённого VFS-лога `81E74377ABD771F32492568F4D5242ED914B4613C1E4EDBBE420CBA1183B742C`. Отчёты — **evidence-only**; независимый повторный запуск Windows probe и игровой GPU test этим milestone не подтверждаются.
-- **Подтверждено только исходниками:** `sector.root_id` может ссылаться на hierarchy, `FHierrarhyVisual::Load` поддерживает `OGF_CHILDREN_L` и `OGF_CHILDREN`, а `xraylevel12::ReadVisual` принимает только `MT_NORMAL`; static sector geometry использует authored world-space placement и identity world. `Device.mFullTransform` — игровой row-vector View × Projection с transpose на границе HLSL. Реальные root/leaf ID, положение во фрустуме и визуальная корректность **NOT TESTED** без уровня.
-- **Следующий блокирующий gate (asset recovery):** восстановить/проверить официальные данные **Call of Pripyat** в используемой установке, повторить R2 VFS probe до **HIT** для всех обязательных level components; проверить совместимость `XRLC_version` и штатную загрузку уровня OGSR. Не создавать фиктивные файлы, не подмешивать SoC, не считать обнаружение файла успешным декодированием/загрузкой.
-- **Промежуточное состояние (сообщение пользователя, 2026-11-06; UNVERIFIED):** оригинальная Call of Pripyat установлена отдельно от разрабатываемого OGSR-движка; экспериментальный engine в игровую папку не переносился. Предыдущий R2 probe уже использовал путь этой установки, поэтому его старый лог **не может** подтвердить состояние **после** новой установки. Следующий шаг — новый read-only запуск корректного VFS-probe из корня CoP, новые логи с отдельными SHA-256, контроль реальных архивов (не ограничиваться нерекурсивным `ARCHIVE_COUNT`), штатный запуск оригинальной игры и подтверждение совместимости payload перед любой интеграцией. До полученных новых доказательств asset gate — **PENDING / IN-GAME DRAW BLOCKED**. Путь локальной установки и игровые архивы в Git не публиковать.
-- **После asset gate — J1 serial-first:** взять **реальный** `fsL_SECTORS → root_id → drawable MT_NORMAL leaf` (с проверкой формата children, границ, geometry container и provenance), игровую камеру и identity world, сделать **один opt-in owner-thread** `GameDx12Bridge_RenderOffscreenDiagnostic` с подтверждённым fence, depth, readback PNG, ненулевым покрытием пикселей и сохранённым R4 Present; отдельно проверить P3 quarantine/lifetime, Debug Layer/GBV и негативные сценарии. Только фактический in-game GPU readback допускает J1 PASS.
-- **Текущий вердикт:** **VFS R2 PASS, F4.0-J1 IN-GAME DRAW BLOCKED.** Никаких новых production runtime изменений и доказанного игрового кадра. J2/J3 (GR game parallel prep/recording) остаются после J1, CLAS/PTLAS/PBR/DXR не задерживают J1.
-
-### F4.0-J1 Asset Recovery R3 — восстановление CoP level payload (2026-11-06; ACCEPTED)
-
-- **Вердикт:** **ASSET GATE PASS** для доступности CoP-ресурсов через production `CLocatorAPI` и ограниченной CPU-совместимости с `xraylevel12::ReadVisual`. Это **не** PASS игрового OGSR runtime, DX12 renderer или реального GPU Draw.
-- **Проверенная оригинальная установка:** отдельная CoP 1.6.02; экспериментальный OGSR туда не копировался. Рекурсивно обнаружено **41 архивное хранилище**, в том числе `levels/levels.db0` и `levels/levels.db1`; core assets реально возвращаются VFS как архивные. Интерактивный запуск оригинальной игры **NOT TESTED**.
-- **VFS контроллер:** правильные `FS.exist("$level$", name)`, `FS.update_path` и `FS.exist(resolved)`; положительный `level.puddles` HIT, отрицательный контроль MISS на всех трёх локациях. `FS.file_list($level$)`: Jupiter **114**, Zaton **75**, Pripyat **87** файлов. `level`, `level.ltx`, `level.geom`, `level.geomx`, `level.cform`, `level.ai`, `level.game`, `level.spawn`, `level.hom` — HIT. `level.graph` и `level.gct` — MISS, но не являются обязательными файлами проверенного CoP loader path; не считать это asset blocker.
-- **CPU compatibility:** `XRLC_version=14` (expected 14), `CFORM=4` (expected 4), `fsL_VISUALS` и `fsL_SECTORS` присутствуют. Совместимый visual: **Jupiter sector 0 → root 16926 → linked hierarchy → MT_NORMAL leaf 275 (38 vertices, 111 indices, stride 32)**; Zaton sector 0 → root 16564 → leaf 405 (1132/2400/32); Pripyat sector 1 → root 15895 → leaf 1002 (16/42/32). Это реальные ID из level payload, а не синтетические тестовые mesh. Некоторые другие leaf отвергаются как `unsupported vertex declaration`: ограничения reader остаются.
-- **Независимая проверка evidence ZIP:** `F4.0-J1-Asset-Recovery-R3-All-Files.zip`, **22 файла**, CRC PASS, `MANIFEST.sha256` **21/21 PASS**, `SHA256SUMS.txt` **19/19 PASS**, JSON manifest **18/18** совпадают по размеру и SHA-256. R3 report SHA-256 `9CA1FBAA0D66F184640C593214750F67D702C33BFE9F9E75C1614CA85F76BF9C`; VFS all log `AD1F66F3A3F124B6CAA627062BE8C362EC93F4557E8FB27FA904F11BDEFE47DF`; compatibility all log `B8A58D2F4F27A3387029B6867296F78274AFB0B86D5AF2D8322077380D5251B5`. Успех отражён в Windows logs и исходниках CPU probes; независимый повторный запуск Windows executable на другой машине **NOT TESTED**, build использовал cached sibling libraries (clean game build **NOT TESTED**).
-- **Обязательный следующий runtime gate:** создать изолированную тестовую OGSR среду с легальными CoP ассетами/путями, без замены оригинальных файлов; подтвердить `fsgame.ltx`, обычную загрузку Jupiter в **OGSR R4/DX11**, `g_pGameLevel->bReady`, camera snapshot и совместимость native gameplay. Затем подготовить минимальный opt-in J1 serial-first caller: только **реальная игровая камера**, identity world для статической geometry, предварительно проверенная принадлежность `sector → root → leaf`; owner-thread, один draw, GPU fence, offscreen readback/PNG и ненулевое pixel coverage, проверка depth/GBV/device removal, R4 Present сохранён. Отдельный patch и независимый review до любых production commits.
-- **Не менять статус преждевременно:** in-game `DrawIndexedInstanced`, full level lifecycle, GPU capture, R4 Present parity, resize/reload/shutdown, camera frustum и G1-M parity — **NOT TESTED**. F4.0-J1 `DRAW = BLOCKED/PENDING` до настоящего игрового GPU evidence. GR J2/J3, DXR/CLAS/PTLAS/PBR не являются условиями первого игрового Draw.
-
-### F4.0-J1 First In-Game Draw R1 — engine/gamedata runtime blocker (2026-11-06; BLOCKED)
-
-- **Вердикт evidence review:** корректный **BLOCKED**, **не J1 PASS**. `F4.0-J1-First-InGame-Draw-R1-All-Files.zip` — 24 ZIP entries, CRC PASS; `MANIFEST.sha256` 23/23 PASS, `SHA256SUMS.txt` 20/20 PASS. R1 report SHA-256 `46F1AD55459327FF1C9CEE84F6D6615DB46CBEEB66991F998C2AE404F476DCB9`, blocker report `6409F17B8E21B9C197643AE7453D790A5B3222EF07152F3D3CA8F8C845A17F98`, финальный runtime log `503FD614B186994E1446B591228EC8AD29BB01772449A29840D526CCD116E182`. Windows повторный запуск третьей стороной **NOT TESTED**.
-- **Сборка:** feature-off и feature-on baseline Release x64 project build PASS по отчёту/логам, import `d3d12.dll` соответственно 0/1. Локально подготовленный one-shot DX12 runtime caller скомпилирован, но **откатан**; production source diff не заявлен и в удалённый `prypiat` не вошёл. Patch — отдельное evidence, не принятый runtime код. Clean solution/полная ABI-проверка не подтверждены этими журналами.
-- **Данные/runtime:** отдельная тестовая среда OGSR x64 использует копии конфигурации и `bin`, оригинальные CoP level/resource архивы подключены через NTFS junction; **junction не обеспечивает режим read-only**, поэтому исходные архивы не должны подвергаться записи при дальнейших прогонах (для надёжной изоляции использовать отдельные копии или контролируемый доступ). Оригинальная игра не изменялась по отчёту. Для x64 заменён `OpenAL32.dll` только в тестовой среде; два несовместимых loose `fonts.ltx`/`actor_menu_16.xml` отключены там же. `server(all/single/alife/new)` начал **Zaton**, 6464 spawn points загрузились, `LevelResources load completed` зафиксирован, но `bReady` **не подтверждён**.
-- **Непосредственный стоп:** `gamedata\\scripts\\bind_stalker.script:125` → Lua `set_callback` → unhandled luabind exception → `CScriptEngine::lua_pcall_failed` FATAL. Проверка актуальных engine files `ogsr_engine/xrGame/game_object_space.h` и `script_game_object_script.cpp` подтверждает отсутствие `actor_before_death` в `GameObject::ECallbackType` и в Lua `callback_types`. Это **подтверждённая API-несовместимость**, но не доказательство отсутствия других; в логе присутствует также `Player state not created - incorect message sequence!` и ранее возникали отдельные UI/config ошибки.
-- **Jupiter:** `-start server(jupiter/single/alife/new)` требует не обнаруженный сценарный `jupiter.spawn` (не равен обязательному `level.spawn` в assets). Не создавать его искусственно и не считать прямой start Jupiter доказанным. Использовать штатную игровую последовательность после исправления DX11/R4 baseline.
-- **Следующий обязательный gate — F4.0-J1 Runtime Compatibility Audit R2:** установить provenance/версию `gamedata` overlay и всех активных Lua/config/UI override, сопоставить с engine baseline и штатной CoP; для `bind_stalker.script` показать фактический строковый контекст 110–130 и `set_callback` ABI, перечислить недостающие enum/bindings и связанные engine event dispatch. Найти согласованный пакет данных предпочтительнее случайного C++ callback stub или скрытия Lua ошибок; любые compatibility patches — **отдельный минимальный diff + independent review**, без изменения DX12. Доказательства: обычный OGSR DX11/R4 launch, достижение `g_pGameLevel->bReady`, стабильный игровой кадр, camera snapshots, контролируемые level transitions к Jupiter, reload/shutdown, отсутствие новых callback/UI ошибок.
-- **Статус J1:** фактический in-game DX12 `DrawIndexedInstanced`, GPU fence/readback/PNG, depth, GBV, R4 Present parity и полный level lifecycle — **NOT TESTED**. Не объявлять J1 разблокированным до DX11/R4 game boot и отдельной приёмки. R3 ASSET GATE PASS сохраняется; GR J2/J3 и DXR не ускоряют этот блокер.
-
-### F4.0-J1 Runtime Compatibility R2 — DX11/R4 gameplay (2026-11-06; ACCEPTED WITH NOTES)
-
-- **Принят runtime gate, не J1 GPU:** основной R1 blocker `bind_stalker.script:125` устранён подбором совместимого VFS overlay без engine/script modifications. В отдельном тестовом OGSR используются **9 loose OGSR scripts + 21 loose configs**, остальные scripts/configs из **оригинальных архивов CoP 1.6.02**; активный archive `bind_stalker.script` не вызывает отсутствующий `callback.actor_before_death`. По приложенной callback matrix, 19/19 используемых callback имён имеются в C++ enum и Lua export; это не общий compatibility PASS для всего полного OGSR overlay.
-- **Подтверждающая трасса:** clean feature-off x64 build `xrEngine_r2_clean_off.exe`, SHA-256 `8259d36bd06643c62fd0d0f5dfae5f81977c19498d884d8c3c7df996c24db8e5`, `d3d12.dll` imports=0, engine libs пересобраны из baseline с build-time junction deps и disabled LTCG/WPO, третьесторонние vendor libs reused. UI New Game Zaton → `LevelResources load completed` → `End of synchronization` → first-person gameplay с HUD; clean-off Jupiter сохранение → `End of synchronization`, 11827 objects; level teardown/reload → `Destroying level` + `LevelResources unload completed` + второй `End of synchronization`. В исходниках `IGame_Level::Load` устанавливает `bReady` до успешного завершения игровой загрузки. Независимый интерактивный повторный запуск Windows **NOT TESTED**.
-- **Проверка evidence:** загруженный `F4.0-J1-Runtime-Compatibility-R2-All-Files.zip`: **39 entries, ZIP CRC PASS, `MANIFEST.sha256` 38/38 PASS, `SHA256SUMS.txt` 32/32 PASS, JSON manifest 32/32 PASS**. Фактические size **38 069 092 bytes** и SHA-256 `465c55c8744042bae58a32ee3195f280239d1693d0bc107290e28c064832d502`, report SHA-256 `d52ce0c79fc5c4399cdfe1281bec69035430d91da19e26517c25711f780ef331`; это **другая ревизия упаковки** относительно SHA-256 и 12 044 614 bytes в accompanying message. Внутренние хеши сходятся, но внешнюю опись пересинхронизировать до финального архивирования. В evidence ZIP включены два `.exe` — не коммитить бинарники или игры в Git.
-- **Сохраняемые ограничения:** `Player state not created - incorect message sequence!` остаётся nonfatal warning в успешных runs, анализировался отдельно, engine patch не принимался. Clean shutdown через `quit`/WM_CLOSE **NOT CONFIRMED**, процесс завершён test kill; ресурсный shutdown и P3 для DX12 не приняты. Feature-on baseline в R2 не пересобирался и не запускался (R1 exe SHA-256 `aa4c7b89629d966f9ff7246e3f1d8d68d8a81e617b6f640bd414fd39a1aa1359` только reference); B2.3 camera explicit log — другой diagnostic binary, clean-off `bReady` следует из source path и синхронизации.
-- **Следующий gate — J1 opt-in real game DX12 GPU:** сначала clean feature-on build + проверка обычного UI/game startup с тем же gamedata, затем один owner-thread диагностический DX12 `DrawIndexedInstanced` при валидных `bReady`/session/camera/frustum. Для Jupiter CPU-доказан `sector 0 → root 16926 → MT_NORMAL leaf 275`; **видимость 275 в игровом frustum ещё не проверена** — не выдавать пустой readback за PASS. Использовать существующий J1.2B RTV/depth/fence/readback/PNG, Debug Layer/GBV, P3 quarantine, сохранение DX11/R4 Present; проверять teardown/shutdown в feature-on отдельно. Самый ранний GPU gate завершается реальным изображением с отличающимися от clear пикселями, без замены игровой камеры тестовой. Только затем J1 PASS и J2/J3 GR.
-
-### F4.0-J1 First In-Game DX12 GPU Readback R2 — 2026-11-06 (EVIDENCE PASS / SOURCE REVIEW PENDING)
-
-- **Главное достижение:** первый настоящий GPU raster `DrawIndexedInstanced` статической геометрии Jupiter внутри игрового процесса OGSR, с игровой камерой через существующий J1.2B offscreen renderer, не standalone smoke. Это **технический in-game single-visual GPU evidence PASS**, а не завершённый F4.0 renderer, не DX12 Present и не текстурная сцена.
-- **Верификация:** архив `F4.0-J1-First-InGame-DX12-Readback-R2-All-Files.zip`: 20 782 087 bytes, SHA-256 `5CBAEFD8F57BB016E70AAFDC8B34C44C13BE7DA8988486C7A3C83B8D9092AFAC`, 25 файлов, ZIP CRC PASS, internal `SHA256SUMS.txt` 24/24 PASS. PNG `j1_readback_visual9.png`: SHA-256 `0CB64B6E3D69A29591D5A3C49BE11AE8F6C0BEC5B075CC43B85ADA8720580398`, 2560×1600; независимо рассчитано **10 623** пикселя rgba(255,128,32,255) на clear rgba(8,13,23,255), **0,2594 %**, bbox (1129,1099)–(2108,1599).
-- **Real level provenance:** визуал Jupiter leaf 275 загружен, но вне игрового frustum (`visible=0`, ≈823 м); Draw правильно пропущен. Read-only probe установил **sector 129 → root 17431 → linked hierarchy → MT_NORMAL leaf 9**, **545 verts / 1314 indices / stride 32**, 10,383 м от настоящей игровой камеры, `visible=1`. В successful log: `load b23_jupiter`, `recorded DrawIndexedInstanced visual=9`, `fence=3`, `D32_FLOAT`, `GetDeviceRemovedReason()==S_OK`, readback, GBV/InfoQueue `verdict=PASS` warning/error/corruption=0. DX11/R4 Present screenshot и `shutdown complete` после Draw; отдельный негативный SavePng failure — без GPU ошибок, clean bridge shutdown. Feature-off/on Release x64 builds PASS, imports d3d12=0/1; весь Engine.sln/Debug x64 и аппаратный TDR NOT TESTED.
-- **Production integration HOLD:** три C++ файла `GameDx12Bridge.cpp`, `GameDx12LevelGeometry.cpp/.h`, diff **+282/-5**, пока не staged/committed/pushed. Исходные Git blob SHA совпадают с нынешним `prypiat`; **независимый Codex patch review НЕ проведён**. Замечания техлида: P2 — привязать one-shot к явно выбранному game level/session (визуал ID 9 также существует в Zaton); P2 — проверять положительный pixel coverage как gate, а не только логировать его при `J1 diagnostic draw completed`, и валидировать длину readback buffer; P3 — не игнорировать слишком длинный заданный PNG path. Отдельно проверить глубину реальным depth oracle в будущем, не считать наличие DSV доказательством окклюзии.
-- **Следующий gate:** DeepSeek R2A минимальный diagnostic hardening (никаких новых render abstractions/GR workers), positive/negative game tests, затем Codex independent review и отдельная приёмка production патча. Только после этого production commit. **F4.0 preview с базовыми текстурами / GR game J2/J3 / DXR остаются впереди.**
-
-### F4.0-J1 R2A — Diagnostic Hardening (2026-11-07; TECH-LEAD AUDIT PASS WITH NOTES / CODEX PENDING)
-
-- **Вердикт:** исходное требование R2A выполнено; первый игровой in-process DX12 GPU Draw/readback R2 остаётся **GPU EVIDENCE PASS**, в R2A подтверждён повторным positive Jupiter visual 9 run. R2A **tech-lead source/evidence audit PASS WITH NOTES**, но это **не** независимое Codex review и **не** авторизация production commit. Полный F4.0 и GRJOB J2/J3 ещё не приняты.
-- **Артефакт:** `F4.0-J1-First-InGame-DX12-Readback-R2A-All-Files.zip`, **4 037 645 bytes**, SHA-256 `28CAB5F3001087A2C9935B31F9D9FA62DBC9F8768E6608C8A6D994BBF7277C7D`; **20 entries, ZIP CRC PASS, SHA256SUMS.txt 19/19 PASS**. `r2a_readback_visual9.png` SHA-256 `0CB64B6E3D69A29591D5A3C49BE11AE8F6C0BEC5B075CC43B85ADA8720580398`, 2560×1600; независимый пересчёт **10 623 pixels**, bbox (1129,1099)-(2108,1599), clear vs orange. `r2a_r4_present_final.png` SHA-256 `DD3E5BD60B065AC7CE78FB2F92A804E12A86A02AD0776CFC1BA64BFDC456CB60`.
-- **Source provenance:** полный patch от commit `1959b4535f7930591695e38a8644df1dfd89f8e1` изменяет **8 файлов, +525/-37**: `GameDx12Bridge.cpp/.h`, `GameDx12LevelGeometry.cpp/.h`, `GameDx12OffscreenPass.cpp/.h`, `XR_3DA.vcxproj`, новый `GameDx12ReadbackCoverage.h`. Все **7/7** исходных Git blob SHA в patch `index` совпадают с названным baseline. Это source review, не независимый локальный `git apply --check`; по Windows evidence `git apply --check --ignore-whitespace` PASS, CRLF в offscreen source. Patch и engine binaries **не** закоммичены.
-- **Проверка 4 замечаний:** `OGSR_DX12_GAME_DIAGNOSTIC_LEVEL=jupiter` ограничивает VFS load и one-shot Draw + `levelSession`/`captureEpoch` повторно проверяются перед draw; Zaton `skip`, Jupiter после transition `session=2 epoch=3` + Draw. `GameDx12DiagnosticResult` отделяет `gpuCompleted` от `imageGatePass` и `pngSaved`; `nonclear=0` отказывает после подтверждённого fence без quarantine. `ValidateGameDx12ReadbackLayout` проверяет row pitch/size/vector до Map и WIC; слишком длинный requested PNG path даёт explicit abort до Draw. Отдельный `coverage_oracle.cpp` независимо собран/запущен здесь стандартным C++17 компилятором — **11/11 PASS**.
-- **Windows evidence:** feature-off/on Release x64 build PASS и `d3d12.dll` imports off/on 0/1 по журналам; `r2a_positive_visual9.log` — ровно один `DrawIndexedInstanced(1314,1)`, fence=3, removed=S_OK, `debug_layer=1 gbv=1 verdict=PASS`, error/corruption 0 и `shutdown complete`; `r2a_negative_png.log` — GPU/image PASS, `png_saved=0` и корректный diagnostic FAIL без quarantine; `r2a_wrong_level_no_draw` и `r2a_visual275_outside` — Draw отсутствует; long path — explicit FAIL без Draw; R4 Present screenshot сохранён. Независимый повторный Windows runtime/GPU execution **NOT PERFORMED** в этой среде.
-- **Замечания на независимый Codex review:** проверить корректность `SphereInFrustum` на не-finite asset bounds и альтернативных проекциях; подтвердить, что one-shot `diagnosticAttempted` с process-lifetime семантикой ожидаем при reload; решить контракт, разрешён ли `imageGatePass` при `pngPath=nullptr` (coverage PASS, `pngSaved=false`), и что для формального evidence gate требуется сохранённый PNG. `zero-coverage` протестирован CPU oracle, отдельный GPU zero-coverage fail-run **NOT TESTED**. Полный clean `Engine.sln`/Debug x64, feature-off R2A runtime и TDR/device loss **NOT TESTED**.
-- **Codex independent review (2026-11-07):** **REQUEST CHANGES, P2**, P1/P3 confirmed findings **нет**. Проверено по R2A source patch: в `GameDx12Bridge_OnFrame` identity gate требует `captureEpoch == diagnosticLevelEpoch == geometry.LevelEpoch`. `GameDx12Bridge_OnDeviceReset` при активном уровне увеличивает `captureEpoch`, вызывает `geometry.OnDeviceReset(nextEpoch)` (обновляет epoch geometry), но сохранённый `diagnosticLevelEpoch` не синхронизирует. При reset до первого Draw и поздней видимости visual изначальный one-shot навсегда skip-ится до level lifecycle. Отдельного Windows runtime теста reset-before-draw **не было**. Codex source-only verdict подтверждён дополнительной проверкой R2A patch и baseline bridge; не считать GPU failure или P3 quarantine error.
-- **Next:** **F4.0-J1 R2B — reset-before-draw recovery**, минимальный source diff. После `OnDeviceReset` повторно связывать диагностическую epoch **только** при `BridgeState::Ready`, том же active level name/session, загруженной geometry с подтверждёнными identity и GPU safety, без уже выполненной one-shot попытки и без unknown GPU completion. Не сбрасывать `diagnosticAttempted` после успешного Draw, не переиспользовать geometry между уровнями. Иначе fail-closed с явным логом, без silent mismatch. Проверить before-first-draw reset и resize, no-reset positive Draw, reset-after-draw no-repeat, wrong-level skip, Zaton→Jupiter, fence/GBV/R4 Present, teardown, negative PNG и GPU lifetime. При PASS повторить независимый **Codex review**, затем техлид acceptance; до этого **не staging/commit/push production patch**, не GRJOB J2/J3. Оригинальная CoP/DX11/R4 fallback без изменений.
-
-### F4.0-J1 R2A Codex Review → R2B Reset Recovery (2026-11-07; REQUEST CHANGES)
-
-- **Scope:** read-only independent Codex review полного R2A source patch; **P2 confirmed**, без подтверждённых P1/P3. `GameDx12Bridge.cpp` R2A `OnFrame` (около line 1404) проверяет `captureEpoch == diagnosticLevelEpoch == geometry.LevelEpoch()`; при `OnDeviceReset` (около line 1748) `captureEpoch` и epoch геометрии обновляются, сохранённая `diagnosticLevelEpoch` нет. После reset **перед первым Draw** видимый visual не отрисуется в той же level session даже с исправной geometry; GPU-specific reset run пока **NOT TESTED**.
-- **Accepted evidence unaffected:** первый игровой Draw Jupiter static `MT_NORMAL` visual 9 (1314 indices), fence 3, 10 623 nonclear PNG pixels, Debug Layer/GBV logs PASS и R4 Present evidence; этот P2 — source-level recovery defect, не доказательство неверного предыдущего GPU результата.
-- **R2B contract:** однократно переустановить diagnostic binding epoch **после** успешного вызова geometry reset и **только** когда тот же текущий уровень и session, `geometry.IsLoaded()`, geometry session/epoch совпадают с bridge, `!GpuCompletionUnknown()`, безопасен owner context, `!diagnosticAttempted` и нет submitted/in-flight draw. Отклонить с явным логом невалидный level/geometry state; не делать implicit reupload, не сбрасывать process-once attempt при reload/reset, не создавать вторую систему исполнения. При смене уровня соблюдать принятый quarantine и provenance contract.
-- **R2B proof:** controlled reset/resize **до** visual в frustum → ровно один Draw с новым epoch; без reset → один Draw; reset **после** Draw → ноль повторов; wrong-level и teardown → ноль Draw; GBV/fence/readback PNG + R4 Present + clean shutdown; условные failure paths fail-closed. Source-level тесты не подменяют runtime reset-after/ before доказательства.
-- **R2B camera-control test strategy (решение 2026-11-07):** использовать **вариант A**, отдельную temporary **test-only** консольную команду `j1_test_look_at` в harness-бинарнике. Она вправе менять только направление игровой камеры через обычный game camera path; не должна изменять frustum output, geometry bounds, diagnostic epochs, ready/attempted flags, reset/rebind, Draw/culling, GPU fences или readback. Сценарий: Jupiter visual за пределами camera frustum → реальный resize/device reset до первого Draw → подтверждённое rebinding текущей epoch → камера направлена на visual из harness → ровно один **production** DX12 indexed Draw, fence/readback/PNG, ненулевой coverage, GBV/InfoQueue PASS, R4 Present и shutdown. Приложить test-only diff, build provenance и SHA-256 harness exe, пометить результат **HARNESS-RUNTIME GPU EVIDENCE**, а не unmodified-production-camera result. Отдельный unmodified feature-on exe должен повторить no-reset positive Draw и остальные production regression tests; тестовый camera hook должен отсутствовать в финальном production cumulative patch и бинарнике. Вариант B (изменение gamedata Lua) не применять; вариант C (сразу видимый visual + reset-before-draw) допустим дополнительно, но не заменяет проверку invisible→visible. При отсутствии независимого доказательства безопасного reset/rebinding сохранять **BLOCKED**.
-- **Status на момент решения R2A:** R2A production patch **HOLD**, R2B **PLANNED**. Этот исторический статус заменён ниже фактической поставкой R2B; независимый повторный Codex review + tech-lead acceptance всё ещё обязательны до production commit. F4.0 и игровая GRJOB J2/J3 — PENDING.
-
-### F4.0-J1 R2B — Reset Recovery (2026-11-07; CODEX PASS WITH NOTES / TECH-LEAD ACCEPTED WITH NOTES)
-
-- **Current status / scope:** независимый Codex review **PASS WITH NOTES**, финальная техлид приёмка **ACCEPTED WITH NOTES** по cumulative source и представленным игровым GPU evidence. Предыдущий P2 reset-before-first-Draw устранён; новых P1/P2/P3 findings в review нет. **Историческое HOLD по source integration снято владельцем проекта 2026-11-07, source интегрирован в GitHub (`656652be7`).** Даже с опубликованным source это не F4.0 PASS и не означает пройденный post-merge Windows GPU regression gate.
-- **Integrity/source provenance:** архив `F4.0-J1-Reset-Recovery-R2B-All-Files.zip`: **4 982 200 bytes**, SHA-256 `1CBA30E880F03BA722CA606C7E9BF6D99C42E29AA99478AC49148445F7D4DECB`; ZIP 20 entries, CRC PASS, `SHA256SUMS.txt` **19/19 PASS**. Полный 8-file cumulative patch (37 541 bytes) SHA-256 `0E6B343117EAB8AD236CF065F77F8AD0329510939CDCDD4169E82BE816729E1C`, R2B-only incremental `GameDx12Bridge.cpp` patch (4 213 bytes) SHA-256 `28A29394AC1D406D52E7FE4DDF4A5D01BF7F582CA2FCD5FC0C7671587A4489FD`. Все 7/7 исходных Git blob SHA соответствуют `1959b4535f7930591695e38a8644df1dfd89f8e1` (по GitHub). Отдельный независимый запуск `git apply --check` в этой среде **NOT PERFORMED**; Windows evidence утверждает apply PASS (при необходимости `--ignore-whitespace` для CRLF).
-- **P2 fix:** `RebindDiagnosticAfterDeviceReset("device_reset")` вызывается после `geometry.OnDeviceReset` и проверки quarantine. Проверяет bridge Ready, active level/name и одинаковую session, bound diagnostic, `geometry.IsLoaded()`, совпадение geometry session/epoch с bridge, отсутствие unknown/recorded/submitted GPU, отсутствие quarantine/released и `diagnosticAttempted==false`; при успехе обновляет **только** `diagnosticLevelEpoch`. При отказе явный лог и никакого Draw; process-once попытка не сбрасывается.
-- **Главный controlled harness GPU run:** Zaton diagnostic skipped → Jupiter `session=2 epoch=3`, visual 9 `visible=0` → `vid_restart` и bridge `epoch=4` → `diagnostic rebound after device_reset ... previous_epoch=3` → harness меняет только направление camera → ровно один `DrawIndexedInstanced(1314,1)`, fence=3, `removed=S_OK`, `gpu_completed=1 image_gate=1 png_saved=1`, InfoQueue/GBV `verdict=PASS` warnings/error/corruption 0, shutdown complete без quarantine. GPU PNG `r2b_reset_before_draw.png`: **2560×1600**, SHA-256 `DE0775B0AF54E378AED04D1AF59F2AED1BF69D0AECE7FFF9E24C3EDB5306A214`, самостоятельно пересчитано **7430** non-clear pixels (bbox `703,454–1617,1599`). R4 Present screenshot проверен по SHA-256 `CD6F5821FF144BDB8B4D067BA095FCF9CE78744410B514D2B19169BBCE56F447`.
-- **Regression evidence:** unmodified production R2B (без harness) no-reset: **1 Draw / 10623 pixels / fence=3**, clean shutdown. Reset-after-Draw: две reset epoch и два fail-closed refusal `one-shot diagnostic attempt was already consumed`, повторного Draw нет. Реальный GPU zero-coverage: **1 Draw / 0 pixels / gpu_completed=1 / image_gate=0 / png_saved=1**; независимый PNG pixel count 0. Negative PNG save: GPU/image PASS + `png_saved=0` → expected diagnostic FAIL, clean shutdown; wrong-level Zaton skip. Feature-on/off MSVC Release x64 build logs PASS, imports `d3d12.dll` on/off = 1/0.
-- **Test-only isolation:** два camera harness binaries и `j1_test_look_at` source включены как evidence. Имена `j1_test_look_at` и `console_commands.cpp` **отсутствуют** в cumulative и incremental production diffs. Harness меняет camera для controllable invisible→reset→visible test, не production DX12 logic; этот прогон обозначать **harness-runtime GPU evidence**, а не неизменённую игру с обычным input.
-- **Ограничения:** независимого запуска Windows exe/GPU здесь нет; feature-off runtime после R2B, полный clean `Engine.sln`, Debug x64, настоящий TDR/device loss и long soak **NOT TESTED**. Статический source review R2B incremental не равен независимому Codex аудиту полного R2A+R2B. На момент подготовки R2B patch был вне Git по отчёту автора; впоследствии он перенесён непосредственно в ветку `prypiat` через GitHub с проверкой каждого target blob SHA. Состояние внешней Windows рабочей папки независимо не проверялось.
-- **Codex independent review (2026-11-07):** **PASS WITH NOTES**, новых подтверждённых P1/P2/P3 **нет**. Проверены полный cumulative R2B patch и baseline apply (включая CRLF), 17 CPU state tests для извлечённого `RebindDiagnosticAfterDeviceReset`, 29 106 frustum clip inequality samples, PNG 7430 nonclear pixels и GPU zero-coverage 0. Windows GPU/runtime логи — **внешнее evidence**, новый аппаратный запуск самим Codex **не выполнялся**. Бесконечная far plane не поддерживается; полноценный TDR/device-loss, fault-injection, feature-off R2B runtime, clean `Engine.sln`/Debug x64 остаются **NOT TESTED**. Для формального сохранённого PNG evidence требовать одновременно `imageGatePass==true` **и** `pngSaved==true` (без PNG-path image gate может быть true при pngSaved=false).
-- **Source integration gate (2026-11-07): COMPLETED.** Владелец явно разрешил применение и коммит. Подтверждены неизменность всех 7 source blob SHA относительно patch baseline, корректное применение всех hunks, совпадение **8/8 target Git blob SHA**, отсутствие camera harness, новый tree из ровно 8 ожидаемых файлов; опубликован commit **`656652be776098ce0e1ef583a2d7745e171705fe`** в `prypiat`, parent `1f81b9984da893acc74b84bab9667e641662e67f`. GitHub compare подтвердил только эти 8 production files. Это **source integration**, не аппаратный post-merge test. Версия исходников, участвовавшая в Windows R2B GPU logs, побайтово идентична опубликованным blob hashes, но повторная сборка/запуск нового HEAD **NOT TESTED**.
-- **Следующий обязательный gate — post-merge verification:** выполнить на Windows fresh feature-off и feature-on Release x64 builds **из текущего `prypiat`**, проверить imports d3d12 off=0/on=1, изолированный UI→Zaton/Jupiter runtime, opt-in J1 visual 9 no-reset Draw + PNG nonclear pixels, reset-before-Draw controlled harness (только в отдельном тестовом бинарнике), reset-after-Draw no repeat, negative zero coverage/PNG, DX11/R4 Present, Debug Layer/GBV/InfoQueue, fence/device/teardown/shutdown, `git status` и exact exe SHA-256. Показать evidence с commit SHA `656652be7` (или новее при неизменных production blobs). До фактического GPU/run подтверждения **post-merge verification PENDING**. После него начинать **F4.0-J2 — GR game-frame preparation**, а затем J3 parallel recording, без создания нового scheduler; F4.0 textured scene и DXR по-прежнему PLANNED.
-
-### F4.0-J1 production source integration — 2026-11-07 (COMMITTED; POST-MERGE GPU ACCEPTED WITH NOTES 2026-11-08)
-
-- **Latest post-merge gate (2026-11-08):** independently inspected delivered Windows evidence and SHA manifests; feature-on/off Rebuild + imports, Zaton/R4, Jupiter DX12 Draw 10 623 PNG pixels, reset-before harness 7 430 pixels, after reset no repeat, negative PNG, GBV and shutdown all PASS by logs. Independent PNG counts and nested manifest 18/18 PASS. **ACCEPTED WITH NOTES**, supersedes historical PENDING lines below. Fresh postmerge zero-coverage GPU NOT TESTED (carried R2B only); independent Windows execution, clean Engine.sln/Debug/TDR NOT TESTED.
-
-- **GitHub commit:** `656652be776098ce0e1ef583a2d7745e171705fe` on `prypiat` (parent `1f81b9984da893acc74b84bab9667e641662e67f`), message `feat(dx12): integrate accepted J1 in-game diagnostic draw and reset recovery`. **8 production paths only:** `GameDx12Bridge.cpp/.h`, `GameDx12LevelGeometry.cpp/.h`, `GameDx12OffscreenPass.cpp/.h`, `GameDx12ReadbackCoverage.h` and `XR_3DA.vcxproj`. Указанные 8 Git blob SHA после применения source hunks совпали с полным R2B patch; CI Windows rebuild здесь не проводился. `console_commands.cpp` и `j1_test_look_at` не добавлялись.
-- **Принятый technical evidence:** in-game Jupiter raster `DrawIndexedInstanced(1314,1)`, реальный gameplay camera, offscreen RTV/D32, fence=3, GPU PNG 10 623 pixels без reset; harness reset epoch 3→4 затем 7 430 pixels, GBV/InfoQueue PASS по Windows evidence. Это не DX12 swapchain Present и не полностью портированная геометрия уровня.
-- **Post-merge gate:** повторить feature-off/on сборки и игровой runtime на опубликованном коде; проверить R4 parity, GPU debug/GBV, readback image+PNG, negative tests, reset and shutdown. Пока этих журналов нет — **POST-MERGE RUNTIME NOT TESTED**, несмотря на предыдущий PASS и идентичность исходников.
-- **Дальше по roadmap:** после post-merge verification — F4.0-J2 immutable frame/geometry packets через существующий GR Job System, затем J3 parallel command lists. Не объявлять полный F4.0 PASS до сцены с базовыми текстурами/материалами и navigable camera, описанной в F4.0-C/D.
-
-### F4.0-J2A geometry CPU prototype — independent review 2026-11-08 (REQUEST CHANGES)
-
-- **Integrity:** combined delivery 14 909 547 bytes SHA256 3E59EA9B44963AAE84394A54E6E12E4B5B8907AB5C0F041BFAAAEC5819B0C20, 9 entries CRC PASS, 8/8 root manifest PASS. Nested J1 18/18 PASS; nested J2A 131 293 bytes SHA256 99635F25A48829DE9FF7A09F47392C7C46D14BEAEAAF731029C02D9EC5B8B008, 16/16 PASS. J2A 10-file patch 61 359 bytes SHA256 12AB8AF505D308AF5590BA052FE4A171EC64E01EAC73F68A0D1E4218930D25D5; baseline GameDx12Bridge.cpp and XR_3DA.vcxproj blob SHA match remote branch. No J2A production commit.
-- **Positive CPU evidence:** Jupiter sector 129/root 17431, 5 real instances, four visible MT_NORMAL packets (9/105/106/107), one culled visual 415; deterministic hash EC3EAADD55DFCD6C across 3 runs; GR Serial/Parallel/Verify; hierarchy CPU oracle **17/17 independently rebuilt and executed** under Linux C++20. J2A does not GPU Draw/upload.
-- **P2 confirmed:** dx12levelhierarchy.cpp ValidateGraph near 397–433 skips globally visited child before enforcing frame.depth + 1 > kMaxDepth. Independent synthetic 80-node leaf-first acyclic chain returns Parse=true and leaf depth **79** although kMaxDepth=64. Fix order-independent maximum depth over full DAG; regression tests 64 pass, 65/79 fail and shared-subgraph paths.
-- **P3 confirmed:** ParseVisuals near 252–259 detects duplicate OGF_CHILDREN_L using nonempty children vector rather than presence flag. First chunk count=0 then second chunk nonempty is incorrectly accepted; independently reproduced. Add seenChildren boolean and negative tests.
-- **Cautions:** first owner-side Jupiter VFS/parse/ReadVisual takes approximately **2.51 s**, requiring explicit amortization/preload before wider use; J3 parallel command recording alone will not fix that stall. material/pso and Resource12 handles currently use **synthetic CPU-only IDs**, not real GPU-resident handles; must resolve prior to J3 GPU drawing. Single GR pool ownership still needs review before multi-renderer use. MSVC rebuild and runtime GPU remain provided Windows evidence, not independent Windows execution.
-- **Next gate:** narrow J2A R2 parser hardening (P2/P3), expanded CPU oracle, Jupiter same hash/GR Verify regression, x64 off/on build and teardown/reset evidence, independent Codex review and tech-lead reacceptance. **J2A production source HOLD, J3 NOT STARTED.**
-
-### F4.0-J2A R2 parser hardening — independent pre-review (2026-11-08; P2/P3 TARGETED PASS / CODEX PENDING)
-
-- **Status:** R1 P2/P3 findings independently reproduced before fix and **closed in targeted parser tests** for J2A R2. This is a **tech-lead pre-review PASS**, NOT full independent Codex acceptance, NOT a production commit authorization and NOT multi-object GPU rendering. Historic R1 REQUEST CHANGES section above remains a snapshot of the pre-fix state. J2A production/J3 still **HOLD**.
-- **Evidence integrity:** delivery `F4.0-J2A-R2-Parser-Hardening-Delivery.zip` **11 401 466 bytes**, SHA-256 `B73C9E1A2B03E33DEB48AA53A8F348F4F57582CE963EA49238477C519D78A488`, 7 entries, CRC PASS, root manifest 6/6 PASS. Nested `F4.0-J2A-R2-Parser-Hardening-Evidence.zip` **11 373 059 bytes**, SHA-256 `44993BA424AAD0B0959C17400D42FB47A6FA39DF82B98B958639439A77B22D3A`, 28 entries, CRC PASS, 27/27 manifest PASS. Cumulative patch 68 161 bytes SHA-256 `9FE7EFFD97391BAB19D62EE5ADDD0461AC14F0CEF7A29B1D999D383401ADF354`; incremental patch 10 653 bytes SHA-256 `B546D620705659B301A00D11C776E29F4DC4CD0217BE415086548F84D6224695` (only `dx12levelhierarchy.cpp`).
-- **Independent CPU compile/execution:** source `dx12levelhierarchy.cpp` reconstructed **directly from cumulative patch**, SHA-256 `A142422400315EC55BD761D1D38D4F09692C087CEB0C79821C5CEA04443245AC`, byte-identical to nested evidence source. Linux g++ C++20 build (parser + official oracle) **26/26 PASS**. Reproduction harness confirms depth 64 valid, leaf-first depth 65/79 and shared DAG overflow rejected; duplicate children empty→nonempty, nonempty→empty and empty→empty rejected. Additional independently authored seeded random DAG property fixture **800 cases / 0 mismatches** against separate longest-path calculation.
-- **P2 closure:** `ValidateGraph` computes memoized maximum subtree height with cycle detection independently of visual storage order and rejects `height[sectorRoot] > kMaxDepth (64)`. No global visited-state path-length bypass in tests. **P3 closure:** dedicated local `seenChildren` independent of whether first `OGF_CHILDREN_L` has count zero.
-- **Windows runtime evidence reviewed, not independently rerun:** Jupiter sector 129/root 17431, five real CPU instances, four visible ordered packets (visuals 9/105/106/107), one culled visual 415, stable hash `EC3EAADD55DFCD6C`, GR Serial==Parallel==Verify; after J2A, reset epoch 4 does not repeat, Jupiter→Zaton teardown and shutdown recorded. Feature-off/on MSVC Release x64 Rebuild/imports 0/1 and DX11/R4 Zaton New Game PASS according to submitted logs. Full clean Engine.sln/Debug/GPU multi-object Draw NOT TESTED.
-- **Known limits:** first owner thread level VFS/parse/ReadVisual operation **3.17 s in R2** (2.51 s prior); J3 command parallelism will not fix this stall. `material`, `pso`, and `Resource12` remain CPU-only placeholder IDs (not verified GPU bindings). Before scene-scale rendering, introduce amortized loading and verified material/geometry residency, and review single GR worker pool ownership.
-- **Required next gate:** **Codex READ-ONLY review** of cumulative J2A R2 patch and incremental parser fix, verifying lifetime, CPU safety, bounds/cycles/duplicates, map/packet identity, feature guards, test evidence and failure paths. Exact P1/P2/P3 findings and verdict PASS / PASS WITH NOTES / REQUEST CHANGES. Then separate tech-lead source acceptance before any staging/commit/push. J3 NOT STARTED.
-
-### F4.0-J2A R2 — independent Codex audit (2026-11-08; REQUEST CHANGES / J2A R3 REQUIRED)
-
-- **Verdict:** full cumulative J2A R2 production patch **REQUEST CHANGES**, **3 P2 + 3 P3**, not approved for staging/commit/push; J3 **NOT STARTED**. Targeted pre-review of earlier parser issues (DAG longest height and seenChildren) remains valid, but must NOT be conflated with acceptance of whole source patch. J1 post-merge remains ACCEPTED WITH NOTES.
-- **P2 #1 / unbounded valid-DAG traversal:** `ogsr_engine/Layers/xrRenderDX12/dx12levelhierarchy.cpp` `CollectLeaves` around line 682, caller `ogsr_engine/xr_3da/GameDx12J2APreparation.cpp` around line 157. Only MT_NORMAL leaves count toward `maxInstances`; shared non-drawable subgraphs can be expanded exponentially. Codex reproduced 27-node, 2180-byte valid DAG with depth 24 taking ~0.30 s before first drawable; +3 depth ~8x cost. Fix **strict bounded node/edge traversal budget** checked before expansion, fail-closed with explicit reason. Preserve legitimate repeated drawable instances along distinct DAG paths; global visited dedupe is **not** correct.
-- **P2 #2 / wrong sector provenance:** `dx12levelhierarchy.cpp` `ParseSectors` around line 295 sets `Sector.index = sectorIndex++` instead of chunk type/ID. In reordered chunks 1,0 parser swaps sector-root identity. R4 `r4_loader.cpp` reads `S->open_chunk(i)` by numeric sector ID. Validate sector chunk IDs (duplicates, zero-based continuity and bounds consistent with R4), preserve actual ID, then order sectors by ID before traversal. Required tests reorder, duplicate, missing ID, Jupiter 129→17431.
-- **P2 #3 / silent truncation:** `CollectLeaves(hierarchy,100000u,...)` returns **success** on hitting cap without communicating incompleteness. Caller selects sector by visual 9 if found, else silent first-sector fallback, possibly against incomplete traversal. Repro 100 000 early instances + later visual 9 returned exactly cap and missed target. Fix explicit `Complete/LimitExceeded` status (or fail-closed) for global collection, and deterministic bounded targeted-sector discovery without requiring full arbitrary DAG materialization. Never call absence/provenance confirmed from incomplete search; no fallback on cap, no partial snapshot committed. Test exact boundary 100000 and 100001+, target after cap, target missing, controlled multi-sector ordering.
-- **P3 #1 / duplicate MSBuild compilation:** `ogsr_engine/xr_3da/XR_3DA.vcxproj`, `dx12packetplan.cpp` ClCompile twice in `GAME_BRIDGE=true`, `GAME_CAMERA_CAPTURE=false`. Evidence log **MSB8027/LNK4042**. Make build ItemGroups mutually exclusive / single compile item; evaluate feature-off, bridge-on/camera-off, bridge-on/camera-on and build so no duplicate Compile/obj.
-- **P3 #2 / false-positive compressed fixture:** `dx12levelhierarchy.cpp` around line 798 uses `compressed[0] |= 0x80`, incorrectly mutating low byte of chunk ID instead of 0x80000000 marker; passes with unrelated missing-mandatory-chunk failure. Test correct bit `compressed[3] |= 0x80` and **assert correct failure reason** for top-level chunk, visual and OGF subchunk.
-- **P3 #3 / VFS exception safety:** `GameDx12J2APreparation.cpp` `ReadVfsFile` around line 51 opens reader then `bytes.resize(size)`; exception escapes before `FS.r_close(reader)`. Use RAII scope guard / custom deleter bound to `FS.r_close`; fault injection for allocation failure or equivalent scoped lifetime test, no leaks even when parsing fails.
-- **Independent Codex evidence:** patch applies to isolated baseline; 26 MSVC oracle assertions PASS **with noted false-positive**, separate 2000 randomized shuffled DAG longest-path comparisons (1651 accept/349 depth reject) show no discrepancy for `ValidateGraph`; separate malformed/compression fixtures rejected; CPU 512-object Serial/Parallel/Verify equivalent; MSBuild evaluated and identified duplicate compile. **No independent Windows GPU/game runtime execution**. Jupiter 5 instances / 4 visible packets and teardown remain **provided Windows logs**, not source-only proof or multi-object GPU Draw.
-- **Timing correction:** previously cited **3.17 s** from `level ready` to J2A PASS is **not** a direct measurement of `ReadVisual/Parse/PrepareOrdered` and includes level loading/synchronization. Adjacent pre-J2A camera log to PASS covers ~**178 ms**, but also is not an instrumented duration. R3 must measure timed scopes around VFS/read, hierarchy parse, `CollectLeaves`, `ReadVisual`, GR PrepareOrdered, and total owner critical section; record p50/p95 and budgets. Do not assume J3 fixes owner-side synchronous I/O.
-- **Next:** narrow **F4.0-J2A R3 — Traversal Budget, Sector Provenance, Truncation Contract & Resource Safety** implementing all 6 findings with expanded adversarial CPU tests, deterministic Jupiter sector 129/root17431, stable hash `EC3EAADD55DFCD6C` (or explained change), GR Serial/Parallel/Verify and reset/teardown, feature-off/on MSVC builds and no duplicate warning, DX11/R4. Produce R3 incremental + cumulative patches, per-file SHAs and evidence archive. Independent Codex READ-ONLY review and tech-lead acceptance mandatory before any J2A source staging/commit/push. GPU material/PSO handles still placeholders, J3 HOLD.
-
-### F4.0-J2A R3 — historical targeted tech-lead pre-review (2026-11-09; SUPERSEDED BY CODEX REQUEST CHANGES)
-
-- **Status:** six preceding R2 Codex findings addressed in the supplied cumulative source patch and targeted CPU tests. **No new confirmed P1/P2/P3** found in this pre-review; this is **NOT independent Codex review or final J2A acceptance**. No J2A source staged/committed/merged/pushed. J3 **HOLD**; original successful J1 postmerge result unchanged.
-- **Artifacts:** delivery `F4.0-J2A-R3-Delivery.zip` **17 126 477 bytes**, SHA256 `64FE0C32BD1370509B8EAB96D56C584BA3D47D6EE1FBF2BE7492FC2C186EF953`, 7 entries CRC PASS, manifest **6/6 PASS**. Evidence ZIP **17 082 434 bytes**, SHA256 `E9E0639E5511DA5734DD0E4B40A2E42A4DE3EF9ACDFEABBF891229786B4BBAB0`, 38 entries CRC PASS, manifest **37/37 PASS**. R3 cumulative patch **104 057 bytes**, SHA256 `3746944E3C72C1B1CBB4B59CFC394FE8466C4262E0D1B496548F1B32E28AAC71` (11 paths, 2 modified/9 new). R3 incremental **55 372 bytes**, SHA256 `967DBBF2BAEEC32BEC0BE39610505CD5CDF47BE5C68550849E50CE8C4724051A` (7 paths). Original existing base Git blobs in patch correspond to current `prypiat`; recent changes since R3 baseline `5886b6bf` docs-only.
-- **Independent CPU execution:** evidence `dx12levelhierarchy.cpp` compiled under Linux g++ C++20 with shipped hierarchy tests: **55/55 PASS**. Independently recompiled and executed R3 repro: reordered sector chunks `1,0` yield canonical IDs/root `0→100,1→200`; full 100 000 reference collection returns **LimitExceeded**, not Complete; targeted visual 9 lookup returns sector 1 and its single instance; true compressed-bit rejects with exact reason. Additional independent hand-authored shared-DAG CPU test: two legitimate occurrences of same drawable visual survive with distinct ordinals, exact budget Complete, insufficient node/edge/instance budgets LimitExceeded, targeted reverse provenance and scopeguard exception release PASS.
-- **Fix review:** `CollectLeaves` / `CollectSectorLeaves` charge visits before expanding paths and expose applied budgets; `FindSectorForVisual` performs bounded reverse reachability and no fallback to arbitrary first sector; `ParseSectors` uses real chunk IDs and rejects duplicate/gaps; MSVC duplicate `dx12packetplan.cpp` item removed under mutually exclusive camera/bridge conditions; compressed oracle uses correct `0x80000000` bit and expected reasons; `ReadVfsFile` uses `dx12scope::ScopeGuard` on all exits including allocation error.
-- **Windows evidence only:** bridge-off / bridge-on-camera-off / bridge-on-camera-on MSVC Release x64 rebuild/imports (d3d12 0/1/1), no MSB8027/LNK4042 in supplied logs; unrelated C4756 physics warning still present. Jupiter sector **129/root17431** with five unique instances, **4 visible CPU packets**, one culled visual415, hash `EC3EAADD55DFCD6C`, GR Serial==Parallel==Verify, R4 Present and clean teardown/shutdown per logs. **Independent Windows runtime/GPU was NOT rerun here.**
-- **Timing correction and limits:** instrumented J2A one-shot **total 161.010 ms warm / 307.611 ms cold**, with VFS 44.590 ms, hierarchy parse 110.492, target lookup 1.294, collect 0.276, ReadVisual 4.075, GR PrepareOrdered 0.055 (warm). Historical ~3.17 s level-ready-to-PASS interval is NOT the duration of J2A call. One-shot owner-thread stall remains nontrivial and requires preload/cache before scene scale. Material/PSO/Resource12 are **CPU-only placeholders**, not GPU resource handles; `g_j2aJobs` is a separate GR pool instance whose lifetime/ownership policy must be resolved before J3.
-- **Next gate:** independent **Codex READ-ONLY full cumulative R3 source review**: budget exact exhaustion, failure output never published, sector continuity/provenance, parser malformed inputs, exceptions/RAII, MSBuild three feature combinations, GR thread pool ownership and timing. Codex verdict PASS/PASS WITH NOTES/REQUEST CHANGES, then separate final tech-lead source acceptance before any production staging/commit/push. **No J3, no multi-object DX12 GPU Draw claim.**
-
-### F4.0-J2A R3 independent Codex review → R4 corrective gate (2026-11-09; REQUEST CHANGES)
-
-- **Verdict:** full cumulative J2A R3 patch **REQUEST CHANGES** due to **2 P2 + 1 P3**. Earlier R2 six findings targeted fixes retained, source/CPU oracle 55/55 and actual Jupiter CPU evidence remain useful; they do **not** establish correctness of the full J2A patch. **J2A production staging/commit/push HOLD; J3 NOT STARTED; J1 post-merge acceptance unchanged.**
-- **P2 #1 — reverse lookup vs terminal MT_NORMAL semantics:** `ogsr_engine/Layers/xrRenderDX12/dx12levelhierarchy.cpp`, `FindSectorForVisual` around line **1011** creates reverse parent edges for children of every visual type. `CollectSectorLeaves` at ~line **858** stops descent at `MT_NORMAL`. The parser admits `MT_NORMAL` with `OGF_CHILDREN_L`: independent Codex binary fixture has sector0 root reachable *only through a terminal MT_NORMAL* to target visual9, while sector1 truly emits visual9. Lookup incorrectly selects sector0; collect reports complete with drawable instances **without visual9**. Fix reverse edges to exactly mirror collector traversable node types (or parser reject incompatible MT_NORMAL children), and **after collecting confirm a target drawable instance for selected sector before snapshot publication**. Test decoy lower-index sector followed by true sector, same visual from shared DAG paths, invalid/deep/budget rejection, no arbitrary fallback and no false PASS.
-- **P2 #2 — default J2A maxInstances too small:** `ogsr_engine/xr_3da/GameDx12J2APreparation.cpp` ~line **229** uses `EnvU32("OGSR_DX12_J2A_MAX_INSTANCES", 8, 1, 32)`; successful Jupiter logs explicitly set **24**, and sector emitted at least **20 leaves** (15 later rejected by ReadVisual plus 5 successful). Since collect charges before ReadVisual, default8 deterministically returns `LimitExceeded` without later retry in the level session. Set default at least to *verified fixture value 24*, preserve opt-in and the fail-closed bounded max, add **env-unset real Jupiter runtime test** plus explicit override low-budget negative. Do not silently discard unsupported visuals before proven traversal semantics.
-- **P3 — partial budget accounting / contract mismatch:** `dx12levelhierarchy.cpp` `CollectLeaves` around line **818**, `FindSectorForVisual` around **993** indexes all visual nodes without charging those scans to node budget; lookup builds parents with budgeted node scans but enqueues the initial `visualId` into reverse BFS without charging that initial node. Codex CPU example with 64,000 visuals: collector maxNodeVisits1 can still build full index then report one visit; singleton reverse lookup maxNodeVisits1 can report Found despite additional initial work. R4 must **count initial reverse node and disclose/bound index work/memory**, either fully charge index and reverse work under named budgets or expose separately enforced pre-index limits. Carefully preserve exact boundary behavior, stats/reasons and consistent sector lookup/collector accounting. Add 1-node and 64k-node tests and memory-bound/adversarial fixtures.
-- **Codex independently checked:** cumulative patch clean apply against baseline, 55 MSVC assertions, independent reverse-lookup false-positive fixture, instance cap 8/19 FAIL vs20 PASS, CPU benchmark and scope-guard test, compression / sector-ID / MSBuild evaluation; Windows Jupiter, teardown and feature-off logs were supplied evidence only; no independent full Windows game execution. Supplied measured one-shot J2A `total_ms=161.010` (another ~308ms) includes owner synchronous VFS/parse; no reason to restore earlier incorrect 3.17s interpretation. Synthetic `material/pso/Resource12` GPU IDs and separate `g_j2aJobs` ownership remain limitations before J3 scaling.
-- **Next:** narrow **F4.0-J2A R4 — Lookup Semantics & Budget Accounting**, fixing both P2 and P3 with new CPU fixtures, original 55 tests, expected Jupiter sector129/root17431 / 5 processed / 4 visible / hash `EC3EAADD55DFCD6C`, **default-env unset runtime**, low-budget rejection, GR Serial/Parallel/Verify, reset/teardown, build three feature configurations, no loss of R4 Present. Produce incremental + cumulative patches and evidence manifests. Independent Codex READ-ONLY review and separate tech-lead acceptance required before **any production staging/commit/push**. **Do not begin J3.**
-
-### F4.0-J2A R4 — historical targeted source/CPU pre-review (2026-11-09; SUPERSEDED BY CODEX REQUEST CHANGES)
-
-- **Status:** all three R3 Codex findings are closed in independently executed **targeted CPU scenarios**; R4 cumulative patch **is not independently accepted**. During broader source review an additional **source-level P2 candidate** was found: post-collection target visual 9 can be rejected by `ReadVisual` but not rechecked prior to reporting J2A PASS. It has **not** been reproduced in actual Jupiter (visual9 present and valid in provided run); Codex must evaluate. J2A not staged/committed/pushed; J3 **HOLD**. J1 postmerge accepted status unchanged.
-- **Artifact integrity:** `F4.0-J2A-R4-Delivery.zip` **10 750 568 bytes**, SHA256 `F5652851077D08F89304E21700A538FD75EF71A8071B2686A91D39A30C59762C`, 7 entries/CRC PASS/root SHA manifest **6/6 PASS**. `F4.0-J2A-R4-Evidence.zip` **10 713 727 bytes**, SHA256 `70F809AEDB39CE4A2594B2E430F742F39D0F6AF5880CE882052FEC2D83B82815`, 39 entries/CRC PASS/manifest **38/38 PASS**. Full cumulative 11-path patch **119 806 bytes**, SHA256 `4FF4D22520E0676635FC40DD6D46ED10C5CE4D5DACA8C903303F6D246773C7B7`; incremental 3-path patch **31 453 bytes**, SHA256 `E4464AA2876496B552575108BC13E420B2BBFF4ED32092CFD7BAC88FD01D8707`. 9/9 new-file Git blob IDs verified against evidence sources; two existing patch-base Git blob prefixes match current `prypiat` `GameDx12Bridge.cpp` and `XR_3DA.vcxproj` (remote docs-only since baseline).
-- **Independent CPU execution:** evidence `dx12levelhierarchy.cpp` compiled with g++ C++20 and exact `j2a_hierarchy_cpu_main.cpp`: **72/72 PASS**. Independent build of evidence `r4_repro_main.cpp`: decoy sector 0 bypassed in favor of sector **1**, collector **two instances including visual9**; maxNodeVisits=1 initial reverse case **LimitExceeded**, 64k visual index with budget1 **LimitExceeded**. Lookup builds reverse edges only through collector-traversable nodes; index scans/edges and reverse initial node charged. No independent Windows GPU/runtime execution performed.
-- **Provided Windows logs only:** Jupiter with env maxInstances unset (default **24**) and explicit20/24: sector129/root17431, `CollectSectorLeaves` **20 references** → `ReadVisual` validated **5 instances**, four visible packets (visual9/105/106/107), one culled visual415, stable packet hash `EC3EAADD55DFCD6C`, GR Serial=Parallel=Verify; explicit19/8 → `LimitExceeded`, **no ReadVisual/prepare**. Reset no-repeat, teardown/shutdown and Zaton R4 baseline by Windows logs. Instrumented warm total **182.636ms** (VFS50.090, Parse125.335, lookup1.987, collect0.566, ReadVisual4.196, PrepareOrdered0.111), excludes unrelated level-ready delay. Three feature configurations have no MSB8027/LNK4042 according to logs; no full independent Windows build.
-- **P2 candidate for Codex (validated-target survival):** `ogsr_engine/xr_3da/GameDx12J2APreparation.cpp` checks visualId9 in **collected** instances at ~lines **321–344**, then `ReadVisual` failures for individual visuals **continue** at ~lines **351–383**, requiring only >=2 successful visuals and >=2 objects ~lines **386–429**, then sets `result.ok=true` ~line **501**. If visual9 validation fails but >=2 others succeed, a PASS snapshot can omit the claimed target. Source-level control-flow counterexample; not a demonstrated real game regression. Codex should demand fault-injection test and post-validation `visualInfo.find(9)` or equivalent check before snapshot, without requiring visual9 to be visible under frustum.
-- **Next gate:** independent **Codex READ-ONLY review** of full R4 cumulative and incremental patches; look for P1/P2/P3, especially post-ReadVisual target guarantee, index/reverse exact budgets, fail-closed publication, 20-reference Jupiter fixture/default-unset, build feature guards, RAII and GR lifetime. If Codex confirms P2, narrow patch correction and rerun tests before final acceptance. Regardless of verdict, **no production J2A staging/commit/push or J3** without separate tech-lead acceptance/authorization. Materials: `F4.0-J2A-R4-TechLead-PreReview.md`.
-
-### F4.0-J2A R4 Codex finding → R5 validated-target survival gate (2026-11-09; REQUEST CHANGES)
-
-- **Verdict:** independent full cumulative R4 Codex review **REQUEST CHANGES, one confirmed P2** in `ogsr_engine/xr_3da/GameDx12J2APreparation.cpp` around lines **321/353/386**. No additional confirmed P1/P3 in reviewer findings. Targeted R4 source/CPU pre-review 72/72, sector lookup, capacity budgets, build configuration fixes and positive Jupiter CPU evidence remain valid in their tested scopes; **they do not imply acceptance of full J2A**. J1 source/GPU postmerge acceptance unchanged. **J2A production/J3 HOLD**.
-- **P2 root cause — checked before `ReadVisual`, not after:** R4 `targetPresent` verifies visual 9 among `selected` (collected leaves), then loops over unique visuals using `xraylevel12::ReadVisual` and `continue` for error or `visual_id` mismatch/zero-size geometry. With at least two other valid visuals, `visualInfo.size()>=2` and `objects.size()>=2` can pass; snapshot and `result.ok=true` are published while mandatory visual9 is absent. **Fault-injection repro by Codex on unchanged R4 production function**: `ReadVisual(9)` failure => unexpected PASS with two objects/two packets; visual9 geometry identity mismatch => unexpected PASS with two objects; valid visual9 out of frustum => expected PASS with three objects and one culled; traversal `LimitExceeded` => expected FAIL before ReadVisual/snapshot. Real Jupiter positive run contains valid visual9; this is a *separate CPU injection defect*, not observed real-Jupiter GPU failure.
-- **Required R5 correction:** immediately after completed `ReadVisual` loop and before allocating/building objects/immutable snapshot, require successfully validated `visualInfo.find(9) != visualInfo.end()` (or equivalent strongly typed target handle) with precise diagnostic fail-closed reason and **no successful snapshot publication/PrepareOrdered** when absent. Do not require target to survive frustum culling; valid-but-invisible target is allowed. Retain pre-collection target sector/instance identity check, caps and all feature/lifetime guards.
-- **Required tests:** independent reproducer or equivalent in repo build on **unchanged R4** should show two false PASS cases then FAIL after R5; geometry read error, invalid visual9 identity / zero vertex or index count, good target culled by frustum => PASS, budget LimitExceeded => FAIL before read/prepare, target missing in collected sector => FAIL. Verify target survives **validated CPU Objects** (not merely selected leaves, and not necessarily visible packet). Retest all 72 existing hierarchy oracle assertions, GR Serial/Parallel/Verify, default environment unset/20 PASS and 19/8 FAIL, Jupiter sector 129/root17431 / 20 references / 5 valid objects / 4 visible / hash `EC3EAADD55DFCD6C`, reset/teardown, three MSVC feature combinations without MSB8027/LNK4042 and DX11/R4.
-- **Independent Codex scope:** 72 MSVC parser assertions, 1500 lookup and 1500 collect randomized oracle cases, 524 exact-capacity cases +1029 insufficient-budget rejections, confirmed index/reverse accounting and default24 with env unset. Windows Jupiter/build/teardown evidence **only from supplied logs**, independent game execution not performed. Renderer GPU visual9 no-reset J1 is separate accepted gate; J2A CPU-only packets and GPU material/PSO handles remain placeholders. Owner-thread one-shot J2A ~182.636ms in R4 provided warm run; still requires caching/preload before scene scale. GR pool ownership remains future gate.
-- **Next:** **F4.0-J2A R5 — Validated Target Survival**, narrow incremental correction and dedicated CPU fault injection tests plus cumulative patch / evidence SHA manifest, then independent Codex READ-ONLY review and final tech-lead acceptance. **No staging/commit/merge/push** of J2A until separate explicit user authorization. **J3 NOT STARTED.**
-
-### F4.0-J2A R5 — validated-target survival targeted pre-review (2026-11-09; PASS WITH NOTES / CODEX PENDING)
-
-- **Status:** previous R4 independent Codex P2 (false positive J2A PASS with target visual9 rejected by ReadVisual) is **fixed in R5 source** and supported by the submitted MSVC production-function fault-injection logs. Targeted source review **PASS WITH NOTES** and no new confirmed P1/P2/P3 on the targeted delta; this is **NOT** independent full cumulative Codex PASS, NOT J2A final acceptance and NOT permission to stage/commit/merge/push. J2A production/J3 **HOLD**, J1 post-merge acceptance unchanged.
-- **Integrity and provenance:** delivery `F4.0-J2A-R5-Delivery.zip` **8,000,139 bytes**, SHA256 `F68C34A66BABD2AAD3B3CBFD07228783F5159B7E43CE6EDEB09200AD3DDC680E`, 7 ZIP members CRC PASS, root manifest **6/6 PASS** independently. Evidence ZIP **7,960,993 bytes**, SHA256 `4F7BF09E37B30D8C993233C33E0699BEBA35025F5F9527DA8E49774E91A9F0DA`, 42 ZIP members CRC PASS, manifest **41/41 PASS** independently. Cumulative patch 17 paths, **140,211 bytes**, SHA256 `82DD870F96B471F2A7C0FD3F6EE1A0E38D23282DB94D2D9D88593C2B2C09BEFE`; R5-only incremental seven paths (one production cpp + six test-only), **20,938 bytes**, SHA256 `904028839200F99C97F84775DE9C9361A94381D14DC6F47CC96B69B262EF5EAD`. R5 production `GameDx12J2APreparation.cpp` SHA256 `747F92EF560C8758D16B0994213D077B35925D7C010143326764890C40FF1962`, Git blob `a97e74a23d37eb3d0271a2f4503d9d45956a7409`, matches incremental patch. Existing baseline patch index Git blob prefixes for `GameDx12Bridge.cpp` (`46677b2e9`) and `XR_3DA.vcxproj` (`56108b14b`) match live `prypiat`; independent full `git apply --check` from fresh remote worktree **NOT PERFORMED** here (provided Windows evidence says PASS). Recent parallel changes concern docs/PhysX and not these two DX12 source files.
-- **P2 source fix:** `ogsr_engine/xr_3da/GameDx12J2APreparation.cpp` after complete ReadVisual loop around lines 385-395, check `if (visualInfo.find(9) == visualInfo.end())` and fail with reason `target visual 9 was not validated`. `visualInfo` receives entries only after successful ReadVisual, matching geometry visual ID and nonzero vertex/index counts. Guard is before immutable object construction, GR PrepareOrdered and `result.ok=true`, and **does not require frustum visibility**. Diff versus supplied R4 prefix only adds ten lines to production function.
-- **Independent CPU execution:** g++ C++20 built supplied `dx12levelhierarchy.cpp` + hierarchy main and actually ran **72 PASS / 0 FAIL** `J2A_HIERARCHY_RESULT PASS`. R5 target fault-injection logs examined (not re-run independently in this environment): unchanged R4 prefix yields 3 false PASS; R5 nine scenarios **9/9 PASS** including ReadVisual(9) error, invalid identity, zero counts all fail (ok=false, packets=0, hash=0, prepare_ms=0); valid target visible PASS, valid target culled PASS, exact capacity PASS, insufficient capacity FAIL before ReadVisual and absent sector target FAIL. Test harness links actual production `GameDx12J2A_Run` with MSVC C++20, GR, hierarchy and CPU renderer preparation, but injects synthetic VFS/ReadVisual; no unmodified independent Windows execution.
-- **Provided runtime/build evidence:** Jupiter default instance cap 24 (env unset) `CollectSectorLeaves` 20 references, `ReadVisual` five valid objects, four visible packets (9/105/106/107) and culled 415, sector **129** / root **17431**, GR Serial=Parallel=Verify hash `EC3EAADD55DFCD6C`, one-shot/no-repeat reset epoch4, Jupiter→Zaton and shutdown. Explicit 20/24 PASS, 19/8 fail-closed LimitExceeded. Warm one-shot total **170.764ms** (VFS48.091, Parse114.420, lookup2.296, collect0.518, ReadVisual4.955, Prepare0.076), not historical 3.17 seconds. MSVC feature-off/on/camera-on Release x64 rebuild and d3d12 imports 0/1/1; no MSB8027/LNK4042 in logs; feature-off R4 Zaton. Executable hashes supplied, binaries themselves not archived/independently run.
-- **Architectural constraints/next gate:** J2A is a **CPU-only** Jupiter prototype, NOT multi-object GPU Draw. `material/pso/Resource12` are synthetic placeholders; g_j2aJobs is a separate GR pool; owner-thread parse still synchronous. Independent **Codex READ-ONLY full cumulative 17-path R5 review** must check target fault-injection/valid culled case, failure-metadata publication in post-success exception/logging paths, test shim isolation, current remote patch applicability, ownership/lifetime and all previous corrected P2/P3. Then separate final tech-lead acceptance and explicit user approval before **any** J2A production staging/commit/push. **J3 NOT STARTED.**
-
-### F4.0-J2A R5 — tech-lead full available source/CPU review (2026-11-09; PASS WITH NOTES, FORMAL ACCEPTANCE PENDING CODEX)
-
-- **Evidence inspection:** R5 delivery 8 000 139 B SHA-256 `F68C34A66BABD2AAD3B3CBFD07228783F5159B7E43CE6EDEB09200AD3DDC680E` and evidence 7 960 993 B SHA-256 `4F7BF09E37B30D8C993233C33E0699BEBA35025F5F9527DA8E49774E91A9F0DA` — both CRC PASS, SHA manifests **6/6** and **41/41**. Full cumulative patch 140 211 B, SHA-256 `82DD870F96B471F2A7C0FD3F6EE1A0E38D23282DB94D2D9D88593C2B2C09BEFE`: 17 paths (2 modified + 15 new), 15/15 new Git blob SHA independently verified after isolated `git apply`, evidence `GameDx12J2APreparation.cpp` byte-identical. Base GitHub blobs `GameDx12Bridge.cpp=46677b2e9273a2169e1c0cb3632ac4053576efd1` and `XR_3DA.vcxproj=56108b14b9170abf7bf109c70061b72fb0d09196` match patch; parallel source changes from `5914debc1` to review HEAD do not touch DX12 patch paths. **Whole checkout git apply independently NOT TESTED**, Windows evidence reports PASS.
-- **Independent CPU run:** restored parser/test sources directly from cumulative patch, compiled via Linux g++ C++20 -O2 -Wall -Wextra and executed **72/72 hierarchy assertions PASS**. Source review confirms `visualInfo.find(9)` after ReadVisual and before objects/snapshot/PrepareOrdered, so previous R4 false-PASS mechanism is closed; valid target outside frustum remains allowed. Full `GameDx12J2A_Run` fault injection (9/9 PASS R5, three false-PASS R4 prefix) is **provided MSVC log**, not independently executed here.
-- **Windows evidence only:** Jupiter sector 129/root17431, 20 collected references → 5 validated instances, four visible CPU packets, hash EC3EAADD55DFCD6C, Serial=Parallel=Verify; 24/default/20 PASS, 19/8 fail before ReadVisual/prepare; one-shot reset/teardown/shutdown and feature-off R4 Present PASS by logs. J2A warm total 170.764ms, mainly VFS+hierarchy parse; not multi-object GPU rendering. Feature off/on/camera-on x64 rebuild and imports 0/1/1 reported in logs, not independently rerun.
-- **P3 to be independently classified by Codex:** `GameDx12J2APreparation.cpp` publishes `result.ok=true` and success-only counters/hash around line 511 *before* fallible post-success diagnostic `packetIds.reserve` and logging (lines ~524–569). Allocation failure caught at ~572 sets `result.ok=false` and error reason but leaves prior packets/hash/counts nonzero. Return bool remains false, so no confirmed P2 false success, but contradictory diagnostic payload is possible. Recommend deferred success publication / clearing success-only metadata on failure and an allocation-fault injection test. **Risk from source control flow, not reproduced runtime fault.**
-- **Gate verdict:** **TECH-LEAD SOURCE/CPU PASS WITH NOTES**, no new confirmed blocking P1/P2 in available reviewed paths. **FORMAL J2A R5 acceptance PENDING** until an actual independent full cumulative **Codex PASS/PASS WITH NOTES** is supplied and P3 is dispositioned. No J2A source integration, staging, push or J3; owner authorization and postmerge Windows regression required even after final source acceptance. Current J2B PREP remains design only.
-
-### F4.0-J2A R5 independent Codex verdict → R6 corrective gate (2026-11-10; REQUEST CHANGES)
-
-- **Verdict:** full cumulative R5 independent Codex review **REQUEST CHANGES: two P3, no confirmed P1/P2**. R5 fixed previously verified R4 target visual9 survival defect, and accepted targeted CPU evidence remains valid. No source staging/commit/merge/push; J2A production and J3 **HOLD**. J1 postmerge remains accepted; J2B PREP remains design only.
-- **Blocking P3 — false PASS after late bad_alloc:** GameDx12J2APreparation.cpp **511–569** sets result.ok=true, success counters/hash, and prints result=PASS **before** allocating diagnostic packetIds via unordered_set.reserve and insert. Catch **572–585** resets ok/sets reason but leaves nonzero success-only metadata. Codex independently injected std::bad_alloc immediately before reserve in **test copy of unmodified R5**: log result=PASS then exception/FAIL; return=false, ok=false, instances=3, packets=3, hash=6B4BFF32CCAAE1DB. Bridge checks bool, so no independently confirmed GPU lifetime issue; however PASS-only log consumers can falsely accept the evidence. **R6 requirement:** complete all potentially throwing diagnostic construction before publishing success metadata and the **one final PASS line**; on any failure preserve a consistent, documented Result contract (zero success-only packet/hash counts, no PASS) without hiding error reason. Inject allocation failures at both reserve and insert, including after CPU prepare; assert return false, ok false, zero accepted packet/hash and no misleading PASS. Keep valid success hash/packets unchanged.
-- **Nonblocking P3 — quadratic visual-ID duplicate detection:** dx12levelhierarchy.cpp ParseVisuals **201–208** loops over all preceding visual IDs for each new ID, O(N²) up to kMaxVisuals=65536 (~2.15bn comparisons) before traversal budgets. Codex own parser-only ~3,932,196-byte fixture with 65,536 distinct visuals parses in ~2.31s on its machine, **not actual Jupiter full level runtime**. Before scaling, correct now in narrow R6 with memory-bounded worst-case O(N log N) (e.g. std::set or bounded IDs copy/sort/adjacent check), or justified collision-resistant bounded O(N) strategy; retain duplicate rejection, error reasons, kMaxVisuals and allocation/parse fail-closed behavior. Include 1k/4k/16k/65,536 scaling plus duplicate first/middle/last fixtures and malformed data.
-- **Evidence:** independent Codex MSVC 72/72 hierarchy and 9/9 target fault injection, 2000 DAG longest paths, 1500 lookup + 1500 collect shared-instance oracles, 524 exact-capacity + 1029 insufficient-budget cases, scopeguard and CPU benchmark PASS; delivery/evidence manifests 6/6 and 41/41, full 17-path R5 cumulative patch checked against baseline and matching current target Git blobs. Jupiter sector129/root17431, 20 collected/5 valid/4 visible, hash EC3EAADD55DFCD6C, reset/teardown, feature builds and DX11/R4 **are provided Windows logs, not Codex game runtime**. Full current HEAD checkout not independently built by reviewer.
-- **Next gate:** F4.0-J2A R6 — Transactional Result & Parser Scaling. Supply minimal R6 incremental and full cumulative patch, own fault-injection and parser scaling tests, existing regression oracle, Jupiter runtime / three MSVC build configuration logs, SHA manifests and ZIP. Independent Codex READ-ONLY verdict then separate tech-lead acceptance; only explicit owner authorization permits any production integration. J2B-M0 and J3 remain future gated work.
-
-### F4.0-J2A R6 — transactional result + parser scaling independent targeted pre-review (2026-11-10; PASS WITH NOTES / CODEX PENDING)
-
-- **Status:** R6 candidate for full independent Codex READ-ONLY review, NOT final accepted J2A. Previous R5 Codex blocking P3 (late bad_alloc after false `result=PASS`/dirty counters) and nonblocking P3 (O(N²) duplicate visual-ID parser) are corrected in **source and targeted test evidence**. No new independently verified P1/P2/P3 blocking finding in the reviewed R6 delta. J1 postmerge acceptance remains unchanged; **production J2A/J2B GPU/J3 HOLD**, J2B PREP design-only.
-- **Archive verification:** R6 Delivery ZIP **11,541,910 bytes**, SHA256 `D35108A7E5E3FD91CF16AC77E2EB5C0A993646ECF9BEF07C0357DEA4B27689C9`, ZIP CRC PASS/root SHA manifest **6/6 PASS**. Evidence ZIP **11,495,000 bytes**, SHA256 `D965513F4080C3964574039F48E6C34EC3C4F19BA42F6AD18DE9B07563E06579`, ZIP CRC PASS/manifest **55/55 PASS**. Full cumulative patch **170,824 bytes**, SHA256 `E0D4AAC3F3F03CFB7439E6D7C5F244FF20973155E0DB0F01F03A8236B563EEB4`, 22 paths (2 modified/20 added). Incremental R6 patch **39,475 bytes**, SHA256 `2FFD816E1266C0A532362CA2AC90EA76929154CBC5739D392CD4FA2FC5A9F6C7`, seven paths. Isolated full patch application for **20 new files** only: all **20/20** postimage Git blob prefixes verified; new R6 source files byte-match supplied evidence. Reverse incremental apply restores **both R5 prefix source files byte-identically**. GitHub current HEAD at review time `a5c53dbfad97b866c66b791ded5dfa5c85a631df` has expected old two blobs `GameDx12Bridge.cpp=46677b2e9273a2169e1c0cb3632ac4053576efd1`, `XR_3DA.vcxproj=56108b14b9170abf7bf109c70061b72fb0d09196`; later commits were PhysX documentation-only. **A full clean-current-HEAD 22-path git apply and Windows build were NOT independently executed**; author-supplied logs report both.
-- **Source contract P3 #1:** `ogsr_engine/xr_3da/GameDx12J2APreparation.cpp` `ClearSuccessMetadata()` resets `ok/instances/uniqueVisuals/packets/visible/culled/batches/lists/hash/serialMs/parallelMs/verifyMs` while keeping useful stage timing/provenance. `packetIds.reserve/insert` and detailed diagnostics complete before scalar-only success commit; wrapper logs one `result=PASS/FAIL` after `RunJ2A` returns. Supplied MSVC real-function injection suite **6/6 PASS R6**: late reserve, insert and before-commit injected bad_alloc yield `return=false`, `result.ok=false`, zero successful metadata and **0 PASS lines**; R5 prefix reproduces old false PASS. **Not re-run independently** because Windows/GR test harness unavailable. Reviewer should additionally assess `prepared=1` pre-commit diagnostic semantics and exception/low-memory behavior of reporting `reason`, neither a confirmed new bug.
-- **Source contract P3 #2:** `ogsr_engine/Layers/xrRenderDX12/dx12levelhierarchy.cpp` `ParseVisuals` uses `std::set<uint32_t> seenIds`, worst-case O(N log N) duplicate detection. Published authored order preserved; exact cap, over-cap, duplicates first/middle/last, malformed input and injected bad_alloc leave no published partial hierarchy in tests. **Independently built and executed:** g++14.2 C++20 `-O2 -Wall -Wextra -pedantic` original hierarchy CPU `RunTests` **72/72 PASS**, plus R6 parser scaling suite PASS; own Linux median ms: 1024 0.164; 4096 0.679; 16384 3.146; 65536 **15.562**. Benchmark suite emits test-only `-Wmismatched-new-delete` GCC warnings for custom global new/delete; not claim warning-free. R5 Linux max-N comparison timed out; author-supplied Windows R5 median 2328.174ms vs R6 29.772ms (~78x), **not independently measured by this reviewer**. R6 Jupiter parser timing improvement 114.420ms R5 → **7.221ms** R6 from author-supplied Windows logs.
-- **Other supplied Windows-only evidence:** target suite **9/9**; Jupiter default cap24/unset, sector129/root17431, **20 collected references** → five validated instances / four visible CPU packets (9,105,106,107) / culled 415, hash `EC3EAADD55DFCD6C`, GR Serial=Parallel=Verify. Default total warm owner 86.872ms (VFS67.916, Parse7.221, lookup3.141, collect1.074, ReadVisual6.881, Prepare0.128), not historical level-ready delay. Explicit cap20/24 PASS; cap19/8 `LimitExceeded`, zero ReadVisual/Prepare, clean zero success stats and no PASS line. Three x64 feature combinations built in provided Windows logs without MSB8027/LNK4042 but existing unrelated C4756 warnings; reset/teardown/shutdown and feature-off DX11/R4 Zaton reported. GPU multi-object Draw not part of J2A.
-- **Acceptance path:** independent full **R6 cumulative 22-path Codex READ-ONLY review** including transaction fault injection, parsers and malicious fixtures, memory/owner/worker lifetime, exclusion of test-only `OGSR_J2A_CPU_FAULT_INJECTION` from production builds, git applicability at fresh HEAD and return-vs-log success semantics. Only after a positive verdict with findings dispositioned: separate final tech-lead acceptance and explicit user authorization to stage/commit/push J2A production source; then postmerge Windows feature matrix/Jupiter/feature-off reset. No J2B GPU or J3 until their separate gates. Full audit file: `J2A-R6-Independent-TechLead-PreReview.md`.
-
-### F4.0-J2A R6 full Codex verdict → R7 no-throw failure & strict budgets (2026-11-10; REQUEST CHANGES)
-
-- **Independent full R6 Codex verdict: REQUEST CHANGES.** R5 blocking P3 false PASS after post-preparation error was **CLOSED** by transactional publication; R5 O(N²) duplicate visual ID was **CLOSED** by std::set. New **one P2 blocking + two P3**; **no confirmed other P1/P2**. J2A production J2B GPU and J3 **HOLD**; J1 and J2B PREP statuses unchanged.
-- **P2 blocking — repeated exception during failure handling escapes game frame:** `ogsr_engine/xr_3da/GameDx12J2APreparation.cpp` ~625–637 internal catch clears scalar success metadata then does `result.reason = error.what()` and `Msg`, both potentially allocating. Caller wrapper `GameDx12J2A_Run` calls `RunJ2A` outside a try; `GameDx12Bridge.cpp` ~1498 also calls outside try and logs via allocating `Msg`. Codex injected persistent std::bad_alloc immediately before packetIds.reserve in a test copy of real Run+VFS+GR function. Two independent repro variants (long what causing reason allocation failure; short what followed by logging allocation failure) both **escaped=1**, `result.ok=0 packets=0 hash=0 final_fail_lines=0`. NOT a reproduced game crash, but source/runtime path independently proven. **Required R7:** no-allocation error clearing and durable fail code/fixed fallback without requiring std::string allocation; best-effort error text/logging wrapped in isolated no-throw guards; outermost `GameDx12J2A_Run` and bridge frame boundary prevent any exception propagation; no PASS on failed preparation, no silently assumed success. Under permanent OOM logs may be absent, so truthful requirement is **0 or 1 final FAIL and NEVER PASS**, while bool=false and fail-code always defined. Avoid claiming exact-one logged record when logger itself cannot allocate.
-- **P3 double terminal FAIL:** `GameDx12J2APreparation.cpp` ~654 wrapper prints `result=FAIL`; `GameDx12Bridge.cpp` ~1502 prints second `result=FAIL` with reason. One actual explicit-cap19 Jupiter runtime log has duplicates. Preserve only one terminal `result=PASS/FAIL` emission per invocation, assign bridge secondary context `failure_detail` without terminal token, both best effort and with OOM-safe guard. Add integration-level log counting for normal/budget/OOM. Existing `prepared=1` is a nonterminal stage diagnostic; reviewer found no confirmed downstream parser issue.
-- **P3 transient one-over-cap allocation:** `dx12levelhierarchy.cpp` ~205 `seenIds.insert(type)` before checking `output.visuals.size() >= kMaxVisuals`. At 65,537th distinct ID may allocate one node then fail; injected OOM changes intended `visual count exceeds limit` to `bad_alloc`, no partial published hierarchy. Reverse lookup ~1138 inserts parent into `reachable` before node budget check, similarly exceeds by one entry. **R7:** check duplicate membership first (preserve duplicate error priority), capacity/budget before introducing novel ID/parent, insert only once capacity available; retain actual counters, traversal semantics, error priority and allocation-fail rollback. Test 65,536 unique + 65,537th unique, duplicate at capacity, reachable exact node budget + next edge, and OOM before potential over-cap insertion.
-- **Independent Codex CPU evidence:** MSVC hierarchy 72/72, target 9/9, transaction 6/6; scope-guard and GR prep benchmarks PASS; ASan CPU suite returned zero with 566,486 snapshot, 1,519,828 visibility, 4,892 ordering checks; duplicate visual9 instances preserved 5 packets/4 distinct ReadVisual calls. 2000 DAG and 1500+1500 lookup/collect from prior independent review. Own comparable parser scaling R5 65,536 median 2,385.976ms vs R6 29.692ms (parser-only; not game frame). All 4 package hashes and manifests 6/6,55/55 verified. R5 cumulative+R6 incremental byte equal cumulative R6; 22 paths (2 changed/20 new), isolated apply to old baseline and touched-path reconstruction from `8eb8f20755ad265e24be5d39883defb35c6cea45` PASS; **full current HEAD rebuild not independently demonstrated**.
-- **Windows evidence limits:** provided Jupiter logs sector129/root17431, 20 refs, five validated, four visible, hash EC3EAADD55DFCD6C, 20/24 PASS, 19/8 FAIL, reset/teardown and feature-off R4. Independent full MSVC solution build blocked at third-party libvorbis C1902 (environment root unknown); two remaining configs and DX12 imports were NOT independently checked. Own source MSBuild evaluation excludes test injection macros and duplicate ClCompile. J2A remains CPU-only and J3 uses Smoke/GR later.
-- **Next gate:** **F4.0-J2A R7 — No-Throw Failure Boundary & Strict Budgets** with minimal incremental + cumulative patches, isolated persistent OOM faults for reason and Msg, one final log integration test, over-cap parser/reverse fixture, all 72/9/6 previous assertions, GR/ASan safety evidence, honest Windows build and game logs, manifests+SHA. Then full independent Codex READ-ONLY and separate tech lead acceptance; separate explicit owner authorization is mandatory for any J2A production staging/commit/push. Do not start GPU J2B or J3.
-
-### F4.0-J2A R7 — historical targeted independent source/CPU pre-review (2026-11-10; PASS WITH NOTES prior to full Codex)
-
-- **Disposition:** no new confirmed blocking P1/P2 in targeted R7 source changes; prior R6 Codex P2 persistent OOM escape from error handler and two P3 (double terminal FAIL; transient allocation beyond parser/reverse lookup budgets) have source-level corrections and relevant supplied MSVC CPU fault regression evidence. **This is NOT an independent full cumulative Codex PASS or J2A acceptance.** J2A production, J2B GPU implementation and J3 **HOLD**. J2B PREP remains accepted design-only.
-- **Package integrity / applicability:** `F4.0-J2A-R7-Delivery.zip` **11,422,632 B**, SHA256 `F1E107204DF7DDED692F24D3431EE8A0008060ED655B94988BD3E8736E55E0AB`; ZIP CRC and root manifest **6/6 PASS**. `F4.0-J2A-R7-Evidence.zip` **11,365,820 B**, SHA256 `D2B1EDB1205F1EB8AEF5B03A4C31A91CE7F361E31F6553222E847248067171F1`; CRC and evidence manifest **63/63 PASS**. Incremental seven paths/61,525 B SHA256 `8AFF729C7A09287675E0CA8C7AF6B8813CD1E183BC40FA0C65EACCDF529B85A5`. Full cumulative **24 paths** (2 modified/22 added)/208,742 B SHA256 `A3FA3104E4E265358A6160C0608389E89414B7927E92322CDFEFFAD34A645AD0`. Independently applied **23/23** of cumulative paths in isolated reconstruction, except `XR_3DA.vcxproj` due to lack of unmodified local project bytes; 23 Git blob postimages match patch index; separately live `prypiat` project old blob `56108b14b9170abf7bf109c70061b72fb0d09196` matches patch. Reversed and re-applied R7 incremental; **five R6 source/test files byte-identical** to supplied prefix. Independently built clean-current-HEAD 24-path tree and MSVC compilation **NOT TESTED**. Live HEAD checked `a8c4b2c465e5a113bd1cbb0a5fda00bde21705dc`; later changes relative to R7 documentation baseline are PhysX docs, not DX12 code.
-- **Source P2 fix:** `GameDx12J2APreparation.h/.cpp` adds fixed `GameDx12J2AError12` and no-throw scalar `ClearSuccessMetadata`; `SetReasonBestEffort` traps `std::string` allocation failure; `LogBestEffort` formats in a fixed 2048-byte stack buffer and traps exceptions from actual engine `Msg`; both `GameDx12J2A_Run` and `GameDx12J2A_RunForBridge` declared `noexcept`; `GameDx12Bridge::OnFrame` additionally catches and protects its diagnostic `Msg`. Author MSVC R7 actual-production-function-with-VFS/ReadVisual/Msg-shims test **12/12 PASS** for persistent OOM/reason/Msg and bridge adapter; R6 prefix showed three escapes. **The 12/12 fault suite was not run independently here.** No final FAIL log is guaranteed under permanent OOM; correct contract is controlled false + non-None error, zero success metadata, **never a false PASS**.
-- **Source P3 single terminal logging:** `GameDx12J2A_Run` owns final timing `result=PASS/FAIL`; bridge uses non-terminal `failure_detail`. Independently inspected supplied game logs: Jupiter default/24/20 each one terminal PASS, 19/8 one FAIL + one failure_detail, no double terminal lines; feature-off Zaton log **zero** `ph_dx12` messages. This is author runtime evidence review, not an independent game run.
-- **Source P3 strict capacity + independent CPU:** `ParseVisuals` executes duplicate lookup → `kMaxVisuals` check → `seenIds.insert`; reverse lookup checks seen parent then node budget before insert and charges repeated edges appropriately. Independently GCC C++20 built `dx12levelhierarchy.cpp` + hierarchy oracle and executed **74/74 PASS**; independently GCC C++20 built and executed parser scaling/strict fixtures PASS (incl. 65536 capacity, 65537 fail without extra allocation, duplicate-at-capacity, rollback on bad_alloc, malformed input). Own parser-only Linux median ms 1024: 0.141; 4096: 0.589; 16384: 3.052; 65536: **14.979**. Instrumented allocation harness emits GCC `-Wmismatched-new-delete` warnings due to its custom global new/delete; do not claim warning-free. Supplied MSVC ASan hierarchy 74/74, target9/9, transaction6/6, GR guard/bench are not independently executed.
-- **Windows evidence only:** Jupiter sector **129**, root **17431**, default cap24, 20 collected references, 5 validated instances, 4 visible CPU packets, culled visual415, stable hash `EC3EAADD55DFCD6C`, parse4.390ms/total55.933ms, repeat reset epoch4/Jupiter→Zaton teardown/shutdown. 20/24 PASS, 19/8 LimitExceeded with no success counters/hash and one FAIL. Three supplied Release x64 feature builds show output exe without MSB8027/LNK4042; some unrelated C4756/C4723 warnings present; no independent current-HEAD Windows full build or live gameplay.
-- **Next gate:** complete independent Codex READ-ONLY **full 24-path R7 cumulative review**, repro resilient OOM and final-log failure semantics, cap boundary and lifetime, build/feature toggles; separately final tech-lead acceptance and explicit user authorization before production staging/commit/push; only afterward Windows postmerge regression and J2B-M0. `J2A-R7-Independent-TechLead-PreReview.md` is the available audit artifact.
-
-### F4.0-J2A R7 — full independent Codex verdict (2026-11-10; BLOCKED — INSUFFICIENT EVIDENCE)
-
-- **Verdict/authority:** independent Codex full cumulative READ-ONLY review reports **BLOCKED — INSUFFICIENT EVIDENCE**, **not REQUEST CHANGES**. No new confirmed Critical/P1/P2/P3/P4 defects with production reproduction in the reviewed scope. This supersedes the earlier `FULL CODEX PENDING` checkpoint, not the historical targeted PASS WITH NOTES. R7 is **NOT ACCEPTED**. J2A production staging/commit/push, J2B GPU implementation and J3 **HOLD**; J2B PREP stays design-only. Source review has not authorized GPU work or merge.
-- **Provenance:** review report `F4.0-J2A-R7-Independent-Codex-Review.md` (2026-11-10), uploaded review copy SHA256 `C02E12A5C57CDAC7BB853741611C0476BF7A7E3C831E47A5BAF6FC0A5935DE10`. Author R7 Delivery/Evidence SHA256 and 6/6 + 63/63 manifests independently validated; `git apply --check` and cumulative 24/24 postimage Git blob identities checked in an isolated reconstruction. Reviewer's local remote-tracking ref was stale relative to GitHub; reviewer verified 4 subsequent documentation-only commits up to `fd0d4894`, with no engine-file diff. Later docs-only tech-lead ownership commit `63a006a` does not constitute J2A integration. Re-check actual GitHub HEAD immediately before integration.
-- **Independently reproduced:** on Windows x64/MSVC, hierarchy **74/74**, target **9/9**, transaction **6/6**, no-throw **12/12**, parser scaling/strict-budget fixtures, GR scope/preparation, hierarchy ASan **74/74**, no reported ASan faults. Checked R7 no-throw under persistent OOM/reason/throwing logger in production functions with test shims; no escaped exception or false PASS in tested paths. Historical R1–R6 issues **CLOSED only in tested fixtures/scope**; full real-engine/VFS/GR contract not established. Independent `feature-off/on/camera-on` full engine builds and actual game runtime **NOT RUN**; their logs are **author evidence only**.
-- **Open evidence gate E1 — real VFS cleanup:** audit all reachable `CLocatorAPI::r_close`/reader destructor implementations and `dx12scopeguard.h` destructor during exception unwind. Determine from production callers/contracts and/or isolated real-VFS fault test whether cleanup can throw and cause `std::terminate` inside noexcept cleanup. Do not invent a P2 absent a reachable failing case. Any confirmed defect requires a separate minimal corrective patch/review.
-- **Open evidence gate E2 — GR and lifecycle:** verify actual owner-thread-only execution of `GameDx12J2A_Run`/`RunForBridge`, GR `Submit/Wait/Drain` and `g_j2aJobs` init/shutdown; trace `OnFrame`, level teardown, reset, session/epoch and repeated calls. Prove accepted jobs finish before destroying snapshots, job group, level or pool, including submission failure. Shim-only results are insufficient for final lifecycle claim; independent source/call-graph audit and focused real-backend tests required.
-- **Open evidence gate E3 — full Windows game/build:** independently rebuild feature-off, feature-on and camera-on from exact R7 24-path postimages; record command, toolchain, build exit, output hashes, import/toggle boundaries, MSB8027/LNK4042 and test-only macro isolation. Independently check Jupiter default/20/19, reset-before/after, Jupiter→Zaton teardown/shutdown and feature-off DX11/R4 Zaton Present; if game access unavailable, an explicitly scoped equivalent instrumented trace must be reviewed and approved independently, with remaining limitations stated. Author-provided screenshots/logs are not independent execution evidence.
-- **Open evidence gate E4 — production dependencies:** finish call-chain and exceptional-path review, malformed-input and budget checks relevant to production, and source/Git current-HEAD applicability. No requirement to prove all theoretical faults impossible; acceptance demands sufficient evidence for documented reachable engine behavior and failure contract.
-- **Performance note:** author one-shot Jupiter CPU preparation `parse=4.390ms/total=55.933ms` is not GPU frametime or FPS. The synchronous VFS/parse work in `OnFrame` is a nonblocking J2A CPU-prototype risk and must be budgeted/removed from steady game frame path before J2B/J3 scaling.
-- **Next decision:** request a narrow **R7 Evidence Closure** package, not a new feature or speculative R8 rewrite: VFS/GR/lifecycle trace + real-engine/build/runtime checks, exact logs, SHA manifests and no production edits unless a reachable confirmed defect is found. Then Codex independent READ-ONLY re-review of those gates and explicit final tech-lead acceptance. Only afterward ask project owner for separate permission to integrate; post-merge Windows regression precedes J2B-M0 and J3 stays HOLD.
-
-### F4.0-J2A R7 — Evidence Closure delivery and Tech Lead artifact audit (2026-11-10; READY FOR CODEX RE-REVIEW / NOT ACCEPTED)
-
-- **Disposition:** DeepSeek supplied `F4.0-J2A-R7-EvidenceClosure-Delivery.zip` plus `F4.0-J2A-R7-EvidenceClosure-RawEvidence.zip`, with recommendation **READY FOR INDEPENDENT CODEX RE-REVIEW**. Tech Lead independently checked delivery/raw ZIP SHA-256, ZIP CRC, combined `MANIFEST.sha256` **99/99 PASS, 0 missing, 0 mismatch**, and reviewed representative VFS/GR/build/runtime logs. These validate package integrity and internal evidence consistency; **Windows builds/game runs are author execution, not independently replayed by Tech Lead or Codex**. Previous full Codex **BLOCKED — INSUFFICIENT EVIDENCE** verdict stands until a new independent written verdict. No J2A code/PhysX/GR implementation was changed for this closure.
-- **Artifacts:** Delivery **498,081 B**, SHA256 `F55496803AFAF32EB5748A02EBF753F3985180D3E2091349264B8D565C2CB4B4`; RawEvidence **65,734,876 B**, SHA256 `B50B517AC37E0E68A2B39FFF91F637A07B6B183581011DF4F3C6CF3537F79037`; combined manifest SHA256 `E3AEB7936F117FFF8D83B8F61BBC54E0183F85A293AD3B85E6AF19F379B8DDBE`, 99/99. R7 cumulative **24 paths** SHA256 `A3FA3104E4E265358A6160C0608389E89414B7927E92322CDFEFFAD34A645AD0`, author postimages 24/24, source snapshot `E29522404A21ADA0A3415DDE6E0733F2F4FA0FF611CD1F02B28621247418C1ED`. Worktree reconstruction was at `3be661d1a` before later docs-only changes; revalidate current HEAD before any integration. Main checkout `42b8124e5`, staged=0 per author unchanged status hash.
-- **E1 — author PASS with explicit limits:** audited production `ReadVfsFile`/scope guard/`CLocatorAPI::r_close` and Release reader destructors; scope guard test PASS; production `GameDx12J2A_Run` with **VFS shim** tested missing `level`/`level.geom`, zero/oversize and allocation failure without false PASS; real engine `-file_activity` J2A success and no `level`/`level.geom` in open-file shutdown dump. Independent runtime logs reviewed but these observations alone do not prove all allocation failures in actual engine `r_open`. Standalone `xrCore.lib` `FS._initialize` probe failed outside engine bootstrap before reader open: **UNVERIFIED**, not a confirmed J2A bug. Potential engine `-file_activity` open-side allocation risk noted by author, not reproduced.
-- **E2 — author PASS WITH LIMITATIONS:** owner-thread `OnFrame`→`RunForBridge`→`Run`/GR `Wait` and owner-thread Shutdown source graph; public GR backend probe **10/10**, `callback_threads=3`, worker exception rethrow, 24/24 accepted tasks drained on shutdown, re-initialize/reuse; actual runtime default/reset/repeated Jupiter sessions and teardown logs show 1/2 terminal PASS as expected, matching stable hash. **Live-engine GR Submit/Wait fault injection UNVERIFIED**, no safe hook; Codex must determine whether production call graph, public backend probe and runtime trace satisfy the contract.
-- **E3 — author PASS, log/file spot-check:** three full Windows Release x64 MSVC Rebuilds (feature-off/feature-on/camera-on), reported exit 0 and `MSB8027=0`/`LNK4042=0`; actual three `xrEngine.exe` in raw evidence matched SHA256 respectively `E87F456B87C318C4F134440D829E6A0BEE98841612A552DCA2AB712327BB5694`, `2263683733E11725B80CF40B6CAB6C159AE7494938A89492B4B723B829AE1E20`, `3C1546CAD9E1F229EB306BFA2602EB0EEAE6462C40705735AF863D436B3D90DA`. Author Zaton feature-off R4 Present and `ph_dx12=0`, Jupiter default/24/20 PASS, cap19/8 LimitExceeded one terminal FAIL, reset/teardown, Jupiter→Zaton and repeat two-session same hash `EC3EAADD55DFCD6C`. Log spot-check confirms default/repeat terminal counts and cap19 failure detail. Isolated worktree used 12 read-only third-party junctions; verify reproducibility/environment and binary-source association in Codex re-review.
-- **E4 — author PASS WITH NOTES:** CPU-only synthetic `Resource12{visualId,1}`, PSO/material placeholders `{1,1}`; no GPU resource/Draw/residency or postmerge native D3D12 acceptance claimed. Independently maintained DX11/R4 fallback evidence. No confirmed new reachable Critical/P1–P4 in author scope. CPU one-shot Jupiter preparation now ~59ms, with VFS ~48ms (~82%): **diagnostic frame stall risk** for future production; loading-phase immutable snapshot/caching remains future J2B design work, not an R7 change.
-- **Independent next gate:** Codex **STRICT READ-ONLY focused E1–E4 evidence re-review**, examine the actual bundled source/GR probes and their representativeness, check `-file_activity` semantics, verify build snapshot and MSVC outputs, independently confirm runtime log assertions, and explicitly decide whether remaining UNVERIFIED live GR/standalone VFS coverage is acceptable for J2A one-shot or must remain BLOCKED. Demand focused reproducible evidence, not speculative defect reports or unwarranted new R8. Produce `PASS` / `PASS WITH NOTES` / `REQUEST CHANGES` / `BLOCKED — INSUFFICIENT EVIDENCE` with E1–E4 per-gate decisions and exact references. Until then J2A **NOT ACCEPTED**, production staging/commit/push **HOLD**, J2B GPU/J3 **HOLD**, J2B PREP design-only; separate final Tech Lead decision/owner authorization required after favorable verdict.
-
-### F4.0-J2A R7 — independent Evidence Closure re-review + final Tech Lead pre-integration acceptance (2026-11-10; PASS WITH NOTES / ACCEPTED WITH NOTES; PRODUCTION HOLD)
-
-- **Verdict and limits:** independent Codex `F4.0-J2A-R7-EvidenceClosure-Independent-ReReview.md` (SHA-256 `778A03C3AB18E063E812BDDDC2897A06FD5B963D79B7FED79D93C970320ED131`) returned **PASS WITH NOTES**, superseding its earlier `BLOCKED — INSUFFICIENT EVIDENCE` **only for the opt-in, owner-thread, synchronous CPU-only one-shot J2A R7 diagnostic**. After review of the full report, Tech Lead records **FINAL PRE-INTEGRATION ACCEPTED WITH NOTES** for this narrow scope. This is **not a production implementation acceptance, not a GPU acceptance, and not authorization to modify, stage, commit, merge, or push J2A production code**. There were no new confirmed Critical/P1/P2/P3 faults in the independently reviewed scope. Earlier R6 REQUEST CHANGES and R7 evidence BLOCKED remain historical records, with their successor decision stated here.
-- **Independent evidence:** earlier cumulative-source/MSVC CPU tests hierarchy **74/74**, target **9/9**, transaction **6/6**, persistent no-throw **12/12**, parser scaling/capacity and GR prep **PASS**, hierarchy ASan **74/74**. Current re-review independently rebuilt and ran VFS failure probe **5/5**, scope-guard **5/5**, production **GR backend** lifecycle probe **10/10** with drain, callback/rethrow and reinit. Verified Evidence Closure Delivery SHA256 `F55496803AFAF32EB5748A02EBF753F3985180D3E2091349264B8D565C2CB4B4`, RawEvidence `B50B517AC37E0E68A2B39FFF91F637A07B6B183581011DF4F3C6CF3537F79037`, combined SHA manifest **99/99 PASS**, Git patch postimages **24/24**, three executable SHA256s and PE dependencies. Three full MSVC Release builds and live Zaton/Jupiter game runs were **performed by DeepSeek, not independently rerun by Codex**; Codex inspected original logs, binary bytes, imports, screenshots and source identities.
-- **E1 — ACCEPTED WITH NOTES:** source audit of `ReadVfsFile`→`FS.r_open`→scope guard→`FS.r_close`, real reachable reader destructors and guard; VFS failure probe 5/5, guard 5/5. Real `-file_activity` shutdown registry lacks active Jupiter `level`/`level.geom` entries in the author success run, not proof against all failure-path leaks. **Unverified nonblocking risk:** `LocatorAPI::_register_open_file` may allocate after reader ownership is obtained but before `r_open` returns; hypothetical OOM at this engine-wide registration boundary could bypass J2A's post-open guard. No reachable confirmed leak established; to claim general engine-wide OOM safety, test registration-failure ownership separately. Standalone `xrCore` probe failed before VFS open due to missing engine bootstrap, not treated as J2A bug.
-- **E2 — ACCEPTED WITH NOTES:** actual owner-thread OnFrame/Run/Shutdown routes and GR JobGroup Submit/Wait/Drain call graph reviewed; genuine GR backend probe 10/10 and author repeated session/epoch/reset/teardown logs align. **Not tested:** forced live-engine GR backend Submit/Wait failure and reset *while a Jupiter J2A attempt is pending*. The supplied `reset-before` actually reset Zaton before Jupiter level-ready and does **not** demonstrate pending Jupiter cancellation. This is an explicit future regression scenario before widening lifecycle contract; no confirmed data race in supported owner-thread one-shot.
-- **E3 — ACCEPTED WITH NOTES:** DeepSeek's feature-off/feature-on/camera-on x64 Release Rebuild logs (MSBuild reported exit 0, no MSB8027 or LNK4042), binary hashes, PE imports independently verified by Codex, but full rebuilds and game runtime remain **author execution evidence**. Zaton feature-off DX11/R4, Jupiter default/24/20 PASS, 19/8 LimitExceeded with zero success metadata, repeated sessions (same hash `EC3EAADD55DFCD6C`) and teardown were inspected in supplied logs; no independently launched gameplay or full independent rebuild.
-- **Evidence corrections:** `-file_activity` `----total count = [14550]` is `g_open_files` **registry vector size, not active open-reader count**; report notes **3,635 `fname:` lines** in the printed dump. Fixture `PARSER_SIZE 1024/65536` indicates **visual entry counts, not bytes/KiB**. The two-run same-process Jupiter times are **61.508/59.071 ms**; `59.279 ms` belongs to a different default run. Correct these metadata labels in subsequent evidence publications, without changing original historical logs.
-- **E4 — ACCEPTED WITH NOTES:** J2A `Resource12`/material/PSO identities are synthetic CPU placeholders, not GPU VB/IB registry handles, residency or Draw. One-shot synchronous VFS/read/parse/GR on `OnFrame` is accepted only as an opt-in diagnostic with measured total wall time roughly **59 ms** and VFS portion roughly **48 ms** in author's default run; **not a gameplay frame-time budget** and not suitable as a recurring update path. Before J2B-M0 specify cold/warm/p95 budget and preloading outside the gameplay critical frame, resource/session/device-generation ownership, actual geometry/material/PSO identities, GPU upload/fence completion and reset/removal.
-- **Next controlled gate:** (1) Tech Lead records this pre-integration verdict (this entry); (2) **explicit project-owner authorization** is required for a narrowly scoped integration of the exact 24-path cumulative R7 snapshot; do not auto-commit/push; (3) prepare and review isolated merge/apply diff against the *then-current* remote `prypiat` and PhysX changes, verify toggles/feature-off compatibility, production/test-only macro isolation and source hashes; (4) after approved staged integration, independently evaluate postmerge Windows full builds, Jupiter default/limit/repeat/reset/teardown and Zaton DX11/R4 GPU Present; (5) only then issue a separate **J2A production acceptance** decision and consider J2B-M0 compatibility gate. **J2B GPU implementation and J3 remain HOLD**.
-
-### F4.0-J2A R7 — project-owner authorization to begin controlled production integration (2026-11-10; START AUTHORIZED / NOT INTEGRATED)
-
-- **Authorization:** project owner explicitly approved starting controlled R7 integration into `prypiat` after the independent `PASS WITH NOTES` and final tech-lead pre-integration `ACCEPTED WITH NOTES`. This authorizes preparatory work and verification on the exact **24-path R7 cumulative patch** (SHA256 `A3FA3104E4E265358A6160C0608389E89414B7927E92322CDFEFFAD34A645AD0`) for the **opt-in, synchronous owner-thread CPU-only J2A one-shot diagnostic**. It is not an unconditional acceptance of a pushed revision, not an authorization to start J2B/J3, and not a claim that any production integration has already occurred.
-- **Baseline:** GitHub `prypiat` HEAD at authorization checked as `64bec12b7dc7e54bb6741dcb240576b759e4e04b` (roadmap-only last update), but DeepSeek must fetch the actual remote HEAD immediately before isolated reconstruction and compare engine blobs/patch compatibility. Do not overwrite other existing local worktrees, PhysX changes, or WIP; preserve `AGENTS.md` scoped-read rule.
-- **Integration gates:** (G0) clean isolated worktree/branch from real remote HEAD, patch SHA, exact 24 paths/postimages and cumulative diff audit; (G1) feature-off/on/camera-on x64 MSVC builds and test-only macro exclusion; (G2) independently rerun CPU hierarchy 74/74, target 9/9, transaction 6/6, no-throw 12/12, parser/strict-budget/GR and ASan; (G3) isolated real-game Jupiter default/24/20 and 19/8, repeat/reset/teardown/shutdown and Zaton feature-off DX11/R4 Present, error logs and session/epoch; (G4) independent Codex READ-ONLY integration-diff review and tech-lead decision; (G5) only after G0–G4 PASS/accepted notes, authorized controlled staged commit/push and verify remote SHA, with a separate post-push Windows/R4 regression and final **J2A production acceptance** review.
-- **Hard stop:** on patch conflict, unaccounted engine changes, mismatch in source hashes, new reproducible Critical/P1/P2, failed builds or regressions, publish nothing; prepare minimal finding and evidence for tech-lead review. Do not silently rebase/drop PhysX changes; no unreviewed refactor, no second GR scheduler, no GPU J2B or J3 tasks, no roadmap edits by DeepSeek/Codex.
-- **Status at time of this documentation commit:** **START AUTHORIZED, IMPLEMENTATION/INTEGRATION PENDING.** No J2A production files staged, committed or pushed as part of this document update. J2B PREP remains design-only; J2B GPU and J3 remain HOLD.
-
-### F4.0-J2A R7 — Controlled Integration PrePublish G0–G4 delivery (2026-11-10; READY FOR INDEPENDENT G5 / G6 HOLD)
-
-- **State and scope:** after project-owner permission, DeepSeek prepared `integration/f4-j2a-r7` in isolated `D:\OGSR_J2A_R7_Integration` from GitHub `prypiat` HEAD `72657ca539316a2080de047b8a1f70e76ec8b5e6`, applied exact R7 cumulative patch into working tree **without staging, committing or pushing any J2A code**. External local main checkout later switched to `02d2a003d` by a different process per author; original tracked/untracked status hash reportedly unchanged. Remote `prypiat` verified by Tech Lead at the time of this documentation update: `72657ca...`. All worktree and source Git claims for Windows environment are author evidence, not Tech Lead remote staging access. **G0–G4 author execution complete; G5 means pending independent Codex integration review, not completed G5 approval.** G6 remains HOLD.
-- **Package integrity verified by Tech Lead:** Delivery ZIP **688,386 bytes**, SHA256 `23B0E6E54C741D37AF90BAEBA2DED27BEC179F8DD84786AC4E1B5A0FE78F629D`; RawEvidence ZIP **67,645,383 bytes**, SHA256 `572617A045513CA79100A3597CAD3EB4C758056A4FF745F7D598213B64B79E97`; ZIP CRC PASS and combined `MANIFEST.sha256` SHA256 `F02A7F10982EE1982B35747A20C2CC7C5E0C0A21E79D70D656794228BE4CEAF7`, **121/121 PASS**, 0 missing/mismatched. Both bundles contain the full prepublish report, source identity, patch/diff, build/test logs, 3 binaries, original J1 runtime evidence and preserved first harness error.
-- **Source identity verification:** original `F4.0-J2A-R7-Cumulative.patch` SHA256 `A3FA3104E4E265358A6160C0608389E89414B7927E92322CDFEFFAD34A645AD0` and integrated `git/integration.diff` SHA256 `1DA90AA1727EB093D004C5D2BEB7E60D8A992A70FAE917EBE57A3DD0B73C7ECF`; 24 paths exactly identical across two patches, and **all 24 unified-diff hunk bodies identical** in independent archive audit, 22 new + 2 modified, `+5451/-4`. Integration diff is **UTF-16LE** because of the export method; decode/convert to UTF-8 before passing to Git or reviewing as text. Author confirms 24/24 Git blob postimages and per-file SHA matches; historical aggregate `E2952240...` cannot be reproduced by the documented method; recalculated aggregate `DD5DB4F8...`. This is a provenance metadata issue, NOT a confirmed source divergence.
-- **Build/CPU author tests with validated supplied artifacts:** 3 complete x64 Release MSVC Rebuilds (feature-off/on/camera-on), author exit=0 and no `MSB8027`/`LNK4042`; Tech Lead recomputed PE EXE SHA256 and verified 64-bit PE headers, supplied build logs have no searched fatal errors. EXE SHA256: off `7A3F083200F9F67DB19C2009BD944E11D008E9B7D0CD14AF52C3EE357047D1FB`; on `567A7BA9423F58F8CC66AC7A66167DD43BBA4A7DA687CF73A1EEEF41CDFE0C53`; camera `A228007685D166FC71D48AE68327DAFA06F1CE7F12CC525241C2CC21FF76864D`. Feature-off supplied PE import report excludes `d3d12.dll`; CPU hierarchy **74/74**, target **9/9**, transaction **6/6**, no-throw **12/12**, parser/GR, GR backend **10/10**, VFS **5/5**, guard **5/5**, ASan hierarchy **74/74** author logs. Independent Windows rebuild and runtime execution by Codex **not yet performed for this integration snapshot**.
-- **Game/runtime and J1 preservation in author logs:** feature-off Zaton DX11/R4 Present with no `ph_dx12`; Jupiter default cap24 collected20/validated5/visible4/culled1, packet hash `EC3EAADD55DFCD6C`, author total **71.744ms** in default sample (VFS57.859ms); cap24/20 PASS, cap19/8 LimitExceeded code6 and success metadata/hash zero, one terminal FAIL and one detail; two Jupiter sessions stable hash/session epoch, reset after J2A and level teardown; J1 camera capture visual9 actual `DrawIndexedInstanced(1314,1)` to offscreen target, fence3, `gpu_completed=1`, nonclear `10623/4096000`, Debug Layer/GBV InfoQueue error/corruption/lifetime=0, R4 Present, reset-after-Draw refused second draw. First J1 harness test prematurely matched Zaton `diagnostic skipped`, preserved as **test-only harness issue** with successful corrected rerun.
-- **Still NOT verified and not in one-shot acceptance:** reset while Jupiter J2A pending; J1 reset-before-Draw camera harness; live-engine GR Submit/Wait fault injection; engine-wide VFS `_register_open_file` OOM. J2A is CPU-only with synthetic material/PSO/resource IDs; no 4-object native GPU draw or GPU residency. Synchronous diagnostic preparation ~50–72ms is not an acceptable recurring gameplay frame budget; requires separate loading-phase/budget design for J2B.
-- **Next strict gate:** Codex independent **READ-ONLY G5 review** of the exact integration diff and build/runtime provenance from these archives, including UTF-16LE decoding, 24 source postimages, no dropped branch changes, feature-off and J1 preservation, source aggregate discrepancy, and documented unverifiables. Codex verdict `PASS` / `PASS WITH NOTES` / `REQUEST CHANGES` / `BLOCKED`, with precise findings; then Tech Lead GO/NO-GO. **Do not stage/commit/push automatically.** On positive GO, compare new remote HEAD, create exactly the approved 24-path commit, non-force push, then post-push Windows/CPU/GPU R4 regressions before separate J2A production acceptance. J2B GPU/J3 **HOLD**; roadmap maintenance by ChatGPT only.
-
-### F4.0-J2A R7 — independent Codex G5 result and Tech Lead publication decision (2026-11-10; G5 ACCEPTED WITH NOTES / G6 CONDITIONAL GO, NOT AUTHORIZED TO PUSH)
-
-- **Decision:** independent `F4.0-J2A-R7-Integration-Independent-Codex-G5-Review.md` full report, SHA256 `DB533484CB68D0A4D348B624F39839E818437DA892B2A689E68DE787CE51B0AD`, concludes **PASS WITH NOTES**, `YES WITH CONDITIONS` for G6. Tech Lead reviewed the report and **ACCEPTS G5 WITH NOTES**, issues a **technical CONDITIONAL GO** for preparing to publish the *same exact 24-path R7 source*, subject to all pre-push gates. **This is not the owner's separate authorization to commit/push.** No J2A code is staged, committed or pushed by this documentation update. G6 is currently **AWAITING OWNER APPROVAL**; J2B GPU/J3 remain HOLD.
-- **G0/G1 — independently verified:** `integration/f4-j2a-r7` isolated branch at base `72657ca539316a2080de047b8a1f70e76ec8b5e6`, stage=0, engine changes 24 expected paths (22 added/2 modified), `git diff --check` PASS. Actual 24 Git blob postimages, 24 raw per-file SHA256, 24 decoded UTF-16LE diff hunks and original cumulative patch all MATCH. Historical `E295...` aggregate not reproducible because original aggregation algorithm not documented; deterministic verified alternative `DD5DB4F8AA856475492F05EC651AFA0713F1BC223EA57688E86F916BFF6FF44B`; no source bytes mismatch. Prepublish combined archive manifest 121/121, CRC/SHA verified. GitHub remote `prypiat` at decision `2254931932faf43bc3eebf14da9e6cc81c03a673` is one **docs/08-roadmap.md-only** commit ahead of integration base, no engine changes. DeepSeek must re-fetch HEAD immediately before any eventual commit/push and preserve all new documentation.
-- **G2/G3 — evidence classification:** Codex read original author MSVC x64 Release feature-off/on/camera-on Rebuild evidence and independently verified three PE32+ hashes/imports (feature-off `d3d11/dxgi`, no `d3d12.dll`; feature-on/camera-on D3D12 imports). Builds/gameplay **NOT independently rerun by Codex at G5**. CPU hierarchy74/74, target9/9, transaction6/6, no-throw12/12, hierarchy ASan74/74, parser/budget/GR prep, VFS5/5, scope guard5/5, GR backend10/10 had been independently reproduced by Codex **previously on byte-identical 24 source files**; G5 confirmed matching bytes, did not rerun all suites in this worktree.
-- **G4/J1:** Codex verified author Jupiter CPU packets visual 9/105/106/107, 20 collected, 5 validated, 4 visible, 1 culled, deterministic hash `EC3EAADD55DFCD6C`; cap24/20 PASS, cap19/8 LimitExceeded code6 and zero success hash; Zaton feature-off DX11/R4 evidence and repeated Jupiter sessions/reset-after/teardown. Codex independently decoded the supplied J1 readback PNG clear RGBA (8,13,23,255), 2560x1600, finding **10623/4096000** nonclear pixels, same as log; J1 Draw/fence3/Debug Layer GBV InfoQueue errors=0 came from **author GPU run**, not independent GPU execution. **Combined J1 + J2A in one session NOT TESTED:** J1 harness explicitly removes `OGSR_DX12_J2A_GEOMETRY` while running; do not claim joint compatibility from separate passes. Include combined opt-in regression in post-push acceptance before declaring coexistence.
-- **Remaining accepted narrow-contract notes:** VFS `_register_open_file` open-time OOM ownership; live engine GR Submit/Wait forced failure; reset while Jupiter J2A is pending; camera J1 reset-before-Draw; full Codex MSVC/game independently not rerun; diagnostic one-shot 50–72ms CPU cost is not a steady-state game budget. No confirmed new Critical/P1/P2/P3/P4 defects blocking the **opt-in owner-thread synchronous CPU-only one-shot J2A** integration. Do not extend acceptance to async J2A, GPU residency, J2B GPU or J3.
-- **Conditional G6 pre-push gate:** require the project owner's explicit **commit/push** approval and final actual remote HEAD check; preserve doc commits; inspect any intervening engine diffs, STOP if overlap/conflict; construct one clean reviewed 24-file source tree based on current remote, verify staged Git blob/per-file hashes 24/24 and `git diff --cached --check`, production flags and test-only macro isolation, no PhysX/clouds/generated/extra files. Reject force push or unexpected divergence; re-run affected tests/source review if source changed. Only when every gate remains satisfied may DeepSeek make one atomic non-force commit/push and verify remote SHA. If gates fail, STOP and report; Tech Lead must reconsider GO.
-- **Post-push acceptance gate:** independently verify published commit/tree, full feature-off/on/camera-on MSVC rebuild, CPU hierarchy/target/transaction/no-throw/parser/budget/VFS/GR/ASan, Jupiter default/20/19 and repeat/reset/teardown, Zaton DX11/R4 Present without J2A, J1 visual9 GPU Draw/fence/readback PNG/InfoQueue GBV and R4 Present. Specifically exercise J1+J2A both opt-in in same session before claiming joint support, and maintain explicit status of untested pre-draw/pending resets. Archive hashes/logs/exit codes. **J2A production ACCEPTANCE requires a separate Tech Lead decision after post-push validation**. J2B GPU/J3 remain HOLD.
-
-### F4.0-J2A R7 — project-owner G6 controlled commit/push approval (2026-11-10; APPROVED / IMPLEMENTATION PENDING)
-
-- **Explicit permission:** after independent Codex G5 `PASS WITH NOTES` and Tech Lead conditional GO, the project owner approved executing **G6: exactly one atomic production commit and ordinary non-force push** to `prypiat` of the pre-reviewed J2A R7 **24-path cumulative patch** SHA256 `A3FA3104E4E265358A6160C0608389E89414B7927E92322CDFEFFAD34A645AD0` (22 additions, 2 modifications). This permission does **not** authorize unrelated source edits, force pushes, rewriting branch history, PhysX/cloud changes, J2B GPU, J3, or automatic production acceptance.
-- **Mandatory pre-push stop gates:** verify actual remote `prypiat` HEAD after this docs-only approval commit, compare against isolated worktree base `72657ca539316a2080de047b8a1f70e76ec8b5e6`; retain all later docs and detect any intervening engine changes; if overlap, unknown diff, or stale remote semantics, STOP instead of auto merge/rebase; stage only exact 24 approved files; verify `git diff --cached --check`, 24 Git postimage identities, hashes and production macro gating; ensure no staged roadmap, PhysX or other files; check fast-forward branch and avoid `--force`; collect source identity and commit/tree SHA.
-- **Publication and next gate:** if all gates stay PASS, DeepSeek may commit/push once, then independently query remote GitHub HEAD and ensure the published commit and exact 24-file source patch match approval. Immediately run post-push full Windows x64 Release feature-off/on/camera-on builds, CPU/ASan/VFS/GR, Jupiter default/cap limits/repeat/reset/teardown, DX11/R4 Zaton Present and existing J1 offscreen DX12 diagnostic. **J1-only and J2A-only tests are not equivalent to a J1+J2A both-on combined runtime test**; require joint test before claiming coexistence. DeepSeek must report post-push evidence and cannot declare J2A production accepted; Tech Lead records separate production acceptance and updates roadmap.
-- **State at approval:** G6 not yet executed by the documentation change. Existing G5 source/evidence verified; **J2B GPU and J3 HOLD**, J2B PREP design-only.
-
-### F4.0-J2A R7 — G6 publication + G7 post-push acceptance (2026-11-10; PRODUCTION ACCEPTED WITH NOTES — CPU-only owner-thread one-shot)
-
-- **Final tech-lead decision:** F4.0-J2A R7 **PRODUCTION ACCEPTED WITH NOTES** **strictly for the opt-in synchronous owner-thread CPU-only one-shot diagnostic preparation**. Existing G5 independent Codex `PASS WITH NOTES` and Tech Lead pre-integration `ACCEPTED WITH NOTES` remain historical predecessors. DeepSeek performed G6 controlled ordinary non-force commit/push and G7 Windows regression. Tech Lead independently inspected the actual GitHub commit, all 24 postimage Git blobs, both delivered archives and original logs/executables/PNGs before recording this decision. This is **not** an acceptance of full native game DX12, J2B four real GPU draws, GPU J2A residency or J3 parallel command recording.
-- **Publication independently confirmed:** current GitHub `prypiat` HEAD at audit `b484f8d795cfdbe37ea29e2282c1f4d18035e648`, exact parent `3f5e00d2306d14869988514ad59845ead4971650`, Git tree `d3bcf1bb4331e9bcf69c9d7d9a35c2f0c31364ef`. One integration commit changed **24 paths exactly (22 added, 2 modified)**, **+5451/-4**, no roadmap/PhysX/cloud files. All **24/24 published Git blob SHAs** fetched from GitHub and independently matched the R7 package source-identity table. Canonical cumulative patch SHA256 `A3FA3104E4E265358A6160C0608389E89414B7927E92322CDFEFFAD34A645AD0`, staged/commit diff SHA256 `1DA90AA1727EB093D004C5D2BEB7E60D8A992A70FAE917EBE57A3DD0B73C7ECF` (UTF-16LE export). Ordinary push exit 0 and no force per author log, GitHub remote HEAD confirmed independently. **This documentation update is a subsequent docs-only commit and does not change the accepted production source SHA.**
-- **Evidence package integrity independently confirmed:** `F4.0-J2A-R7-G6G7-PostPush-Delivery.zip`, 689,612 B SHA256 `A35D9B93C1DD5806AC941071F3707F29091111213F877C11D91D4832F06B02EF`; `F4.0-J2A-R7-G6G7-PostPush-RawEvidence.zip`, 69,482,347 B SHA256 `C9AA16287C565E64F6A1067698C64E7AD64355358B5D51AB2A5E8E5EDFDFC11D`. Both ZIP CRC PASS. Combined `MANIFEST.sha256` SHA256 `F60193A7FFE842F2103078FA127D44D8EB0B29FDF75806050E9FE4CD150692C2`; **130/130 file SHA256 matches, 0 missing, 0 mismatched**.
-- **Three author post-push full MSVC Release x64 Rebuilds (logs inspected, NOT independently rerun):** feature-off binary SHA256 `E426AFDF6E80036A467ECDFCB0839325AF6143AB3A0C648AEBE6CB83EF134C8B` (31,456,768 B; real PE import directory contains `d3d11.dll`/`dxgi.dll`, not `d3d12.dll`); feature-on `B9383BE6798CCC9B1BD461F0A5FA3A17E21D9E0B03921C40DC64E6647354F5F1` (31,719,424 B; `d3d12.dll` imported); camera-on `9773764B89185BCBA063C3E47BD34F167CE4562E05719FA6863F7FEDBEEC20AC` (31,734,784 B; `d3d12.dll` imported). Tech Lead independently recomputed all binary SHA and parsed PE import directories; logs/exit files report 0 errors, `MSB8027=0`, `LNK4042=0`, exits 0, MSVC 19.44 / Windows SDK 10.0.26100.0.
-- **Author G7 CPU/regression evidence checked:** hierarchy **74/74** and MSVC ASan hierarchy **74/74**, target **9/9**, transaction **6/6**, persistent no-throw **12/12**, parser/capacity PASS, GR preparation PASS, genuine GR backend probe **10/10** with 3 worker callback threads, VFS failure **5/5**, scope guard **5/5**, all author test exit codes 0. Independent Codex earlier reran these CPU probes on byte-identical R7 sources; Tech Lead did **not** independently rebuild or execute Windows tests in this post-push environment.
-- **Author G7 in-game evidence checked from original logs:** Jupiter default sector129/root17431, 20 collected, 5 validated, 4 visible CPU packets visual **9/105/106/107**, 1 culled, packet hash `EC3EAADD55DFCD6C`; default/24/20 PASS, 19/8 `LimitExceeded` code6 with success metadata/hash zero, exactly one terminal FAIL and one detail; repeated Jupiter session two PASS with matching hash, reset-after, Jupiter→Zaton teardown/shutdown; feature-off Zaton scene/HUD R4 Present and `ph_dx12=0`. CPU wall time on default **58.601ms** (VFS **45.656ms**); across author runs ~49–66ms is an allowed one-shot diagnostic stall, NOT a production per-frame budget.
-- **J1 and J2A coexistence specifically verified from supplied game evidence:** camera-on with both opt-in flags enabled in the **same Jupiter session2/epoch3**, J2A exactly one begin/terminal PASS and hash `EC3EAADD55DFCD6C`, four visible CPU packets, J1 precisely one `DrawIndexedInstanced(1314,1)` visual9, fence3, `removed=0x00000000`, `gpu_completed=1`, image gate PASS, Debug Layer/GBV InfoQueue `error=0/corruption=0/lifetime=0`, R4 Present, reset-after no second Draw, teardown/shutdown. Tech Lead decoded the separate and combined 2560x1600 readback PNGs: both **10,623/4,096,000 nonclear pixels**, byte-identical PNG SHA256 `0CB64B6E3D69A29591D5A3C49BE11AE8F6C0BEC5B075CC43B85ADA8720580398`; this independently confirms image content **not** an independently executed GPU draw. No full native DX12 gameplay Present claimed.
-- **Open nonblocking notes / scope restriction:** engine-wide VFS `_register_open_file` registration-time OOM ownership **UNVERIFIED**; forced live-engine GR Submit/Wait failure **UNVERIFIED** (public backend probe available); reset while pending Jupiter J2A **NOT TESTED** (current one-shot synchronous path), J1 camera reset-before-draw harness **NOT TESTED**, one-shot synchronous CPU preparation ~49–66ms may stall that frame, historic aggregate `E295...` mismatch is a metadata ambiguity superseded by 24/24 independent blob verification. These do not invalidate the documented opt-in one-shot contract; they must not be misrepresented as universally solved or extended to asynchronous/steady-state execution.
-- **Next milestone:** do **J2B-M0 CPU/source/asset compatibility audit first**, validating the exact Jupiter visuals **9, 105, 106, 107** via existing `ReadVisual` + `BuildXrayLevelAsset12` semantics (vertex declarations/stride/index/base offsets, unsupported formats, bounds) and plan genuine GR registry handles / session+epoch+device-generation, D3D12 owner-thread resource uploads/fence-driven lifetime and preloading outside `OnFrame`. Define a cold/warm/p95 CPU stall budget and per-visual evidence plan. **J2B PREP design only; J2B GPU implementation and J3 remain HOLD** until independent M0 results and an explicit new technical/project-owner authorization. Preserve DX11/R4 and J1 fallback; four J2A CPU packets are **not** four GPU draws.
-
-### F4.0-J2B-M0 — launch of CPU/source compatibility and ownership audit (2026-11-10; AUDIT AUTHORIZED, GPU IMPLEMENTATION HOLD)
-
-- **Gate authorization:** after J2A R7 source was published (`b484f8d795cfdbe37ea29e2282c1f4d18035e648`) and narrowly production accepted with notes, project owner requested continuation; Tech Lead opens **M0 audit/isolated CPU verification ONLY**. DeepSeek may inspect source, read actual Jupiter `level`/`level.geom` through a controlled isolated test, build CPU-only harnesses and prepare a reviewable report/evidence pack. **Do not modify/stage/commit/push production; do not implement J2B native GPU Draw/upload, new registry or J3 parallel command recording.** ChatGPT remains roadmap editor.
-- **Code-based compatibility basis (verified live `prypiat`):** `ogsr_engine/Layers/xrRenderDX12/dx12xraylevelgeometry.h/.cpp` `xraylevel12::ReadVisual` exposes one strict MT_NORMAL shared-container visual with copied vertex bytes, uint16 base-relative indices, original VB/IB offsets and computed bounds/sphere. `dx12xraylevelasset.cpp` `BuildXrayLevelAsset12` **requires exactly `vertex_stride == 32`**, finite position float3 at offset0, index count nonzero/multiple of3 and all indices within the compact vertex range; it checks bounds/sphere and replaces normals/UV with flat-fallback placeholders. Existing `GpuMeshRegistry12` handles 3 synthetic catalog meshes plus **one** X-Ray asset slot; **not** a ready four-mesh game registry. Previous J2A 4 CPU packets are **not** proof that all four source visuals can be converted to real GPU assets or jointly visible in one camera sample.
-- **M0 strict acceptance:** for **each** IDs 9,105,106,107 measure exact input file hashes, `ReadVisual` return/error, OGF type/declaration/stride, count/offset/byte ranges, index topology, `BuildXrayLevelAsset12` return/reason, output vertex/index count, bounds/sphere and positions; prove no out-of-bounds/overflow, deterministic replay, fail-closed result for unsupported formats, no silent visual dropping or placeholders interpreted as decoded actual material. Negative fixtures and reasonable memory/capacity budgets required. Where compatibility fails, report original reason + bounded minimal design proposal, not direct production changes.
-- **Ownership/design deliverable:** identify immutable VFS input snapshot owner, source vs instance identity, reuse of existing **single GR pool**, bounded job handoff/lifetime and transaction rules; propose typed geometry handle and `session/epoch/deviceGeneration` invalidation, real VB/IB upload owner-thread and exact GPU fence/allocator/quarantine contract for *future* M1–M4, without implementing it now. Explain world transform/camera joint-visibility proof prerequisites and p50/p95/p99 latency/cold-warm budget; guard R4 Present/J1. GPU Draw, upload timings and actual four-visual image evidence remain **NOT TESTED**.
-- **Next decision:** deliver `F4.0-J2B-M0-Compatibility-Report.md` with per-visual PASS/FAIL/UNVERIFIED table, source anchors, CPU logs, toolchain/version, artifacts SHA256 manifest, design/risks and exact M1/M2 gating proposal. Independent Codex READ-ONLY review and separate Tech Lead/owner authorization before any production J2B GPU code or staged integration. **J2B GPU implementation and J3 HOLD.**
-
-### F4.0-J2B-M0 — real Jupiter four-visual compatibility evidence (2026-11-11; AUTHOR PASS WITH NOTES / TARGETED TECH LEAD PASS WITH NOTES / FULL CODEX PENDING)
-
-- **Scope/disposition:** DeepSeek delivered isolated CPU audit at `2cc0536f08707724043a518e097c4b10a73f6b2f`; **no production changes, GPU resources, Draw or push**. Author verdict `PASS WITH NOTES`; Tech Lead independently checked original ZIP SHA-256, ZIP CRC, its 53/53 SHA manifest, real-visual source harness, four per-visual logs, determinism hashes, negative fixtures and design reports, returning **targeted source/evidence pre-review PASS WITH NOTES**. Actual `level`/`level.geom` bytes are intentionally excluded (game assets), so Tech Lead has **not** independently reproduced the true Jupiter parser/conversion from source payload. **Independent Codex READ-ONLY full M0 review is NEXT and PENDING**. Do not mark GPU readiness or M1/M2 implementation accepted.
-- **Artifact provenance:** `F4.0-J2B-M0-Compatibility-Delivery.zip` **1,064,498 bytes**, SHA256 `73F0EE9EB4829D530B0F37000E580316666F768D68BD96F774FE6661D496082A`; `MANIFEST.sha256` SHA256 `65ACD02EB3F3F8771510AD345E85285F83CDFE39882E7839CBBE81F13F264B40`, **53/53 PASS**, no missing/mismatch, ZIP CRC PASS. Real VFS input per author: `level` **6,873,629 B** SHA256 `D91998F5B906F2C92F443033F4E9D7F096E307696F4C1FACB51FDEDA4A54EE9E`; `level.geom` **93,930,032 B** SHA256 `BBF30871726CEF8311239CFC0A3CD155667F9E527F8701ACDE1C0A8FDB6178A8`; input SHA identity **author measured**, not recomputed by Tech Lead without game payload.
-- **Actual four real visuals (author logs, source-linked test harness):** 9 = vertex **545**, uint16 indices **1314**, source VB9/vBase42158 and IB4/iBase782316; 105 = vertex **99**, indices **312**, VB24/vBase22188 and IB7/iBase81021; 106 = vertex **120**, indices **192**, VB15/vBase28516 and IB5/iBase221727; 107 = vertex **385**, indices **876**, VB15/vBase42683 and IB5/iBase267702. All `ReadVisual` **PASS**, `BuildXrayLevelAsset12` debug-flat **PASS**, `vertex_stride=32`, canonical 7-entry declaration with position float3 at byte0, compact base-relative min/max indices `0..vertexCount-1`, `first_index=base_vertex=0`, and valid recomputed finite bounds/sphere. Source VB/IB IDs shared by 106/107 **are not equivalent SourceKey identity**: ranges and visual IDs differ. Four asset output index SHA match compact input; converted vertex SHA differ because normals/UV placeholders. Determinism replay **10/10 hash lines match** across two author log captures. Actual source asset conversion is CPU-only, not a GPU upload or 4 Draw.
-- **Negative/test evidence:** `xraylevel_cpu_main` synthetic **103 PASS / 0 FAIL / 1 SKIP**, with real Jupiter source file paths **114 PASS / 0 FAIL / 0 SKIP**, standalone M0 reader edge **5/5 PASS**, conversion negative **15/15 PASS**, author logs supplied. Real CPU harness builds and calls production `dx12xraylevelgeometry.cpp` and `dx12xraylevelasset.cpp`; Tech Lead read runner/source. Author VFS `FS.r_open` reading **cold49.594ms/warm46.983ms**; four `ReadVisual` calls **~1.21–1.25ms**, four conversions **~0.026–0.032ms**. Source bytes **100,803,661 B (~96.13MiB)**; `~101MiB` peak transient is **estimate**, not an instrumented peak measurement. Proposed p50≤60/p95≤80/p99≤100ms and ≤128MiB memory are **future targets, not achieved percentiles**.
-- **Architecture notes:** actual `BuildXrayLevelAsset12` checks fixed stride and ranges but relies on trusted `ReadVisual` declaration validation (future direct caller defense-in-depth). Normal/UV and flat-color shader/texture identifiers are debug placeholders. Current `GpuMeshRegistry12` = **3 synthetic slots plus 1 X-Ray asset slot**, `GpuQuarantine` matching limited emergency slots; four X-Ray GPU meshes require a separately designed bounded four-slot registry and atomic upload/fence-ready publication. Future: distinct immutable `SourceKey` (visual+VB/IB ranges/hashes), per-instance `InstanceKey`, generation-safe typed `GeometryHandle` and `LiveToken(session,epoch,deviceGeneration)`; single existing GR pool, owner VFS/owner GPU with workers consuming immutable snapshots; `Wait` draining of accepted tasks is not GPU fence completion. Per Microsoft D3D12 command allocator contract, owner must not Reset a command allocator while GPU still executes commands recorded with it; proper queue/fence synchronization must precede reuse. Four GPU Draws, GPU residency, PSO/material decode and tiny-visual per-object visibility/occlusion remain **NOT TESTED**. Do not infer four Draws from J2A four visible CPU packets.
-- **Next gate:** request independent Codex **STRICT READ-ONLY M0 source/CPU evidence review**, verifying file/hash inventory, real VFS-to-file provenance, runner calls to production sources, each visual/declaration/base offset/compact hash, synthetic negative cases and two-process repeat, no silent skip, design scalability and correct ownership/fence assumptions, explicit unverified source payload. Codex verdict `PASS`/`PASS WITH NOTES`/`REQUEST CHANGES`/`BLOCKED` with per-visual outcomes. After a positive verdict, Tech Lead/owner separately decide whether to authorize **M1 CPU four-asset immutable batch/loading-phase implementation**; M2 four-slot registry remains design-only until its own review; **GPU J2B and J3 HOLD**, no automatic source modifications/staging/commit/push.
-
-### F4.0-J2B-M0 — full independent Codex verdict and Tech Lead decision (2026-11-11; PASS WITH NOTES / CPU M0 ACCEPTED WITH NOTES; M1 PRODUCTION HOLD)
-
-- **Independent review:** uploaded `F4.0-J2B-M0-Independent-Codex-Review.md` (SHA256 `3377843A540BC96349D49E275A178AA90C8B28F8D89A375288AEBBAE6A171F5A`) concludes **PASS WITH NOTES**, technical recommendation **YES WITH CONDITIONS** for **separately controlled M1 CPU batch**. Tech Lead reviewed the complete report and records **M0 ACCEPTED WITH NOTES for narrow four-Jupiter-visual CPU/source compatibility only**. This supersedes earlier `Codex PENDING` status but does **not** authorize production M1 source edits, commit/push or M2/M3 GPU implementation. Explicit new project-owner permission is required for M1; M1 DESIGN and isolated read-only preflight may proceed.
-- **Evidence/replay boundary:** on reviewed M0 source baseline `2cc0536f08707724043a518e097c4b10a73f6b2f`, Codex verified file/hash inventory for ZIP `73F0EE9EB4829D530B0F37000E580316666F768D68BD96F774FE6661D496082A`, **ZIP CRC 55/55**, manifest **53/53**, exact manifest SHA `65ACD02EB3F3F8771510AD345E85285F83CDFE39882E7839CBBE81F13F264B40`, 10/10 production C++ source Git blob matches, real-harness actual compile/link calls to `ReadVisual` and `BuildXrayLevelAsset12`, and author log consistency. Codex verified the then-remote difference to `58f4855...` was docs-only; recheck remote on any new work. **Original Jupiter level/geom bytes, compact/converted buffers and author temporary files absent from review ZIP; no independent real-asset parser/conversion execution**, no new GPU resource/Draw proof. The author-provided `level`/`level.geom` identities remain hashes of absent original payload. Author reported 9/105/106/107: 545/99/120/385 vertices, 1314/312/192/876 uint16 indices, strict stride32 and valid bounds/sphere; 106/107 have same VB15 and IB5 but different base ranges/source keys. Do not promote this evidence into full-level/material compatibility.
-- **Tests and exact caveats:** author reader synthetic **103 PASS/0 FAIL/1 SKIP**, real-path reader **114/0/0**, edge **5/5**, converter suite **15/15 including baseline and 14 negative cases**; 10 matching `sha256=` lines in two author logs checked by Codex, not independently rehashed from bytes. Edge5 starts with empty output so does not alone prove success→failure clearing; conversion partial scenario rejects an index **before** candidate allocation and early OOM at first allocation, not a late candidate failure. M1 must add targeted seeded-output and late-allocation faults.
-- **Confirmed review findings (test-only P3, NOT proven production regressions):** `tests/real-visuals/m0_real_visuals.cpp:301,345–357` second `deterministic` result can print `DETERMINISM=FAIL` yet exit 0 (not counted as failure); line~80 `ReadFileBytes` accepts short read if stream enters EOF/fail after file length snapshot, leaving zero tail; line~27 `Sha256Hex` returns textual BCrypt error values and equality can treat identical failed hashes as equal. Codex identified these logically/source-verified; did **not** execute new mutation/fault injection. **Before treating a repaired M0 harness as a M1 automated gate**, fail the process on second run/determinism mismatch, require exact `gcount == size` (plus stream error handling), carry explicit SHA success flag and 64-hex validation, and independently test forced mismatch, file-truncation/race and forced BCrypt failure. No reachable production defect established within accepted narrow M0.
-- **Architecture conditions for M1:** separate `SourceKey(levelSession, visualId, vb/ib IDs+ranges+hashes)`, `InstanceKey(sector,root,occurrenceOrdinal,visualId)` and live `session/epoch` validation; no slot reuse/ABA or stale-results publication. Owner-thread VFS copy into lifetime-owned immutable snapshot before worker dispatch; single existing GR pool, four pre-sized default-failed slots, correct handling of invalid/no-op `Submit`, backend failure after some accepted jobs, `Wait` draining before releasing snapshot/result storage, worker exception and late OOM, no partial batch if any visual fails; deterministic serial baseline permitted (4 conversions ~0.03 ms; parallel gain not proven) and no worker VFS/game/D3D12. M1 retains CPU-only and does not create/publish GPU handles.
-- **Performance boundaries:** author VFS cold49.594ms/warm46.983ms, 4 reader1.212/1.249ms and 4 conversions0.032/0.026ms are two observations, not controlled p50/p95/p99. Input source **100,803,661B ~96.134MiB**, compact + converted copies each **42,156B**. `~101MiB` peak is a guess, not instrumented; proposed p50≤60/p95≤80/p99≤100ms, <=128MiB are **targets, not achieved**. M1 must measure real game loading-phase owner stall, cache effects and peak private/working/allocator memory, using enough samples; choose serial vs GR by evidence, and avoid per-frame VFS copy.
-- **Future separate M2/M3 gates:** actual four-slot X-Ray GPU registry + typed `GeometryHandle(slot,slotGeneration)`/device generation and exact source/instance identity are design only. Owner submits GPU uploads, signals exact upload fence and publishes only all-four upload-ready resources; resource recycle requires **last draw-use fence**, not merely upload fence. Detect `GetCompletedValue()==UINT64_MAX` device removal, manage queue/fence ownership and bounded no-throw quarantine/unknown completion, allocator reset only after GPU completion. M3 must prove 4 actual indexed Draw and per-visual pixel contribution using controlled depth/culling/occlusion, readback and InfoQueue, not infer from J2A CPU packets. J1 GPU and DX11/R4 regression mandatory. **No M2 upload/4 Draw/J3 code permission follows from M0.**
-- **Next decision:** M0 closed **WITH NOTES**. Owner must explicitly authorize **M1 CPU-only implementation**, then request scoped design/acceptance with strict test/evidence gates; DeepSeek no roadmap edits, no uncontrolled staging/commit/push. If owner does not authorize M1, continue architecture-only review; J2B GPU and J3 remain HOLD.
-
-### F4.0-J2B-M1 — owner-authorized Git branch with incremental commits/push (2026-11-11; CPU IMPLEMENTATION AUTHORIZED / MAINLINE MERGE HOLD)
-
-- **Owner's workflow decision:** no requirement to keep M1 in an uncommitted private worktree. **Authorize M1 CPU-only implementation with a real GitHub development branch and iterative reviewed checkpoints committed and pushed as work progresses.** DeepSeek remains source/test implementer; Codex is independent **STRICT READ-ONLY** reviewer; ChatGPT maintains `docs/08-roadmap.md` in `prypiat`. Publishing the feature branch is **not** production acceptance, and **does not** grant permission to merge M1 into `prypiat` before independent tests/review and final project-owner/Tech Lead merge GO.
-- **Baseline/history:** latest actual `prypiat` at authorization `1ba4999dce60d12bab7c012ddb23e0a00bfda5b1`; a prior docs update `161d9a0...` → that HEAD modified documentation only, not renderer sources. Re-fetch immediately before start; do not overwrite local main/PhysX/clouds WIP. Create dedicated remote branch, e.g. `feature/j2b-m1-cpu-asset-batch`; checkout/worktree choice is implementation detail, **branch + verified commits + ordinary pushes required**. Commit in small reviewable milestones; no force push, no amend of already pushed commits, no squash. Retain feature branch until final acceptance and use non-squash merge to retain individual commit history.
-- **Allowed M1 scope:** (A) repair M0 test-only harness **three P3** with deliberate fail-injection: determinism FAIL must yield failed process; file read size must match exactly with stream-state/race checks; SHA256/BCrypt API failure is explicit failed status rather than equal error strings. (B) immutable VFS owner snapshot and source identity of **all 4** Jupiter visuals 9/105/106/107, typed or checked session/epoch CPU ownership; serial-first deterministic CPU conversion with optional existing single GR `JobGroup` pathway only if justified, four pre-sized default-fail slots, all-four transactional result. (C) robust partial/invalid/no-op `Submit` accounting and Wait/drain all accepted work, worker exception, late OOM, stale capture/session, test-only failures, bounded peak memory, loading-phase timing. Never assert GPU readiness/4 Draw based on four CPU assets.
-- **Recommended checkpoints to commit+push separately:** `M1-A` harness corrections + negative tests; `M1-B` pure bounded immutable snapshot/4-asset CPU package + serial oracle; `M1-C` existing GR one-pool integration, fault-lifetime tests; `M1-D` actual Jupiter run/Windows build regression, manifest/source-hash evidence. Every commit must clearly describe phase; feature branch must be fetchable for Codex; if intermediate checks are incomplete, mark WIP in commit/report and do not claim PASS.
-- **Hard holds:** M2 four-slot GPU mesh registry/upload/fence, M3 4 indexed GPU Draw, J3 parallel game command recording, replacing R4/DX11, changing PhysX/clouds or game UI, and direct unreviewed `prypiat` integration are NOT authorized. Before merge require full feature-off/on/camera-on x64 Release verification, CPU negative/fault/ASan suites, Jupiter stable hash/camera/level lifecycle, Zaton R4 and J1 GPU+J2A regressions, exact commit/source identity, independent Codex review and Tech Lead/owner acceptance. Merge without squash, preserve feature commits in GitHub history.
-- **Deliverables:** feature branch URL, ordered commit SHA list, expected source diff/paths, per-checkpoint build/test logs, M1 CPU batch and owner/GR ownership design, source asset hashes without distributing game payload, failing-test proof for 3 P3, measured cold/warm/p95 loading-phase CPU and peak memory, Codex handoff; no automatic roadmap changes by implementation agent.
-
-### F4.0-J2B PREP — first real Jupiter multi-object GPU Draw architecture (2026-11-09; DESIGN ACCEPTED WITH NOTES, NOT IMPLEMENTED)
-
-**Input:** owner-delivered `J2B-PREP-architecture.md` (architecture/design evidence, not a source patch). First GPU milestone: one controlled in-game camera sample for Jupiter source visuals `9, 105, 106, 107`, **one owner-thread direct D3D12 list**, four separately validated real indexed Draws, owner fence/device confirmation, offscreen R8G8B8A8/D32, readback/PNG, verified per-visual contribution. DX11/R4 continues owning swapchain and Present. **Neither 4 GPU meshes nor 4 GPU Draws nor their joint visibility is currently proven.**
-
-- **Prerequisite gating:** J2A R5 remains candidate with independent full Codex READ-ONLY review pending. Technical pre-review PASS WITH NOTES is not production acceptance. After Codex PASS, separate tech-lead final acceptance and explicit owner authorization required before J2A integration; post-merge Windows verification required before real J2B production work. J3 parallel command recording is not part of J2B PREP.
-- **Source alignment:** `GpuMeshRegistry12` + `GeometryCatalog12` own only three synthetic meshes and one fixed X-Ray asset slot. `GameDx12LevelGeometry12` is single-visual/single draw; current J2A R5 CPU path returns summary and discards VB/IB payload; its Resource12 material/PSO IDs are placeholders. `BuildXrayLevelAsset12` supports a strict 32-byte source vertex declaration and substitutes normals/UV; it has not been proved for all of 9/105/106/107. **Required M0 compatibility gate:** against actual immutable Jupiter level/level.geom bytes, independently validate each of four `ReadVisual` geometries, `BuildXrayLevelAsset12` success, source VB/IB format, index ranges, bounds and position layout. Fail closed if even one cannot be represented. Do not infer readiness from J2A packets.
-- **CPU/identity contract (M1):** `SourceKey(levelSession, visualId, overlay/source identity)`; distinct `InstanceKey` with sector, root, occurrence; typed `GeometryHandle(slot, slotGeneration)`, checked against captureEpoch/deviceGeneration and live session. One source VB/IB shared across legitimate multiple instances, but independent per-object constants/transforms; no collisions with synthetic catalog handle namespace. Workers get only copies/immutable bytes and return complete bounded CPU package; VFS `FS` and game state stay on owner thread. Use **one owner-managed GR pool**, no second scheduler/pool. `JobGroup::IsComplete` may be polled owner-side; then explicit `Wait` to drain and propagate exceptions before publishing. No blocking job completion wait in `OnFrame`; sync VFS copy during loading still has to be measured.
-- **GPU owner contract (M2):** real bounded multi-asset registry, four GPU VB/IB, one batch upload on existing bridge DIRECT queue, explicit states/barriers and monotonically assigned exact upload fence. Prepared handles are not published for Draw until **all four** uploads have proven completion on the expected queue/device/fence and live token; no partial success. Staging/allocator kept until exact completion and never reset while GPU uses it (Microsoft D3D12 allocator/fence rule). Explicit atomic frame lease/reference to protect registry, PSO, constants, targets and readback over submit and completion; unknown completion → preallocated quarantine/fail-stop. `GameDx12BridgeQuarantine.h` and standalone `dx12quarantine.h` are **experimental process-lifetime fail-safe**, not general native renderer recovery policy; plan engine-level solution before scaling.
-- **Serial Draw (M3):** debug-only POSITION layout and PSO (no PBR assertions); confirm source position, world transforms and transpose convention against game camera; 256-byte aligned frame/object constants; four indexed draws in one owner-recorded list with one Execute, exact fence, D3D12 Debug Layer/GBV/InfoQueue and `GetDeviceRemovedReason`. Check `GetCompletedValue()==UINT64_MAX` as device removed, not completion. Correct RTV/depth/copy source/readback states; GPU contribution evidence must identify each visual through markers/ID-pass or isolated controls—four recorded draws and total non-clear pixels alone do not prove four visible GPU objects.
-- **Lifecycle/performance (M4):** pre-submit errors do not create GPU work; post-submit completion unknown never releases GPU-dependent resources. Reset / level unload / late CPU job / device re-creation invalidates session/epoch/handle generation; confirmed fences govern retire and allocator reuse. Explicitly measure CPU VFS copy, parse, conversion, GR prep, GPU upload/fence, record/GPU time/readback; eliminate repeated VFS+parse from game frame path. Preserve R4 parity with feature-off/on/camera-on builds, DX11 Present and reset/shutdown.
-- **Review notes:** control game-camera sample with all four visuals jointly visible is a **test prerequisite to prove**, not known from current Jupiter CPU evidence. Choosing fixed world=identity is permitted only if source coordinates establish pretransformed static geometry. Physical GPU residency beyond `ID3D12Resource` ownership/upload-ready is not implied by arbitrary handle validity; do not implement eviction without a new explicit contract. `dx12packetplan` is only a CPU coverage/range planner and does not itself own GPU object lifetimes. Full `R5` independent review and actual J2B GPU run NOT TESTED. No production J2B changes, no source commit, no J3.
-
-### F4.0-JOBS — GR Job System в игровом DX12 renderer (решение 2026-11-02; PLANNED)
-
-**Решение:** повторно использовать **существующий GR Job System** (`ogsr_engine/Layers/JobSystem/`,
-адаптированный enkiTS) как **обязательную архитектурную основу** для CPU-подготовки
-игрового DX12-кадра и параллельной записи D3D12 command lists **до масштабирования
-полноценного игрового renderer на множество объектов**. Не внедрять второй
-scheduler / второй несвязанный worker pool и не переписывать GR/enkiTS с нуля.
-Это требование к будущему игровому renderer, а **не утверждение, что текущий
-F4.0-G1B уже работает через GR**.
-
-**Фактическая база:** в standalone `xrDX12Smoke` уже имеются GR-driven CPU
-preparation и реальная параллельная запись через `CHW12` (`JobGroup`,
-`Submit`/`Wait`, индивидуальные D3D12 allocator/list, owner
-`ExecuteCommandLists`; F3.5.3B и F3.5.5C). В проекте
-`xrRender_R5_DX12.vcxproj` есть `ProjectReference` на `gr_job_system`,
-но наличие build-зависимости **не доказывает игровое runtime-использование**.
-Исторический G1B был только служебным single-list bridge; с тех пор **F4.0-J1 R2B source интегрирован** (`656652be7`), а post-merge Windows Jupiter visual9 DX12 Draw/readback **ACCEPTED WITH NOTES** (2026-11-08). Это один диагностический Draw, **не** game GR multi-list recording и не полная геометрия уровня. J2A R5 CPU-prep остаётся **только targeted pre-review PASS WITH NOTES, full Codex verdict PENDING**, production source HOLD. Standalone GR parallel recording имеет самостоятельную ограниченную / conditional acceptance из F3.5; его игровой GPU runtime пока **NOT TESTED**.
-
-| Гейт | Содержание и порядок | Доказательство |
-|---|---|---|
-| **F4.0-J0 — source/runtime integration audit** | Сопоставить `CHW12`, `FrameBatchPlan12`, API GR и реальные точки G1B / игрового render lifecycle; выбрать единственного владельца GR pool, безопасную инициализацию/остановку и границы модулей. | Схема ownership/threading, минимальный diff-план; отсутствие второй системы задач и зависимости DX11/R4 от GR. |
-| **F4.0-J1 — первый игровой Draw (serial fallback)** | Сначала вывести один настоящий static visual Jupiter внутри игрового процесса с игровой камерой, depth и DX12 readback. Одна command list на owner thread; GR не является блокером первого геометрического кадра. | Реальные игровые VB/IB и GPU draw, подтверждённый fence, кадр/изображение, работающий R4 fallback; не выдавать standalone draw за игровой. |
-| **F4.0-J2 — GR game-frame preparation** | После J1 передавать в GR только immutable frame snapshots, проверенные geometry/material handles и готовые packet plans; worker'ы не читают mutable X-Ray level/game state. Встроить serial/parallel/verify. | Побайтовое/смысловое равенство packet order и camera/object data, тесты level teardown/reset и lifetime. |
-| **F4.0-J3 — parallel game command recording** | До массового переноса статической/динамической сцены подключить GR `JobGroup` для 2+ непустых draw lists; у каждого worker собственные per-frame allocator/list и результат. Owner делает Begin/End, `Wait`/drain, barriers/queue submission/fence; никакого конкурентного Reset общего allocator/list. | GPU capture реальной геометрии, одинаковые draw order/image oracle с serial, отказ одного worker запрещает частичный `ExecuteCommandLists`, все задачи завершены до reset/reload/shutdown. |
-| **F4.0-J4 — correctness, fallback, scaling gate** | Прогнать serial vs GR parallel на реальных сценах/объектах, с 1/2/4 workers и разным числом списков; измерить CPU recording/scheduling/Wait, GPU time, VRAM, p50/p95/p99 и validation. Выбирать parallel default только при воспроизводимом выигрыше. | Одинаковые кадры и ресурсный lifetime, нет новых D3D12 WARNING/ERROR/CORRUPTION, корректный serial fallback; результат по FPS не выводить из synthetic Smoke. |
-
-**Инварианты:** одна согласованная GR lifetime/ownership политика на время работы
-DX12, без создания пула на каждый кадр/level; исключения и отказ `Submit`
-дренируются до любого GPU Execute; GPU resource creation/residency и изменение
-общего состояния остаются под контролем owner. Настоящая GPU работа может
-начинаться только после подтверждённого CPU job completion и в рамках
-существующих fence/quarantine правил. `JobGroup::Wait` не заменяет GPU fence.
-При малом числе packets использовать owner-only последовательный путь, без
-фиктивных задач. DX11/R4, physics, AI и audio не подключать к GR в этих
-милестоунах.
-
-**Связь с общим планом:** J1 относится к F4.0-B (первый игровой geometry
-frame), J2/J3 — к последующему росту F4.0/F4 renderer, J4 — к гейтам
-приёмки/оптимизации F4/F6. F4.0-C текстуры и F4-PBR могут исследоваться
-параллельно, но их игровая запись команд должна наследовать этот же
-GR/packet/allocator/lifetime контракт. Обозначения **F4.0-J0–J4** не
-переименовывают **DXR-G0–G5** (где G3 — RT-тени). Не принимать native
-DX12 Presentation, PBR и DXR на основании одного GR теста.
-
-### F4.0-J3 portability audit — reuse implemented DX12 Smoke multithreading (2026-11-09; READ-ONLY / DESIGN)
-
-**Source-checked in current `prypiat`:** `ogsr_engine/Layers/xrRenderDX12/CHW12.cpp/.h`, `dx12renderprep.cpp/.h`, `dx12packetplan.cpp/.h`, `dx12geometrycatalog.cpp/.h`, `dx12geometryregistry.cpp/.h`, `ogsr_engine/Layers/JobSystem/include/gr/jobs/JobGroup.h`, `JobSystem.h`. Existing standalone `xrDX12Smoke.cpp` has serial/multi/parallel recording modes and fault injection. F3.5 Foundation is implemented and earlier independently **CONDITIONAL PASS** for standalone; synthetic perf does not establish game FPS. This is **reuse of verified architecture**, not need for a new scheduler.
-
-- **Reusable CPU handoff:** `RenderSceneSnapshot12` immutable camera/object copies → GR `PrepareOrdered(..., Mode::Serial/Parallel/Verify)` → deterministic `OrderedFrame12` → `BuildPacketBatchPlan` + `ValidatePacketBatchPlan`, **before the first D3D12 Reset**. The plan owns ranges only and must not outlive the ordered packets it references.
-- **Reusable recording pattern in `CHW12::RenderFrame`:** owner first confirms per-frame-slot GPU fence; writes mapped object constants once; creates/retains unique **allocator/list per worker and frame slot**; owner Begin list manages state/transitions/RTV/depth and owner End list handles final state. When `packetPlan.lists.size() <= 1`, owner-only serial recording (no synthetic worker submissions); otherwise `JobGroup::Submit` records nonempty draw list ranges, `Wait` drains *all accepted work* even if later `Submit` throws. Validate every list `Close` and per-worker outcome before owner-only `ExecuteCommandLists` and exact owner fence. Never submit partially recorded lists.
-- **Reuse utilities/contracts, not standalone object lifetime:** `CHW12` owns standalone swapchain/backbuffers, `FrameResource`, `GpuQuarantine` and synthetic/X-Ray fixed slots. Gameplay `GameDx12Bridge` owns a **different** device/queue/fence/offscreen target and P3 experimental `BridgeQuarantineStorage`; transplant the algorithm with an adapter and explicit game-session/epoch/geometry generations, not `CHW12` swapchain or its process-lifetime quarantine. First ensure real source 9/105/106/107 `ReadVisual` and `BuildXrayLevelAsset12` compatibility, GPU resident mesh handles/CB slices and **one serial four-draw offscreen frame**, verified per-visual contribution; J3 parallel recording follows that game GPU gate.
-- **Hard failure and thread guarantees:** workers never read mutable game/VFS state or create/reset shared owner resources; groups are bound to an authorized GR thread, callbacks' captures live through `Wait/DrainNoThrow`. `JobGroup::Wait` has **no built-in timeout** (risk documented in `CHW12.cpp`), unlike GPU fence waiting; add design/soak/watchdog strategy before runtime parallel default. CPU job completion is not GPU fence completion. Per Microsoft D3D12 docs, allocator `Reset` before GPU completion or concurrently on a shared allocator is invalid; only the owner submits command lists and manages queue fences, resource barriers, quarantine and late GPU failures.
-- **Gate order:** J2A R5 Codex PASS → independent J2A source acceptance → explicit authorized source integration → post-merge Windows tests → **J2B-M0 real four-visual conversion test** → J2B-M1/M2 serial four-mesh GPU upload and one-list Draw/image oracle → **J3-M0 reuse `CHW12` CPU plan / per-worker recorder with 2+ nonempty lists** → J3 correctness/failure/lifetime & serial equivalence → only then adaptive parallel defaults / scaling measurements. No J2A source or J3 code change is authorized by this documentation entry.
-
-References: Microsoft [Recording command lists and bundles](https://learn.microsoft.com/en-us/windows/win32/direct3d12/recording-command-lists-and-bundles), [ID3D12CommandAllocator::Reset](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12commandallocator-reset), [ExecuteCommandLists](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12commandqueue-executecommandlists).
-
-### F4-PBR — Physically Based Materials & Lighting (решение 2026-10-30; PLANNED)
+#### F4-PBR — Physically Based Materials & Lighting (решение 2026-10-30; PLANNED)
 
 **Статус:** архитектурное направление закреплено; **реализация и GPU PASS не
 подтверждены**. Это обязательный рубеж качества для полноценного игрового
@@ -1513,94 +442,14 @@ F4-PBR.0 можно проводить параллельно F4.0, но F4-PBR.
 - [Material/G-buffer](https://github.com/ixray-team/ixray-1.6-stcop/blob/fb73ad7f3de241bd3e3576f9af9fcd263cd26561/gamedata/shaders/d3d11/metalic_roughness_base.hlsli), [GGX direct light](https://github.com/ixray-team/ixray-1.6-stcop/blob/fb73ad7f3de241bd3e3576f9af9fcd263cd26561/gamedata/shaders/d3d11/metalic_roughness_light.hlsli), [IBL](https://github.com/ixray-team/ixray-1.6-stcop/blob/fb73ad7f3de241bd3e3576f9af9fcd263cd26561/gamedata/shaders/d3d11/metalic_roughness_ambient.hlsli).
 - [IX-Ray license](https://github.com/ixray-team/ixray-1.6-stcop/blob/fb73ad7f3de241bd3e3576f9af9fcd263cd26561/LICENSE.md): проверить совместимость до любого дословного переноса; в этом milestone закреплены только архитектурные решения.
 
-### Принципы F
 
-- Не заменять существующий `CHW` на D3D12 в одном большом коммите и не
-  подменять `ID3D11DeviceContext` ссылками на command list «по названию»:
-  **D3D12 требует явной синхронизации, resource barriers, descriptors и PSO**.
-- Не переносить весь HLSL на SM6 одним шагом. Сначала исследовать
-  совместимость существующих raster shaders с DX12, выделить DXC/SM6
-  как отдельную задачу для DXR и новых функций.
-- Не требовать появления универсального render graph на F0. При необходимости
-  добавить минимальный state/lifetime tracker, обоснованный профилями.
-- **До массового переноса F4** завершить минимальный архитектурный гейт F3.5:
-  immutable snapshot, ownership/lifetime и проверенный вариант multi-list CPU
-  recording. Параллельность по умолчанию включать только после профилирования;
-- Не добавлять поддержку DX12 в пользовательские опции до реального
-  прохождения F4–F5; экспериментальный режим переключать через сборку/флаг.
-- F0 можно выполнять **параллельно** B2/D0; F3+ — только после F2.
+## 7. DXR hybrid architecture и material contracts
 
-### Условия остановки F
+Текущий статус аппаратного DXR — **PLANNED**. Первое внедрение обычного BLAS/TLAS и RT shadows, не экспериментальные CLAS/PTLAS. Подробные варианты renderer архитектуры:
 
-Если аудит F0 выявит необходимость необоснованно переписать системный код,
-либо на F2/F3 не удаётся обеспечить стабильную синхронизацию, сначала
-пересмотреть границу backend и технические требования; не переносить дальше
-всё подряд по инерции.
+> **Инженерная спецификация из истории проекта — Hybrid DXR для X-Ray outdoor.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
 
----
-
-## Этап G — Аппаратный DXR (новое направление; зависит от F)
-
-**Цель:** реальный hardware ray tracing, начиная с **одной ограниченной
-функции**. Не путать с DX11 DDA/SSGI, не обещать GI/reflections до
-стабильного RT prototype.
-
-| Подэтап | Работа | Гейт / результат |
-|---|---|---|
-| **G0 — capabilities** | На DX12-устройстве запросить `D3D12_FEATURE_D3D12_OPTIONS5` / `RaytracingTier`; проверить `ID3D12Device5` / `ID3D12GraphicsCommandList4` и fallback на GPU без DXR. | Диагностика точного tier и понятное отключение RT при отсутствии поддержки. |
-| **G1 — геометрия для RT** | Сопоставить реальный поток vertex/index с RT geometry. Построить обычный BLAS для **небольшого статического** набора, TLAS для инстансов. Проверить ресурсы, lifetime, scratch buffers, transforms; этот путь сохраняется базой и fallback для G-CLAS. | Видимая тестовая сцена с валидными BLAS/TLAS; RenderDoc/PIX & validation. |
-| **G2 — минимальный трассировочный проход** | DXC/SM6, raygen/miss/closest-hit, shader tables/RTPSO, `DispatchRays` в простую UAV-маску. | Предсказуемые hits/misses и стабильная работа без серьёзных ошибок. |
-| **G3 — RT-тени** | Начать с одного света/ограниченной геометрии, интеграция с существующим deferred lighting. Временная/пространственная фильтрация при необходимости. | Включаемые RT-тени рядом с текущим CSM, сопоставимые кадры и GPU ms. |
-| **G4 — динамика и материалы** | Skinned/dynamic objects, обновление/rebuild BLAS/TLAS, alpha-tested foliage, invalidation, emissive и material lookup. | Нет существенных артефактов при анимации NPC/растительности и движении камеры. |
-| **G5 — дополнительные эффекты (опц.)** | Только после G3/G4: **RT-отражения как отдельный проверяемый рубеж**, затем по отдельному решению diffuse GI и denoise; DLSS Ray Reconstruction — отдельная интеграция при проверенной поддержке SDK/API. | Для RT-отражений отдельно зафиксированы качество, GPU ms, CPU ms и frametime. После работающих RT-теней и отражений — переход к H1 (аудит многопоточности всего движка). Каждый дополнительный эффект имеет собственный performance budget. |
-
-### G-CLAS — Clustered Geometry & Partitioned TLAS (решение 2026-11-03; PLANNED)
-
-**Статус:** архитектурное исследование / будущий эксперимент, **NOT IMPLEMENTED /
-NOT TESTED**. Нельзя подменять принятый обычный DXR BLAS/TLAS экспериментальным
-путём. Приоритеты остаются: реальный игровой DX12-кадр F4.0, обычные G0–G2,
-затем RT-тени G3; G-CLAS не является условием принятия G1/G3 или запуска игры.
-
-**Две независимые оптимизации:**
-
-- **CLAS (Cluster Level Acceleration Structure)** хранит компактные кластеры
-  треугольников. Из нескольких CLAS строится **Cluster BLAS**; отдельный CLAS
-  **нельзя помещать прямо в TLAS**. По спецификации DXR2 один CLAS ограничен
-  256 треугольниками и 256 уникальными индексами вершин. Обычные BLAS и
-  Cluster BLAS могут сосуществовать в одном наборе RT-инстансов.
-- **PTLAS (Partitioned TLAS)** — альтернативная верхнеуровневая структура:
-  частичное обновление пространственных групп инстансов вместо перестроения
-  обычного TLAS целиком. PTLAS не является обязательной частью CLAS и
-  исследуется отдельно, в том числе на обычных BLAS.
-- **Ожидаемый эффект — гипотеза:** сокращение AS build/rebuild, повторное
-  использование кластеров и экономия части памяти. Требуются реальные
-  профили: scratch и дополнительные метаданные могут вырасти, ray traversal
-  может замедлиться; нельзя обещать проценты экономии VRAM/FPS без замеров.
-
-| Подэтап | Содержание | Acceptance gate |
-|---|---|---|
-| **G-CLAS.0 — Capability/SDK Audit** | Проверить текущую официальную DXR2 спецификацию и статус preview, Agility SDK/драйвер/DXC, `ClustersAndPTLASSupported`, tier/SM, поддерживаемые DXR pipeline/RayQuery flags. Выделить отдельный opt-in эксперимент: не обновлять основной shipping SDK ради preview. | Матрица GPU/драйвер/API и feature guards; unsupported устройства и обычный BLAS/TLAS гарантированно работают; никаких новых зависимостей DX11/R4. |
-| **G-CLAS.1 — Реальная геометрия OGSR** | После работающего обычного G1 BLAS/TLAS сравнить на доступных совместимых реальных static/terrain мешах: classic BLAS+TLAS против CLAS→Cluster BLAS+TLAS; сохранить geometry/material IDs и hit-результат. | Сопоставимые ray hits, изображения, GPU Debug Layer/GBV; build/update GPU ms, trace GPU ms, VRAM/AS size, peak scratch и CPU submission; без допущения об ускорении. |
-| **G-CLAS.2 — LOD, foliage и dynamic** | Отдельно исследовать крупные outdoor-секции, vegetation LOD, wind/animation, streaming и reuse кластеров. Skinned NPC сравнивать с классическим BLAS update/rebuild; не считать CLAS автоматически оптимальным для всех объектов. | Одни сцены, камеры и бюджет: cold/warm build, rebuild frequency, VRAM/residency, GPU time, визуальная и hit-корректность, teardown/reset/epoch. |
-| **G-CLAS.3 — PTLAS partitions** | Отдельно сравнить TLAS rebuild/update с PTLAS на статичных секторах и меняющихся инстансах (NPC, foliage, LOD, streaming); оценить гранулярность partitions и lifetime. | Количество перестроенных partitions, build/update/trace GPU ms, память/scratch, корректность spatial transforms, partial updates, level reload; fallback на TLAS. |
-| **G-CLAS.4 — Hybrid decision / optional integration** | В RT Geometry Manager выбирать Classic BLAS/TLAS или Cluster BLAS и/или PTLAS по capability, типу геометрии и профилю. Сохранить единые material/geometry IDs, owner fence/quarantine и GR Job System для CPU preparation без второго scheduler. | ADR с порогами на основании измерений и независимым review; стабильные RT-тени G3 и DX12 raster, отсутствие новых DX11/R4 регрессий. Если преимущества нет — оставить classic. |
-
-**Риски и инварианты:** lifetime каждого CLAS должен переживать все Cluster BLAS,
-которые на него ссылаются, и незавершённую GPU-работу; соблюдать AS barriers,
-scratch allocation, epoch/generation, residency и owner fence/quarantine.
-Разделить CPU-планирование существующим GR Job System и GPU-driven indirect
-RTAS operations; **не** создавать второй scheduler. Не требовать массовой
-переконвертации оригинальных OGF/DDS/THM. Отладка и perf должны охватывать
-включение/отключение RT, game level teardown/reload и unsupported GPU.
-
-**Официальные источники (документация, а не результат реализации):**
-
-- [Microsoft: DXR Functional Spec, Part 2 — Clustered Geometry / PTLAS](https://microsoft.github.io/DirectX-Specs/d3d/Raytracing2.html).
-- [Microsoft: DXR Functional Spec — tiers, capabilities, BLAS/TLAS](https://microsoft.github.io/DirectX-Specs/d3d/Raytracing.html).
-- [NVIDIA RTX Mega Geometry SDK — исследовательский референс](https://github.com/NVIDIA-RTX/RTXMG).
-
----
-### X-Ray DX12/DXR — Hybrid Rendering Architecture (решение 2026-10-22)
+#### X-Ray DX12/DXR — Hybrid Rendering Architecture (решение 2026-10-22)
 
 **Статус:** ✅ **принято как направление проектирования; НЕ реализовано и НЕ
 протестировано на GPU**. Это архитектурные ограничения и исследовательские
@@ -1694,7 +543,9 @@ DX12 + DXR и DX11 сравниваются и тестируются разде
 - [Microsoft: DirectX Raytracing Functional Specification](https://microsoft.github.io/DirectX-Specs/d3d/Raytracing.html) — нормативные DXR API, capabilities, BLAS/TLAS и dispatch.
 - [Microsoft: Direct3D 12 Programming Guide](https://learn.microsoft.com/en-us/windows/win32/direct3d12/directx-12-programming-guide) — resource lifetime, command lists, descriptor/barrier model.
 
-### Совместимость материалов Legacy / Enhanced (проектное правило)
+> **Инженерная спецификация из истории проекта — Legacy/Enhanced материалы.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
+
+#### Совместимость материалов Legacy / Enhanced (проектное правило)
 
 **Asset Compatibility First:** существующие OGSR/X-Ray текстуры, модели и материалы должны отображаться на DX12 и поддерживать начальные DXR-тени **без обязательной конвертации ассетов**. `Legacy Materials` сохраняют стиль старого контента через документированные fallback-параметры; `Enhanced Materials` — опциональные карты/метаданные для более точного PBR, мокрых поверхностей, отражений и расширенных эффектов. Это правило проектирования, а не подтверждённая реализация.
 
@@ -1706,397 +557,80 @@ DX12 + DXR и DX11 сравниваются и тестируются разде
 
 Подробный контракт, ограничения DXR, правила fallback и матрица приёмки: [DX12/DXR Material Compatibility](dx12-dxr-material-compatibility.md).
 
-### Условия G
 
-- **Начинать G0/G1 после F3**, но встраивать RT в игровой кадр после F4.
-- Не считать `D24_UNORM_S8_UINT` самостоятельным запретом DXR:
-  acceleration structures строятся из геометрии. Формат depth и
-  reconstruction выбирать исходя из конкретных RT/denoise-проходов.
-- `metallic/emissive` не лежат в текущих четырёх MRT, а нормали и gloss
-  уже есть: `common_iostructs.h:287-293`. Для качественных ray hits нужен
-  способ получать свойства **попавшей** поверхности, в том числе вне экрана.
-- NVIDIA **RTX** — линейка оборудования/фич; аппаратная трассировка в
-  движке — через **Microsoft DXR**. DLSS Super Resolution не означает DXR.
-- DLSS Frame Generation, Reflex и Ray Reconstruction — **отдельные
-  интеграции** с собственными требованиями и тестами. Они не появляются
-  автоматически при включении DX12.
+## 8. Volumetric Clouds — погодная система и интеграция
 
-### F3.5-IX — IX-Ray Multithreading Reference (deferred)
+**Приоритет интеграции (актуализация 2026-11-29, supersedes порядок 21.11):** [Issue #15](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/15) — сначала original R4 sky parity: visible sky A/B, env `#small` A/B, weight/rotation/tint, общий immutable CEnvironment snapshot для неба/света/воды. **Volumetric 3D HOLD**, V-MATH-02 corrections параллельно, после sky+math+shared HDR/depth readiness — только opt-in F4.2-SKY/V-Q4. Сохранить Classic 2D default/fallback и единый DX12 lifecycle.
 
-**Статус:** PLANNED / DEFERRED. **Приоритет:** medium. **Начало:** только после принятия текущего DX12 milestone и открытия F3.5 (после F3, до F4). **Сейчас никаких изменений runtime, Job System или DX11.**
+**Актуальный блокер (2026-11-21): V-WEATHER-01C-B-R4-R1, независимый Codex STRICT READ-ONLY → REQUEST CHANGES (4×P2, 1×P3); Tech Lead подтвердил source findings, FINAL 01C-B HOLD, узкий R4-R2 REQUIRED.** Последняя точная поставка SHA256 `8c066d84db4195d801582b2b9be6196235ee03a632140cc9541628e8be11635b`: independent ZIP/SHA/patch PASS (1050/1050 payloads, 136/136 source, 34/34 HLSL, 5 EXE), 58/58 author fault rows consistent but тестовые критерии неполны. Safe terminal & last-submitted-fence check source improvements retained; **CloudProfiler/interactive input/transition/timing writes bypass the safe diagnostic gate, `#endif        flushDeferred();` swallows loop flush, blocked pipes restored before minimize/restore, witness-disabled parser omits pipe-status check, CRT pipe fd rollback incomplete**. Historical static **4/16 NOT MET** (188 channel values at max 1 LSB), same-session R2/R4-R1 16/16; transition+GBV **NOT RUN** (author 770–772 s frame; no clean shutdown), require explicit disposition. **01C-C NOT RUN, V1/V2 formal NOT ACCEPTED, V-L/V-S1 NOT STARTED, V-Q4 BLOCKED**; no production/DX11/R4/HLSL changes.
 
-**Цель:** использовать проверенные паттерны IX-Ray 1.6 как архитектурные референсы, не переносить его планировщик целиком. Исходники: <https://github.com/ixray-team/ixray-1.6-stcop>.
-
-**Кандидаты на изучение:** `xr_task_group` (PPL/oneTBB), `xr_parallel_for`, задачи кадра `PreRenderThread` / `GameThread`, асинхронная подготовка деталей с двойной буферизацией (`DetailManager.cpp`), HOM/culling (`HOM.cpp`), синхронизация и жизненный цикл данных. Сначала проверить, какие эквиваленты уже существуют в OGSR, чтобы не дублировать код.
-
-| Подэтап | Содержание | Гейт |
+| Очередь | Что реализовать | Гейт |
 |---|---|---|
-| **F3.5-IX.0 — аудит** | Сопоставить существующий OGSR Job System, frame loop, thread ownership и решения IX-Ray; проверить лицензии до копирования кода. | Карта потоков, сравнительная таблица, список точек интеграции и рисков. |
-| **F3.5-IX.1 — решение** | Выбрать минимальные полезные изменения: task groups, ParallelFor, frame snapshots, зависимости и lifetime; оценить готовые schedulers вместо преждевременного собственного work stealing. | ADR с принятыми/отклонёнными решениями, без изменения production code. |
-| **F3.5-IX.2 — прототип** | Только после отдельного ревью: изолированный CPU task prototype и, при необходимости, минимальная DX12 parallel command recording проверка с per-worker/per-frame allocators и sequential fallback. | Тесты race/deadlock/shutdown/resize, безопасный GPU fence lifetime. |
-| **F3.5-IX.3 — измерения** | Сравнить 1/2/4/8 workers (по доступности), CPU frame time, p95/p99, task wait, scheduler overhead, GPU timeline. | Воспроизводимые замеры; оставить изменения только при доказанной пользе. |
-
-**Оценка трудоёмкости (гипотеза до аудита):** IX.0 — 1–2 рабочих дня; IX.1 — 1–3; IX.2 — 3–7; IX.3 — 3–7. Всего **8–19 рабочих дней** при отсутствии серьёзной переделки существующей системы. Это не календарный срок и не обязательство реализовать все подпункты.
-
-**Дальнейшее развитие:** F6 — интеграция/оптимизация по реальным профилям игрового DX12 кадра; H0 — ранние baseline-замеры; H1–H3 — сквозной аудит и адресная оптимизация AI/A-Life/physics/simulation **после G3 RT-теней и G5 RT-отражений**.
-
-**Ограничения:** DX11 baseline не менять; не заменять рабочий scheduler без измерений; не вводить универсальный RHI или полный Render Graph; не менять текущий milestone; код IX-Ray напрямую не переносить без лицензионной проверки. Изменение этой записи не означает начала реализации.
-
----
-
-## Этап H — Многопоточность и производительность всего X-Ray (после RT-теней и отражений)
-
-**Цель:** после работающих **G3 RT-теней** и **G5 RT-отражений**
-проверить, насколько эффективно OGSR использует многоядерный CPU и
-готовит кадры для DX12/DXR. Оптимизировать реальные узкие места, а не
-распараллеливать код по предположениям. **DX11 baseline сохранить.**
-
-**Различие между F3.5 / F6 / H:** F3.5 заранее определяет безопасные границы
-многопоточного **CPU-side DX12 renderer** и испытывает минимальный parallel
-recording prototype **до F4**. F6 стабилизирует и оптимизирует готовый игровой
-рендер по измерениям. H — **сквозной аудит simulation/A-Life/physics/AI и
-игрового движка** после затратных RT-эффектов; не откладывает фундамент F3.5.
-
-| Подэтап | Работа | Гейт / проверяемый результат |
-|---|---|---|
-| **H0 — исходные профили** | Ещё до DXR сохранить воспроизводимые CPU/GPU frametime, 1% low, загрузку потоков, draw calls и накладные расходы синхронизации в одинаковых сценах/настройках DX11 и DX12. Инструменты — Tracy, Visual Studio Profiler, PIX/ETW по применимости. | Есть baseline, методика и конфигурация замеров, чтобы отделять регрессии DXR от старых ограничений X-Ray. |
-| **H1 — аудит многопоточности** | **После G3 и подтверждённых RT-отражений G5** исследовать реальный frame loop, main/render threads, A-Life/AI, физику, анимации, culling, очереди рендера, загрузку ресурсов, создание PSO, worker/job systems, mutex/lock contention, ожидания CPU↔GPU и распределение задач по ядрам. Сначала составить карту существующих потоков и зависимостей, затем снять профили тяжёлых игровых сцен. | Markdown-отчёт с картой потоков, горячими участками, величиной блокировок и перечнем приоритетных проблем **с измеренным вкладом в frametime**; никаких архитектурных переписываний на стадии аудита. |
-| **H2 — адресная оптимизация** | По результатам H1 выносить независимые задачи simulation/A-Life/AI/physics в workers, уменьшать блокировки и main-thread stalls, улучшать сквозной streaming и связку игры с рендером. Развивать, но не изобретать заново, F3.5/F6 parallel D3D12 recording; дальнейшее масштабирование только по измеренной выгоде. | Для каждой правки — изолированный diff, до/после CPU ms, GPU ms, frametime/1% low, отсутствие новых race/deadlock, validation errors и потери корректности игрового поведения. |
-| **H3 — масштабирование и регрессии** | Проверить несколько сцен (NPC/A-Life, тяжёлая геометрия, RT-тени/отражения), разные нагрузки и число доступных CPU-потоков; сравнить DX11/DX12, проверить стабильность длительных сессий. | Воспроизводимый regression suite и таблица выигрыша/потерь; откат изменений без пользы; DX11 fallback и корректность игровой логики сохранены. |
-
-**Правила H:**
-- H1 начинается **после рабочих RT-теней и RT-отражений**, а не после одного
-  DX12 Clear/Present. **Это не запрещает ранний F3.5 — архитектуру и
-  тестирование многопоточного DX12 до F4.** RTGI и прочие тяжёлые эффекты
-  можно планировать отдельно по итогам замеров.
-- Низкая загрузка GPU сама по себе не доказывает bottleneck главного потока:
-  сопоставлять CPU/GPU timeline, очереди, ожидания и профиль конкретной сцены.
-- Не заменять целиком scheduler, физику или AI, не вводить «многопоточность
-  везде» и не переключать DX11 на новый backend ради оптимизации.
-- Все изменения вносить поэтапно: **профиль → гипотеза → минимальная правка
-  → измерения → регрессия → решение оставить/откатить**.
-
-**Статус:** ⬜ **NOT STARTED**. H0 — запланирован как ранний baseline;
-H1–H3 — после указанных RT-рубежей. Реализованных оптимизаций этапа H пока нет.
-
-## Порядок выполнения и зависимости
-
-> Историческая общая схема ниже сохраняет стратегический порядок F/G. Актуальные оперативные зависимости F4.3–F4.5 и ближайший Windows baseline указаны в начале документа и в актуальной матрице F; ранние этапы не требуют повторной реализации.
-
-```text
-База CoP / DX11:
-    A ✅ DLSS 310.9.1, CoP runtime проверен
-    B1 ✅ NIS submodule активирован; clean CI ещё проверить
-         │
-         ├──▶ B2.0/D0: общий compute smoke-test
-         │       ├──▶ B2–B4: NIS SDK → DX11 интеграция → Lua UI
-         │       └──▶ D1–D2: Hi-Z / DDA → STOP/GO → D3–D5 SSGI
-         └──▶ C: DLSS quality / flags (независимо)
-
-Параллельная стратегическая ветка:
-    F0: аудит зависимостей DX11/DX12
-         ↓
-    F1: решение по границе backend и план миграции
-         ↓
-    F2: DX12 Clear/Present → F3: ресурсы/mesh/depth
-         ↓
-    F3.5: snapshot + frame scheduling + per-worker/per-frame allocators
-         └──▶ serial/parallel recording и 1/2/4/8-worker гейты
-         ↓
-    F4.0: первый реальный DX12 кадр уровня → текстурированный preview
-          ↓
-    F4: полный перенос игрового кадра; F4-PBR.0–3 — параллельный PBR-трек
-         ↓
-    F5: temporal/DLSS/FSR3 + согласованные G-buffer/motion data
-         ↓
-    F6: стабильность и измеренное расширение parallel path
-         ↓
-    G0: DXR tier → G1: BLAS/TLAS → G2: DispatchRays
-         ↓
-    G3: RT-тени (без гейта новых PBR-карт)
-         ↓
-    G4: динамика + F4-PBR.4: material lookup readiness
-         ↓
-    G5: RT-отражения (PBR PASS); RTGI позднее по отдельному ADR
-          ↓
-    H1: аудит многопоточности ВСЕГО X-Ray → H2: точечные оптимизации
-          ↓
-    H3: масштабирование/регрессии; G5 (опц.): diffuse GI/denoise — отдельно
-
-    H0: ранние baseline-замеры CPU/GPU до G3/G5 (параллельно F4–F6)
-
-E: отдельные согласованные исправления техдолга, без bulk-cleanup.
-```
-
-**Необязательные зависимости:** NIS и SSGI на DX11 **не являются
-блокерами** для F0–F4. F3.5 — обязательный **архитектурный** гейт перед массовым
-переносом F4, но не требование ускорения на 8 workers. Прототип DXR G0–G2 может развиваться на небольшом
-тестовом render path до завершения F5, но RT-функции в полноценном CoP
-проходят интеграцию и приёмку только после F4/F6.
+| **V-MATH-02A — transition P1 (TARGETED SOURCE PASS WITH NOTES, 29.11)** | Patch implements union of contributing states' static envelopes, central + bounded extension sampling, frozen actual legacy state→RainSF sigma blend; independently reconstructed 9/9 files, 50 hunks, numerical interval model checked | Author CTest 4/4, FXC 8/8, targeted RTX/Debug Layer; raw GPU evidence not supplied to Tech Lead for independent replay; GBV, full performance, standalone acceptance remain open |
+| **V-MATH-02B — numerical correctness (TARGETED SOURCE & CPU PASS WITH NOTES, 30.11)** | Shared bounded slab helper, positive tau and stable step weight, unchanged lighting source, active static and all transition paths. 64/64 patch hunks, 11/11 reconstructed blob prefixes; actual helper/test compiled and independently stress-tested with GCC | Author 23 finite readback summaries, exact matched RainSF hash, +8.15% cloud p50 in one short A/B. GPU raw binaries/build logs unavailable for independent replay; GBV/performance/full visual gates remain open; three-state epsilon RMS T increased, monitor convergence |
+| **V-MATH-03A — wind/time continuity (NEXT, standalone only)** | Replace instantaneous velocity×absolute time with continuous integrated horizontal displacement in double, one phase per authoritative frame shared by primary/shadow/weather and all transition states; explicit initialization, pause/hold/seek/quality semantics, precision/rebase contract | Test actual helper, variable speed/direction, zero wind, long sessions, exact/epsilon endpoints, periodic and nonperiodic SF behavior. No morphology changes, no second gameplay clock, no automatic port. Preserve archived R4-R1 and 02A/02B controls; solar/format/capability and remaining integration gates separate |
+| **R4-R2 narrow diagnostic correctness** | Cover **all** blocking diagnostic sinks (input P/C, CloudProfiler Collect, weather transitions, settings, frame timing file) under last-submission-fence/idle contract; fix separate `#endif` + `flushDeferred()` and bounded 16-event overflow; test real BeginFrame reuse + minimize/restore while both pipes blocked; enforce witness-disabled pipe-status and test-only stream fd/HANDLE transactional rollback | Codex R4-R1 **REQUEST CHANGES 4×P2/1×P3**; require source/fault evidence, developer/shipping runtime and independent Codex. Preserve GPU overlap, no WaitForGpu each frame; historic PNG & transition+GBV separately unresolved, 01C-C HOLD |
+| Fault proofs | Точные hooks, handle/CRT return values, witness activation и negative controls | Failed activation=FAIL, не считать timeout PASS |
+| 01C-C | Same-session GPU p50/p95/VRAM, rain/clear/cloud profiles, resolutions | Измеренная GPU цена и safe default |
+| V1/V2 | Visual acceptance текущего base, R03A перед спорными HCS1/HCS2 | Никаких непроверенных крупных морфологических изменений |
+| V-Q4 / **F4.2-SKY** | **P0 SKY-0/1 original R4 sky/environment first**, затем после math+ABI/depth/linear HDR readiness isolated opt-in cloud-only composite | Volumetric 3D HOLD; actual game-owned frame, indoor occlusion, Classic fallback, resize/reload, barriers/fences; full V-Q4 depends on V-WEATHER/performance acceptance |
+| V-L/V-S | Standalone lightning V-L0–L2 и V-S1/S2 после независимого V1+V2 PASS; V-S0 read-only actual gamedata inventory отдельно; V-L3/V-S3 game integration после необходимых V3–V5/F4/F5 paths | Не начинать runtime сейчас; оригинальная игровая логика, thunder timing и fallback сохраняются |
 
----
+#### V-MATH-02B — bounded slab and thin optics (2026-11-30; TARGETED SOURCE & CPU PASS WITH NOTES / GAME HOLD)
 
-## Что сознательно не делаем без отдельного решения
+- **Provenance:** owner-supplied report SHA256 `d0e1ba9d07e913ac58a58d2a16186b404a9475085c17484452c7c55d3425ba46`, patch `509ccb1d7414ebad4276019a54c6c39f967a23a8e37145672072a80f3c8d5f44`, GPU summary JSON `b1582a944cbadfbd72687a84f746ee487ff00974f22f0394984b217c1a957725`, contact sheet. Base published R4-R1 d1d13446 + exact 02A patch c8fa2de5... . Tech Lead reconstructed **64/64 02B hunks, 9 modified + 2 new paths**, 11/11 patch index blob prefixes matched (new test's final CRLF verified by direct git apply to raw attachment). This is reconstruction of changed paths, not independent verification of entire author's 139-file export or EXE. No source push.
+- **Source/CPU:** CloudRayMath.hlsli common relative-height bounded slab helper used by static/transition primary and sun rays, plus center sampling interval. Positive stepTau always advances extinction, small tau third-order polynomial weight, larger tau T difference, T=exp(-accumulated tau); existing source term retained for all positive weights, ambient-only omits unused shadow loop. One extinction in transition retained. Independently extracted and compiled actual shared helper + ray_math_test.cpp under Linux GCC C++17, 0 failures; reproduces 10000–30000/0–10000/0–1000 m and thin T=0.942329884/L=0.0216263365. Additional deterministic test: **200000** valid finite random bounded rays (107615 hits, no hit/miss mismatch, max interval endpoint error 0.002374 m vs FP64, cap≤30 km), **20000** heterogeneous optical paths up to 768 steps (cutoff 0.005, tau steps 1e-12..1, varying S 0..2): no negative/nonfinite weights/results, max T error 1.140e-7, L error 1.546e-6, sum weights+T error 9.523e-7. Not a proof for arbitrary invalid inputs or compiled FXC/GPU FMA. Existing 02A bounds/three-part sampling retained, new sample/path debug readbacks. No Windows build or GPU replay independently run.
+- **Author GPU summary consistency:** 23 readbacks report finite values, thin fixture 32885/64000 T<1 and 32625 positive RGB, complete OD T matches normal T per JSON; max tau 8.816719e-4, FP16 OD→T discrepancy max 4.884e-4. Static matched RainSF and exact transition endpoint same reported raw SHA, not archived historical baseline identity. GPU geometry uses FP16 intervals/distance tolerance; exact homogeneous 1000m shadow oracle is CPU only (reference GPU PSO unavailable). Two-state epsilon mix 0.99999702 T max 4.883e-4; three-state epsilon T max unchanged 1.465e-3, RMS increases ~4.00e-5→3.129e-4; plausible restored thin extinction but verify endpoint convergence and visual temporal QA across phases later. Contact sheet supports retained RainSF appearance; author BMP deltas 02A→02B max1 RGB8 (155/356 changed pixels), original raw BMP not supplied here. No independent raw readbacks/FXC/MSVC logs, actual build bytecode or CSV replay.
+- **Performance:** same author JSON, 37 samples each 320x200 64/4 phase .35, p50 cloud 0.591424→0.639648 ms (+8.1539%), p95 0.934976→0.65696 ms; one pair, no performance acceptance. Executed view/shadow samples per hit ray: static thin 64/26.60, two-state 73.69/52.06, three-state 84.10/41.86. Tail budget +24.13%/+42.63% over nominal, executed view +15.14%/+31.41%; not count of density evaluations across states, not FPS or 1080p extrapolation. Author direct MSVC Release x64 and FXC targeted compiles, 5 test EXE exit0, Debug Layer no runtime errors/warnings, previous Live ID3D12Device Refcount3 persists, GBV NOT RUN. Raw artifacts/standard CMake/MSBuild run not independently available. 01C-C NOT RUN.
+- **Next V-MATH-03A:** continuous wind phase, explicit frame advance and time discontinuities; read WindOffsetWorld/BuildCloudConstants/MakeCloudDensityState/transition builders and all static/state weather/noise/SF uses. Integrate velocity over elapsed authoritative time in double, never recompute phase as current velocity×total elapsed; preserve initial fixed-time/constant-wind reference semantics and exact endpoints; one immutable phase across all passes/states in a frame, no double advance in capture/readback, pause and hold semantics explicit. For large positions/long time, demonstrate coordinate precision contract; periodic fields may wrap only with correct scale/period, nonperiodic SF front cannot be arbitrarily wrapped. Keep original density and artistic presets, use actual helper tests and limited targeted visual/GPU evidence, report remaining rebase work if game contract unavailable. Separate solar horizon, FP16/capability, shared scene HDR/depth and game lifetime gates. R4-R2 standalone 4×P2/1×P3 open, historical PNG 4/16 NOT MET, transition+GBV full completion unresolved, V1/V2 NOT ACCEPTED, V-L/V-S1 NOT STARTED. **Volumetric 3D/V-Q4 HOLD**, original R4 sky/env cubemaps first (#15), no automatic production merge.
 
-| Идея | Причина |
-|---|---|
-| Полная замена DX11 в текущем R4 одним коммитом | Нет RHI; большой радиус регрессий, нечем откатиться |
-| Обязательный программный BVH для DX11 SSGI перед DXR | Это иной проект; DXR BLAS/TLAS строятся отдельно |
-| Автоматическое включение всех DLSS-флагов | Требуется соответствие motion vector / alpha / sharpening контрактам |
-| Безусловная замена FSR3 на NIS как DLSS fallback | Нужны сравнительные тесты качества и latency |
-| Полный RTX GI, path tracing и FG одновременно | Сначала RT shadows и GPU performance budget |
-| Тотальная миграция всех шейдеров на SM6 сразу | Не является обязательным первым шагом DX12 raster |
-| Перенос всей simulation/A-Life/job system в F3.5 | В F3.5 только рендер-границы и минимальный parallel prototype; оптимизация игрового движка остаётся H |
+#### V-MATH-02A — transition corrections (2026-11-29; TARGETED SOURCE PASS WITH NOTES / GAME HOLD)
 
-### Внешние технические ссылки для новых F/G (не результат локальной сборки)
+- **Inputs:** owner-supplied `V_MATH_02A_REPORT.md` SHA256 `7787f983e31f55324bfdcc7fe866b3af0e5c0bec7a83e4f528c422889b431134`, `V_MATH_02A.patch` SHA256 `c8fa2de55537dd0c765cd468f6c4c8c3071750e38504c49910c835f18aecc026`, before/after contact sheet. Tech Lead independently read exact published R4-R1 source at `d1d1344635b7ee234c7df78f534255aed98ead8c`, reconstructed all **50 hunks / 8 modified + 1 new file**, verified original and reconstructed Git blob SHA prefixes against patch index (preserved CRLF for CloudTypes.h); all 9 matched. Candidate source tree reconstructed from patch, not an independent check of author's complete 137-file export or executable. No code push.
+- **P1-A addressed for existing supported state envelopes:** `CloudTypes.h` separates conservative union of active states' static bounds from interpolated center grid; zero-weight states excluded, nested two/three-state weights handled without multiplying tiny float weights to choose bounds. Shared `CloudTransitionSampling.hlsl` marches center + left/right extensions, up to 3N samples per ray; partial cells carry actual length; both primary and shadow use helper. `CloudRayMarchTransitionDensity.hlsl` rejects outside each state's existing static envelope; not a new proof of arbitrary parameter support. Independent numeric model of interval allocation: 10,000 FP64 + 10,000 FP32 cases (ordered support/center intervals up to 30 km, 1–256 nominal steps), max total step-length error FP64 ~3.64e-12 m, FP32 ~0.001877 m, no tested midpoint outside support. Model check not GPU execution or full density/shadow oracle. Retain static shader and exact endpoint path. Remaining risks: sampling near central miss→hit, capped extension coarsening, combined primary/shadow cost, thin-density threshold and near-horizontal epsilon.
+- **P1-B addressed in inspected source:** `ResolveLegacyInterrupt` preserves actual interpolated legacy CloudParams as one state, uses two-state sigma blend toward SF (not a hypothetical original endpoint field mixture), static exact ends and legacy-only route retained. CB append at offset 1184, sizeof 1200, 256-aligned stride still 1280; offsets asserts and existing size-based allocator checked in source; author FXC listings not independently received.
+- **Author evidence (report only; no independent Windows/GPU replay):** CTest 4/4, FXC 8/8, direct MSVC Release x64 (CMake/MSBuild hung at Checking Build System); CPU fixture tau=3, T=0.049787 vs old T=0.223130. At RTX 5070 Laptop 320x200: OD positive pixels 20333→34125, incl 8401 previous ray misses; T/OD consistency max 7.42e-4. Paired Clear→Partly interrupt→RainSF sequence 18 frames: frame 13→14 mean RGB delta 19.972→1.511 LSB, author reports exact static RainSF BMP/raw OD/T same bytes, epsilon endpoint T max 4.88e-4. Attached contact sheet supports improved appearance, not full visual gate. Single matched timing pair, 37 positive samples each, actual 64/4: p50 0.514→0.589 ms (+14.6%), p95 0.929→0.792 ms; no general performance claim, 01C-C NOT RUN. Addressed normal transition PSO Debug Layer run author PASS (3 frames 160x100, 8/1 steps); live ID3D12Device refcount 3; GBV, full shadow GPU oracle, historical visual matrix and other shadow PSO runtime NOT RUN. EXE, raw runs/readbacks/CTest/FXC logs not attached to this review; do not promote author report to independently reproduced GPU PASS.
+- **Decision / next:** two P1 correction sources accepted for continued standalone development WITH NOTES, GPU/visual acceptance remains provisional. Next **V-MATH-02B** on pinned R4-R1+02A patch: primary/sun bounded near-horizontal slab intersections (strictly parallel handling, cap), thin positive sigma must contribute to extinction even if expensive lighting is skipped; specify radiance error bound/approximation, actual normal path regression, preserve no-double-extinction contract. Keep 02A union/sampling behavior, check exact/epsilon both RGB and T, use bounded workload, actual shader args and readbacks; quantify perf/visual changes, including intentional changes to corrected static kernel versus immutable original snapshot. Do not activate OD/Inner experimental defaults, redesign noise, or close wind/time/HDR/standalone safety by assertion. Final 01C-B HOLD, R4-R2 pending, historical PNG 4/16 NOT MET, transition+GBV clean completion unresolved, 01C-C NOT RUN, V1/V2 formal NOT ACCEPTED, V-L/V-S1 NOT STARTED, **Volumetric 3D / V-Q4 HOLD**. Original R4 sky/env cubemap parity first (#15); common immutable CEnvironment, scene depth/linear HDR/ABI and game-owned lifecycle separately required. No automatic merge.
 
-- [Microsoft: Direct3D 12 Programming Guide](https://learn.microsoft.com/en-us/windows/win32/direct3d12/directx-12-programming-guide)
-- [Microsoft: Changes from D3D11 to D3D12](https://learn.microsoft.com/en-us/windows/win32/direct3d12/important-changes-from-directx-11-to-directx-12)
-- [Microsoft: D3D12 raytracing feature query](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ns-d3d12-d3d12_feature_data_d3d12_options5)
-- [NVIDIA: Image Scaling integration](https://github.com/NVIDIAGameWorks/NVIDIAImageScaling)
+#### V-MATH-01 — mathematical audit (2026-11-29; AUDIT PASS WITH NOTES / IMPLEMENTATION REQUEST CHANGES)
 
----
+- **Pinned scope / provenance:** Codex report `V_MATH_01_AUDIT.md`, attachment SHA256 `45956447403186fec91cca1f2dd5828b9561d2cbf2fbc7d2a0bd5a1cdab5b6a2`, audits published [R4-R1 snapshot d1d13446](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/tree/d1d1344635b7ee234c7df78f534255aed98ead8c/experiments/volumetric-clouds/01c-b-r4-r1) and pinned native R5 230f5780. Codex reports local source 136/136 byte-exact to snapshot; V2.3h checkpoint a1c09801 and dirty tools/VolumetricCloudsTest are a separate line, not a newer verified R4-R2. External SKY worktree status/previous EXE FXC bytecode unverified. Report not independently Windows-built; no new GPU or game runs. Tech Lead verified report's embedded CPU oracle SHA256 `a9eb560c60926b7cbc68103098b3ebf710c860efaaee7dd97f3716a063d858b1`, ran on Linux Node 22.16.0 with a single compatibility replacement for missing Float16Array (65520→positive infinity independently checked via NumPy); **76 within tolerance + 18 expected DIFF**, 94 tests, exit0 on compatible copy. DIFF includes intentionally invalid controls, approximations and integration risks, not 18 confirmed engine bugs.
+- **Retain** the current density/noise art baseline (especially immutable Original V-SF Rain), Beer–Lambert step integration, normalized HG convention, one application of extinction in standard transition kernel. Active source PSOs F0/Transition/TransitionShadowOD/TransitionShadowInner; OD/Inner experimental, disabled historical reference/formula/probe PSOs not proof of current GPU behavior. CPU oracle is not compiled HLSL readback or full energy-budget proof.
+- **P1-A (confirmed source):** CloudTypes.h:1415–1427,1475–1487 interpolates bounds while CloudRayMarchTransition.hlsl:145–167,493+ mixes independent world-space extinction fields; primary and shadow clip use the same insufficient envelope (SunRaySegment:983+). Example analytic T 0.049787→0.223130 with 500 m lost support. For nonzero contributing weights compute conservative support union, including effective state-specific margins/SF cap, ensure consistent primary/shadow and distance caps; use bounded stable sampling or interval-aware allocation to avoid coarsening and epsilon endpoint jumps. Exact endpoint PSO and frozen baseline unchanged.
+- **P1-B (confirmed source):** WeatherTimeline.h:149+ LegacyInterrupted tests inner states only; Application.cpp:3759+ lerps current legacy params toward RainSF and LerpCloudParams (CloudTypes.h:852+) inherits discrete flags from A, then jumps to static RainSF at outerMix=1. Freeze the actual interpolated legacy params (not hypothetical mixture of original endpoints); evaluate two-state extinction blend toward RainSF for cross-model retarget; preserve legitimate legacy-only path, SF-involving three-state and exact endpoints. Test actual route plus raw GPU L/T, both directions and epsilon endpoints; C0 field continuity vs discretization/camera separately.
+- **P1-C (integration blocker):** verified pinned R5 NativeFrame uses R8G8B8A8_UNORM (GameDx12NativeFrame.cpp:18), D32 depth from R32_TYPELESS (188+), water copies color then reads sRGB SRV (GameDx12StaticScene.cpp:6100+). Scene shader saturates and sRGB-encodes (1906+). Do not paste standalone CloudComposite (its own procedural sky/atmosphere/exposure/tonemap/dither/sRGB). Shared linear HDR + actual viewport/post-aspect inverse VP, depth-to-world ray distance, opaque clip, depth-aware low-res reconstruction and one final display transform. Cloud compute outputs cloud-only RGB/T; composite L+T*B before water capture where appropriate, fog/transparency segments agreed. Full current C++ CB 1184 B / 1280 B aligned stride; historical 1024 B SKY ABI insufficient for complete transition. Require reflection/offsetof/format support and native fence-safe ownership, not second renderer. R5 is pinned inspected source, not certification of today's local GPU state.
+- **P2/P3 backlog:** bounded primary/sun near-horizontal intersection; integrate thin positive optical depth (fixture missed 5.77 percentage points of T) independently of expensive lighting threshold; continuous integrated wind phase with double/rebase for variable wind/long sessions; capability truth for inactive debug PSOs; standalone sun horizon mismatch; finite/FP16/typed UAV and no UNORM HDR fallback; Worley 27-cell and midpoint atmosphere are documented approximations pending visual justification, not reason to redo art. Performance risk from multi-state shadow density remains. **V-MATH-02A first: only two transition P1s**, actual helper tests + targeted small GPU validation; 02B scoped follow-ups after review. Do not copy standalone blocking diagnostic/fault harness; existing R4-R2 4×P2/1×P3 remain open, no standalone final PASS. Historical PNG 4/16 NOT MET, 188 channels/max1LSB; same-session R2/R4-R1 16/16; transition+GBV clean completion NOT ESTABLISHED. No waiver or new 01C-C/V2/V3 PASS.
+- **Execution:** owner priority original R4 sky+env parity (#15, 29.11); cloud math corrections parallel in isolated clean approved baseline; shared depth/HDR/ABI contract with ARCH-0/#50 and H0/#51, no competing owner or second weather clock. After accepted prerequisites, static cloud-only opt-in then corrected transitions, quality/fallback, targeted game QA; no production merge without owner/Tech Lead approval. V-L/V-S gates unchanged. No duplicated full historical regression during exploration; targeted tests then one affected final regression before acceptance.
 
-## Игровые данные — требование для повторения рантайм-тестов
+Наличие game-owned DX12 queue/Present из F4.1 ещё не доказывает доступность HDR sky/color/depth для облаков. В игровом режиме один device/queue/GR, а standalone стенд может иметь свой. `CEnvironment` определяет погоду, shipping пользователь — качество/режим, не debug seed.
 
-**Рантайм baseline уже проверен в установленной CoP** (см. этап A).
-При этом чистого клона репозитория недостаточно, чтобы повторить такой тест.
-Для CoP требуется соответствующая версия игровых ресурсов/распакованная
-`gamedata`, а не данные Shadow of Chernobyl. Оверлей форка:
-`Game/Resources_CoP_1.6.02/gamedata/`.
+> **Инженерная спецификация из истории проекта — Общий weather/surge API и источники игровых событий.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
 
-В исходном roadmap записан состав оверлея (числа не перепроверялись при
-правке этого файла):
+##### V-PLAN-C — единый контракт X-Ray погоды, молний и выброса
 
-```text
-anims/ 6; levels/ 3; configs/ ~21; scripts/ 9;
-shaders/ 552; textures/ 50 (~72,5 MB)
-```
+1. **Игра управляет временем и событиями.** CEnvironment::WeatherCycles / CurrentEnv дают уже интерполированные sun/sky/clouds/wind/fog/rain; WeatherFXs — временные погодные FX, **не автоматический выброс**; surge_manager.script и проверенная геймдата задают game-authoritative surge start/phase/end, не C++ CALifeSurgeManager. Никакой визуальный DX12 компонент не управляет дождём, игровой угрозой, укрытиями, Lua triggers, звуком/повреждением или погодным таймером.
+2. **Один неизменяемый frame snapshot.** Camera + CurrentEnv/time/weather IDs + validated thunder/surge event + quality generation из **одного game frame**; параметры отправляются основному DX12 через game-owned device/queue/frame/fences, CPU при необходимости использует текущий gr::jobs::JobSystem. Raymarch/density/shadow/illumination — GPU compute; без второго GPU runtime/job system и независимого cloud weather clock.
+3. **Два отображения одного состояния.** Classic 2D — **default** (в DX12 ещё НЕ реализован), Volumetric 3D — опция. В игровом Release пользователь выбирает только *графический режим/качество*, а не weather presets, weather seed, duration или dev debug controls; при off/fallback не сбрасываются погода, ветер и время. DX11/R4 без изменений.
+4. **Один импульс грозы / Surge.** До V-L приёмки сохранять legacy thunder; после подключения V-L объёмные вспышки визуально синхронизировать с оригинальным thunderbolt/weather event, **не складывать два независимых lightning light impulse/звука**. Для доступности — проверяемые ограничения интенсивности и частоты вспышек, stable seed; в игре вспышки не инициируют геймплейные события.
+5. **World lighting только по готовности.** Standalone V-L1/V-L2 и V-S1/V-S2 — визуальные эффекты облачного объёма, **не доказательство scene HDR/fog/depth/terrain lighting**. Зависимые V-L3/V-S3 подключаются лишь после корректной game-owned HDR/depth/lighting и соответствующих quality/fallback gates.
 
-В GitHub реально присутствует путь `gamedata/scripts/` (нижний регистр).
-Остальные точные имена каталогов проверять по дереву перед автоматизацией.
+> **Инженерная спецификация из истории проекта — Единый DX12 владелец кадра и GR для cloud pass.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
 
-В репозитории отсутствует часть оригинальных данных CoP: конфигурации,
-геометрия уровней, звуки, значительная часть текстур и скриптов.
-**Для CI:** разделить smoke-test сборки без игровых данных и графический
-runtime-test на доступной, легально установленной CoP с проверяемым набором
-сцен. Не публиковать оригинальные игровые ресурсы вместе с артефактами CI.
+##### V-Q3/V-Q4 — единый game-owned DX12 runtime и существующий GR JobSystem (архитектурное решение 2026-11-11; CONTRACT / NOT IMPLEMENTED)
 
----
+**Обязательное правило для будущей игровой интеграции Volumetric Clouds:** игровой cloud pass **не создаёт второй независимый GPU runtime**. Он использует предоставленные основным игровым DX12 renderer **ID3D12Device**, command queue/command lists, frame slots, descriptors, constant-buffer/upload resources, resource-state/barrier policy, GPU fences и общий порядок resize/reload/shutdown. Владение, публикация команд, GPU completion и retirement ресурсов определяются единым игровым frame lifecycle. **GameDx12Bridge** с отдельным device/queue остаётся только diagnostic/test infrastructure и не удовлетворяет этому контракту.
 
-## Примечание к редакции 2026-10-14
+**CPU preparation / GPU execution:** обновление погоды (**CEnvironment**/timeline), камера, солнце, ветер, cloud time, seed, transition state и graphics quality формируют согласованный immutable per-frame cloud snapshot из **той же версии игрового кадра**, что и геометрия/небо. CPU подготавливает константы и Dispatch/composite commands, **но не рассчитывает изображение облаков на CPU**: ray marching, density, lighting и self-shadowing выполняются GPU compute shaders. Нельзя допускать независимый cloud frame clock, stale camera/weather snapshots или сброс weather state при Clouds Off/On/quality switch.
 
-Эта редакция основана на **прикреплённом исходном `08-roadmap.md`** и
-исследовании документов `cop-rtx/docs`. Подтверждённые владельцем результаты
-A/B1 не переоценивались; добавлены **планируемые**, а не выполненные
-F (DX12) и G (DXR). Принципиальные правки: NIS-входы SDK/compute-gate,
-корректный путь Lua-UI, разделение SSGI и DXR, реалистичные проверки
-resize/fallback, а также исправление устаревшего вывода «DX12 не делать».
+**Единый планировщик CPU:** **не создавать второй JobSystem/thread pool для cloud integration**, дублирующий существующий **gr::jobs::JobSystem**. Если CPU cloud preparation действительно требует распараллеливания, она использует существующий GR scheduler и его жизненный цикл/синхронизацию; при малой стоимости достаточно owner-thread подготовки. Cloud GPU compute не следует ошибочно оформлять как CPU render-preparation job. Командная запись работниками возможна только при соблюдении DX12 allocator/list ownership и общего frame snapshot.
 
----
+**GPU queue policy:** начальный V-Q4 preview выполнять через game-owned Direct Queue с явными resource-state transitions и корректной синхронизацией. Возможная отдельная async Compute Queue рассматривается **только** как ресурс, принадлежащий общему игровому renderer, после отдельного profiling/overlap/correctness gate; она не даёт разрешения на независимый cloud device/queue или отдельный GPU lifetime.
 
-## Этап I — World Partition и асинхронный World Streaming (план; не реализован)
+**Acceptance / boundary:** перед V-Q4 проверить source-level dependency injection без cloud-owned device/queue/JobSystem, одинаковую camera/weather/frame generation, fence-safe retirement/resize/reload, GPU Debug Layer/GBV/InfoQueue, переходы Clouds On/Off и неизменность DX11/R4. Standalone harness вправе владеть собственным device/queue для самостоятельных тестов — **это не game integration PASS**. Пункт является утверждённым **архитектурным контрактом**, не реализованной возможностью: V-Q4 **BLOCKED**, V2/V3 **NOT ACCEPTED**; текущий **V-WEATHER-01C-B** остаётся самостоятельным standalone checkpoint без расширения его scope.
 
-**Цель:** по мере движения игрока подгружать и освобождать GPU/CPU-ресурсы секций мира без остановки кадра, сохраняя совместимость с классическими переходами между уровнями. **Это не тождественно frustum culling:** объект может не рисоваться, но оставаться резидентным; игровой AI/A-Life не должен автоматически выгружаться вместе с его рендер-представлением.
+> **Инженерная спецификация из истории проекта — Погодные режимы, переходы и параметры; старые reviews ниже не размножаются.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
 
-| Подэтап | Работа | Гейт / проверяемый результат |
-|---|---|---|
-| **I0 — аудит и метрики** | Исследовать существующие OGSR level geometry, details/trees, visual/LOD formats, spatial DB, lifetime и владение ресурсами, загрузчик уровней, Game/A-Life. Снять RAM/VRAM/frametime и причины блокировок в нескольких сценах; установить интерфейс секций без допущения о текущем формате данных. | Документ: что уже делится на части, что загружается монолитно, где безопасна выгрузка, матрица рисков. Никакого рефакторинга в I0. |
-| **I1 — пространственные секции** | Прототип manifest/index с AABB/иерархическими ячейками и ссылками на ресурсы; поддержать неравномерное деление для леса, зданий, подземелий; reference counting общих ресурсов. | Дебаг-оверлей границ и список ресурсов секции; повторяемые тесты загрузки/выгрузки небольшого тестового участка. |
-| **I2 — async IO / upload / eviction** | Рабочие очереди чтения/декомпрессии, CPU staging, D3D12 upload queues/fences, budgets, residency, безопасный deferred destruction после GPU fences; приоритет ближайших/ожидаемых секций, контроль thrashing. | Нет заметных main-thread IO stalls, use-after-free, GPU validation errors; RAM/VRAM и worst-frame измерены до/после. |
-| **I3 — predictive streaming** | Приоритет от 3D camera position, frustum, скорости/направления и предполагаемого маршрута; hysteresis, предзагрузка на поворотах/при подъёме и запасные LOD при cache misses. | Тестовые маршруты с резкими поворотами и подъёмами, статистика late loads и видимых pop-in; отсутствие жёстко фиксированного радиуса в качестве единственного критерия. |
-| **I4 — compatibility / stress** | Сохранение старого режима загрузки уровней, дебаг-инструменты, memory pressure, частые перемещения, alt-tab/resize, cold/warm cache, DX11 fallback. | Откат одной настройкой/сборкой; длительная сессия без утечек и повреждений ресурса, критерии измеряются на фиксированных маршрутах. |
-
-**Зависимости:** I0 можно исследовать параллельно F3–F4; GPU-resident streaming внедрять после F4 и базовой синхронизации F6 (с использованием правил ownership/snapshot из F3.5). Не делать streaming обязательным блокером G0–G3. Не обещать абсолютного отсутствия stalls до замеров и настройки бюджета.
-
-## Этап J — Height-Aware Visibility, LOD, растительность и тени (план; не реализован)
-
-**Цель:** устранить заметное «появление в пяти метрах» травы, деревьев и теней без безусловного увеличения дальности рисования. J использует менеджер секций I, но **видимость, уровень детализации, резидентность и тенеобразование остаются разными решениями**.
-
-| Подэтап | Работа | Гейт / проверяемый результат |
-|---|---|---|
-| **J0 — инвентаризация** | Проверить реальные форматы и механизмы progressive/static LOD, деревьев, detail objects, foliage shaders, CSM/sun, существующие shadow LOD и impostors непосредственно по исходникам и ассетам текущей ветки. | Матрица «существует / нуждается в конвертере / отсутствует»; никаких предположений, что все модели уже имеют пригодный LOD. |
-| **J1 — система высот** | Определить единый vertical datum: условное **0 м относительно согласованного уровня моря** как метаданные мира; per-level vertical offset из локального X-Ray Y (ось проверить в коде), без перемещения старой геометрии. Хранить altitude камеры, AGL (над поверхностью), 3D camera pose, FOV, скорость. Геодезическую привязку к реальному уровню моря делать только при наличии достоверных исходных данных и datum. | Два тестовых уровня с разными локальными нулями дают непрерывную высоту, корректны на крыше/холме/в подвале; старые уровни не ломаются при отсутствии метаданных. |
-| **J2 — visibility и screen-space LOD** | Выбирать LOD по projected screen-space error/размеру, применить hysteresis, dither/cross-fade и стабильные temporal переходы; окклюзию и дальний силуэт считать отдельно; поддержать HLOD/impostors для горизонта, terrain tiles для дальнего рельефа. | Одинаковые маршруты у земли и на высокой точке: дальние силуэты сохраняются, в движении нет заметного popping/мерцания, LOD переключается стабильно. |
-| **J3 — vegetation streaming** | Секции деревьев/detail grass, плотность и анимация по бюджетам, density LOD и HLOD леса, предзагрузка растительности до входа в кадр; proxy fallback при запоздавшем детальном ассете. | Нет очевидной растительности, появляющейся непосредственно перед игроком; измерены density, pop events, GPU ms, RAM/VRAM на лесной сцене. |
-| **J4 — shadow coverage** | Согласовать растительный LOD и caster LOD с cascaded shadow maps; **shadow casters включать также вне frustum камеры**, если они отбрасывают тени в видимую область. Стабилизация cascades, blend/hysteresis, distance shadow representations / контактные тени — по измерениям. | На солнце и при ходьбе по лесу нет резкого включения теней у ног; проверены motion/camera height, GPU ms и shimmering. |
-| **J5 — DXR integration** | Streaming-aware BLAS/TLAS, выбор RT proxies для растительности, alpha-tested foliage, ограничение RT-caster region по влиянию света и памяти, async rebuild/refit по валидным гейтам G. | Отсутствуют missing RT shadows/invalid TLAS при границах секций, корректный raster fallback, DXR cost измерен. |
-
-**Принцип:** высота над морем — **общая координатная ссылка**, а не магическая формула дальности; обзор определяется геометрией/окклюзией, AGL и проектируемым размером объектов. Для distant shadows не просто расширять CSM без бюджета: допустимы HLOD/proxy, impostors, baked/distant occlusion по качеству.
-
-**Зависимости:** J0–J1 проектировать после I0, части J2/J4 можно прототипировать после F4 и до полного streaming; J3 требует I1–I3; J5 — после G1–G4 + I2. DX11-сохранность обязательна.
-
-## Этап K — Seamless World / экосистема бесшовных модов (долгосрочно, не реализовано)
-
-**Цель:** после внедрения I/J предоставить техническую возможность создавать бесшовные объединённые регионы без экранов загрузки. Это **не отдельный режим рендерера или движка** и не обязательное автоматическое объединение старых уровней. Существующие level transitions и моды продолжают работать; новые проекты смогут использовать streaming для перехода между регионами без загрузочного экрана.
-
-| Подэтап | Работа | Гейт / проверяемый результат |
-|---|---|---|
-| **K0 — world composition contract** | Global transform/coordinates (при больших размерах camera-relative GPU positions / precision strategy), per-level offsets, границы, порталы и региональные метаданные, отдельная система абсолютной высоты J1. | Технический формат сцепления двух тестовых уровней и правила миграции/версий, без копирования игровых ассетов в репозиторий. |
-| **K1 — render-only crossing** | Бесшовный рендер двух тестовых регионов на I/J, не обещая seamless AI; текстуры, геометрия, небосвод и освещение непрерывны. | Проход через границу без загрузочного экрана и заметного скачка геометрии/экспозиции, фиксированные frametime/VRAM. |
-| **K2 — gameplay persistence** | Сериализация/переход владения игровыми сущностями, A-Life offline/online, межрегиональные navmesh/AI paths, физика, звуки, задания, сохранение/загрузка, спавн. | NPC/объекты/квесты не дублируются и не пропадают, долговременный переход туда-обратно и save/load воспроизводимы. |
-| **K3 — modding tools и compatibility** | Утилита сборки world manifest, валидатор границ/высоты/LOD, диагностические overlay, версия формата; единая архитектура world streaming для обычных и бесшовных локаций без отдельного переключателя «Classic / Seamless». | Малый пример бесшовного мода и документация для моддеров; существующие переходы CoP и старые моды не регрессируют. |
-
-**Не включено автоматически:** объединение всех канонических уровней CoP, seamless A-Life, единая глобальная навигация или сохранность существующих модов при включённом новом режиме. Каждое направление требует самостоятельного теста. Зависит от I и J; K2 не блокирует K1.
-
-## Этап L — Переносимый DX12/DXR модуль и возможное сотрудничество с IX-Ray Platform (предложение, не согласовано)
-
-**Цель:** сделать результат полезным вне OGSR. **IX-Ray Platform — потенциальный партнёр, не заявленный участник проекта и не получатель согласованного кода**. Никаких утверждений о сотрудничестве до контакта и согласия команды.
-
-| Подэтап | Работа | Гейт / проверяемый результат |
-|---|---|---|
-| **L0 — legal / technical feasibility** | Сравнить лицензии, provenance кода/шейдеров, сторонние SDK, актуальные renderer interfaces OGSR и IX-Ray, форматы ассетов, toolchains и API; определить допустимые условия перераспределения. | Compatibility matrix и архитектурное ADR; без предположения, что весь OGSR backend можно просто скопировать. |
-| **L1 — backend boundaries** | Минимизировать зависимости D3D12 device/queues/descriptors/PSO/resources/RT path от OGSR game layer, API-specific adapters и ownership; не переписывать уже работающий рендер без доказанной причины. | Изолируемые компоненты, минимальный integration harness, документированная зависимость на игровые типы. |
-| **L2 — reproducible technical preview** | После F4/F6 и достаточной зрелости G3 собрать пример, test scenes без лицензируемых игровых данных, CI build-only + отдельные GPU runtime измерения, feature matrix, известные ограничения и DX11 fallback. | Повторяемый preview с проверяемыми RT shadow результатами и реальными GPU timings; DXR не заявлять готовым раньше G. |
-| **L3 — outreach / optional integration** | Подготовить техническое предложение IX-Ray Team с краткими ограничениями, ссылкой на репозиторий, bench evidence и возможным небольшим экспериментальным портом, **только после самостоятельного решения о публикации**. | Заинтересованность/обратная связь команды; дальнейшие действия зависят от их решения. |
-
-**Общая стратегия:** OGSR-Engine-rtx сохраняется самостоятельным экспериментальным форком. Не менять лицензии, авторство и attribution без юридической проверки; не заявлять совместимость с IX-Ray до прототипа.
-
-### Межэтапные приоритеты и ограничения I–L
-
-1. **Ближайший исторически записанный шаг:** F3 — минимальная DX12 геометрия. **После достижения тестовых F3.x — F3.5 до массового F4**; I–L не сдвигают графический путь F/G. Актуальность F3-статуса проверять по коммитам и GPU-логам, а не по этой записи.
-2. **До окончания F4:** допустим только исследовательский I0/J0/L0; не смешивать массовое переписывание загрузчика/игрового мира с DX12 bring-up.
-3. **После игрового кадра F4/F6:** секционный streaming I, затем Height-Aware LOD/vegetation/shadows J, поэтапно и с контролем DX11.
-4. **DXR G и streaming I/J могут развиваться параллельно:** RT streamer J5 интегрировать только когда базовые BLAS/TLAS и foliage path валидны; полное K не является предпосылкой аппаратных RT-теней.
-5. **K (seamless) — долгосрочная возможность, возникающая на базе I/J**, а не отдельный режим или обязательный deliverable первой DX12/DXR версии. Классические переходы остаются поддерживаемыми как контентная механика; L — необязательный путь сотрудничества после проверки лицензий/переносимости.
-6. **Контроль качества:** fixed routes — Кордон/лес, Припять/улица и крыша, холм/горизонт, помещение/подвал, переход через границу двух тестовых регионов; capture screenshots/video, sudden pop-in counters, frame-time percentiles, GPU/CPU times, VRAM/RAM peak и resource residency. Численные целевые пороги назначать только после baseline.
-7. **Никаких ложных PASS:** каждый milestone требует соответствующий commit, воспроизводимые логи/тесты и указание реальных ограничений. Streaming, RT или seamless не считать реализованными из факта DX12 bootstrap.
-
-**Статус I–L на 2026-10-15:** ⬜ **PLANNED / NOT STARTED**. Вся эта секция — roadmap proposal, не реализованная функциональность.
-
----
-
-## Этап V — Volumetric Clouds (самостоятельный параллельный DX12-трек; план)
-
-**Решение 2026-10-22:** выделить процедурные объёмные облака из дорожной
-карты F в независимое направление **V** (Volumetric Clouds). Работу над V0–V2
-можно вести **параллельно F4.0** в отдельном чате/рабочей ветке с общими
-техническими стандартами DX12. **Ни F4.0 PASS, ни F4/F5/G не зависят от V**;
-готовность standalone-прототипа не означает его интеграции в игру.
-
-**Визуальный ориентир V (решение 2026-10-22):** облачная система
-*Red Dead Redemption 2* — основной **референс по визуальному качеству**
-(масштаб, трёхмерная морфология, внутреннее освещение, самозатенение,
-погодные переходы, стабильная картинка), но **художественная идентичность
-S.T.A.L.K.E.R. сохраняется** (холодное пасмурное небо, тёмные дождевые фронты,
-атмосфера Зоны). Это цель для V1–V5, **не готовая реализация, не копирование
-закрытых технологий Rockstar и не новый гейт V0**. Критерии качества,
-погодные сценарии и ограничения описаны в
-[Volumetric Clouds — Visual Target](dx12-v-cloud-visual-target.md).
-
-**Научная морфология и переходы (решение 2026-10-23):** долгосрочно
-поддержать **10 основных родов облаков WMO**, в том числе **тонкие
-перистые/волокнистые формы**, а также логические high/middle/low и
-вертикально развитые облачные слои, совместное существование нескольких
-форм, независимую адвекцию ветром на высотах и постепенное образование,
-распад и смену пространственных погодных фронтов. **Не принуждать все
-облака выглядеть как Cumulus; не считать отдельный похожий фрактальный
-узор автоматически физически достоверным Cirrus.** Визуальные переходы
-опираются на `CEnvironment`, но не пытаются заменить игровую систему
-погоды физической CFD-симуляцией. Архитектура и требования к тестированию:
-[Scientific Cloud Taxonomy & Transitions](dx12-v-scientific-cloud-taxonomy-and-transitions.md).
-
-**Исторический гейт/приоритет на 2026-10-23:** после V2.1 технического
-checkpoint **визуальная морфология ещё не была принята**; задача DeepSeek
-тогда — **V2.2** (высотная геометрия, крупные объёмы, erosion, seam и
-performance), не полная реализация 10 родов. На 2026-11-01 это уже не
-текущая задача: см. ниже независимый аудит V2.3h-A03b-R02 и план R03A.
-Multi-layer расширение — **отдельный последующий этап после V2 PASS и
-архитектурного review**. Вводить новые слои только с учётом стоимости GPU
-и возможности дешёвых альтернатив ray marching.
-
-
-**Требование совместимости и выбора:** DX12 поддерживает два альтернативных
-варианта облаков в пользовательских настройках графики:
-
-- **Classic 2D — по умолчанию:** сохранить оригинальные облачные текстуры,
-  погодную семантику, внешний вид и анимацию X-Ray. Реализацию классического
-  пути потребуется адаптировать для DX12; наличие работающего DX11-пути само по
-  себе не доказывает готовность DX12-варианта.
-- **Volumetric 3D — опционально:** процедурный 3D noise, ray marching,
-  освещение облачного объёма и последующие оптимизации.
-- В один момент активен **один** облачный путь; режим выбирается через
-  настройку графики и сохраняется в пользовательском конфиге. Предусмотреть
-  безопасный возврат к Classic 2D при недоступности/ошибке Volumetric 3D,
-  корректные resource lifetime/barriers и сброс temporal history при смене
-  режима. DX11/R4 **не изменять**.
-
-**Архитектурная граница:** отдельный модуль внутри DX12 renderer/standalone
-harness с общим интерфейсом cloud pass. Зависимости вводить через параметры
-камеры, солнца, ветра, погоды, цели HDR и глубины (последние два входа нужны
-только на соответствующем интеграционном этапе). Не подключать модуль к
-игровому frame loop на ранних V0–V2; не копировать игровой renderer внутрь
-облачного модуля. Реализация ray marching — compute shaders D3D12, **без
-обязательной зависимости от DXR**.
-
-| Подэтап | Работа | Гейт / проверяемый результат | Зависимости |
-|---|---|---|---|
-| **V0 — module bootstrap и noise** | Изолированный DX12 cloud harness; compute PSO, SRV/UAV, 3D Perlin-Worley/base noise, detail noise и debug-визуализация. | Воспроизводимая генерация/чтение 3D-поля, работающая отладочная визуализация; Debug Layer без ошибок; DX11 baseline неизменен. | DX12 device/queue и минимальные compute primitives; **параллельно F4.0**. |
-| **V1 — ray marching** | Облачный высотный слой, density sampling, светопропускание, освещение солнцем, движение от тестового ветра, корректное ограничение шагов. | Видимые объёмные облака в standalone DX12; управляемые параметры, captures и GPU pass timing; нет обязательных игровых зависимостей. | V0; **параллельно F4.0**. |
-| **V2 — standalone quality gate** | Карта покрытия/погоды с mock-данными, базовый self-shadowing, debug modes, тесты крайних параметров, оптимизация шагов и профилирование. | Зафиксированы A/B captures, GPU ms/VRAM на доступных GPU и известные ограничения; автономный cloud renderer не меняет F4 runtime. | V1; **параллельно F4.0**. |
-| **V3 — DX12 sky integration** | Подключить облачный выход к игровым camera/depth/HDR/sky-проходам, согласовать цветовое пространство и порядок композиции; тест на реальной локации. | Облака отображаются внутри игрового DX12 кадра без нарушения depth, exposure, horizon и DX11 fallback. | Нужны соответствующие проходы **полного F4**, не часть F4.0 PASS. |
-| **V4 — Classic/Volumetric switch** | Адаптировать оригинальные 2D-облака в DX12, реализовать cloud mode в настройках графики и конфиге; два взаимоисключающих render paths, safe fallback. | Classic 2D визуально сверены с DX11; выбор сохраняется и не нарушает reload/resize; отсутствие 3D не ломает игру. | V3 и legacy DX12 sky path в F4. |
-| **V5 — temporal, weather и shadows** | Temporal reprojection/history reset, upscale и spatial filtering, интеграция с `CEnvironment` (ветер, солнце, осадки/циклы), опциональная карта теней облаков и performance tuning. | Стабильное изображение в движении, day/night/weather transition без критичных артефактов, A/B Classic/Volumetric, документированные GPU ms, VRAM и ограничения. | V4; соответствующие temporal/lighting возможности **F4/F5**. |
-
-### V-Q — ближайший приоритет: стабильное качество и интеграция существующих облаков (решение 2026-11-07)
-
-**Решение / приоритет:** прекратить серию новых визуально-морфологических
-экспериментов ради самих экспериментов. Довести уже существующий **DX12
-volumetric cloud pass** до **стабильного, производительного и визуально
-приемлемого** состояния, сохранив художественную идентичность Зоны.
-Новые архитектуры/поля плотности, FOMS, parameter sweeps и очередные
-V-Visual-итерации **не запускать по инерции**; возвращаться к ним лишь
-при конкретном подтверждённом блокере после отдельного решения.
-Не требовать идеальной симуляции всех типов облаков для первых игровых кадров.
-
-**Закреплённая художественная база и доказанные границы:**
-
-- **Original V-SF Rain** — основной неизменяемый художественный кандидат
-  **локальных плотных дождевых облаков**: Gate A `PROMISING`,
-  Gate B (8°/18°/30°) `VISUAL PASS WITH NOTES`. Нравящуюся мягкую форму,
-  боковую глубину и локальный просвет сохранить; небольшая плоскость
-  основания — известный визуальный компромисс на текущем этапе.
-- **V-SF Rain Gate C** (локальная вариация нижнего fade/baseY) —
-  `NO IMPROVEMENT`; патч не переносить в основной вариант.
-  **V-03** остаётся независимым визуальным/техническим контролем.
-- **Storm/Cumulonimbus** не считать решённым: V-Visual-04–07 и
-  V-SF-GPU-01 как грозовой фронт не приняты; не возвращать V-04 с
-  угловатыми формами в качестве художественного default.
-- **V2/V3 = NOT ACCEPTED**. V-Q1 / Gate D: `VISUAL PASS — NO HIGH-RESOLUTION DEGRADATION` (1600×900); V-Q2 / Gate E: `REPORT COMPLETE WITH NOTES` (standalone GPU, unequal cloud coverage/clocks, **не equal-cloud claim**). V-Q3: standalone extraction `PASS WITH NOTES`, game-side integration `BLOCKED` до наличия game-owned DX12 camera/HDR/depth/descriptor/frame. Игровой cloud runtime `NOT INTEGRATED`.
-
-**Ближайший порядок без повторного морфологического исследования:**
-
-1. **V-Q1 — закрепить baseline:** original V-SF Rain, исходники, команды,
-   seed/камеры, PNG, shader hashes, 800×450 и 1600×900 A/B;
-   проверить сохранение внешнего вида на высоком разрешении.
-2. **V-Q2 — измерить стоимость:** same-session GPU timestamp timings,
-   median/p95, частоты/мощность/температуру и долю покрытия кадра;
-   отдельно сравнить фиксированные 128 шагов и сопоставимую физическую
-   длину шага при разных bounds V-SF/V-03. Не выдавать разницу покрытия
-   облаками за ускорение равного объёма работы.
-3. **V-Q3 — подготовить перенос существующего cloud pass:** контракт
-   camera/sun/weather/wind, HDR sky color, scene depth, cloud output
-   (scattered RGB + transmittance, не обычная alpha opacity),
-   compositing, SRV/UAV barriers, resource lifetime и resize/reload.
-   Не переписывать шейдер и не переносить отложенные экспериментальные
-   патчи без обоснования.
-4. **V-Q4 — ранний in-game proof:** **после появления пригодного стабильного
-   игрового DX12 color/depth/камеры в F4.0** подключить original
-   V-SF Rain и получить реальные игровые кадры; сначала узкий opt-in
-   preview, затем тесты камеры, горизонта, экспозиции, GPU time,
-   level reload и DX11/R4 fallback. Это **не** production V3/V2 PASS;
-   полноценная V3-интеграция по таблице выше остаётся отдельным гейтом.
-
-**Синхронизация с F4.0:** подготовку V-Q1–V-Q3 выполнять параллельно
-развитию игрового DX12. Ориентир «базовый DX12 за ~две недели» является
-планом команды, **не гарантией и не доказательством готовности**.
-Не задерживать ранний игровой cloud proof до полного DXR/PBR,
-но и не подключать облака до корректных camera/target/depth/barriers.
-Не менять DX11/R4 и production без отдельной приёмки/разрешения;
-любые Git-изменения — отдельным согласованным scope.
-
-
-### V-WEATHER — погодные режимы, переходы и настройки облаков (решение 2026-11-08)
+#### V-WEATHER — погодные режимы, переходы и настройки облаков (решение 2026-11-08)
 
 **Актуальная задача параллельного облачного трека:** развивать уже работающую standalone DX12 cloud system, не дожидаясь полного F4.0, и затем перенести её в игровой DX12. Новых V-Visual/FOMS/Storm-morphology экспериментов без доказанного блокера не проводить. **Original V-SF Rain — неизменяемый контроль**; Gate C не применять, V-03 оставить контрольным вариантом.
 
@@ -2127,8 +661,44 @@ V-Visual-итерации **не запускать по инерции**; во�
 | **V-WEATHER-01B / B2B-P0/P1** — стоимость GPU | P0 **ATTRIBUTION PASS WITH NOTES** (тройная оценка density в shadow loop — основной hotspot); P1 **EXPERIMENTAL PASS WITH NOTES**: conservative `shadow OD early-out 1%` уменьшает стоимость примерно на 14–20% в проверенных случаях при ≤1 LSB визуальных различий. | **OD 1% opt-in developer candidate, не default.** OD 5% и inner-only shadows **NOT ACCEPTED**; standalone 1600×900 и three-state всё ещё дороги, raw telemetry/process outlier; **GPU PERFORMANCE NOT ACCEPTED**. |
 | **V-WEATHER-01C-A** — конфиг/профили | **CONTRACT PASS WITH NOTES**: schema v1 (`schema_version`, `clouds_enabled`, `cloud_render_mode`, `cloud_quality`), persistence, on/off, Performance 64/2 half, Balanced 96/4 half, Quality 128/6 half, Reference 128/6 full. | Classic 2D DX12 path ещё отсутствует; корректный fallback обязателен. |
 | **V-WEATHER-01C-A-R1** — строгая developer/shipping изоляция | **SHIPPING-CONTRACT PROXY PASS WITH NOTES**: закрыты legacy `--seed`, `--size`, `--format`, device/slices overrides, noise hotkeys; 102/102 CLI/config tests и 16/16 static PNG regression по evidence. | **НЕ GAME SHIPPING PASS:** game `CEnvironment` adapter, console/UI, config parser и shipping executable ещё не проверены в OGSR. |
-| **V-WEATHER-01C-B** — runtime graphics settings | **NEXT / NOT RUN**: безопасное переключение quality/profile и Clouds On/Off на живом DX12 standalone, удержание weather state/time/seed/wind, GPU fences, resize/reload, сохранение конфига. | Следующий непосредственный cloud checkpoint, не начинать интеграцию в production автоматически. |
+| **V-WEATHER-01C-B** — runtime graphics settings | **R4-R1 independent Codex REQUEST CHANGES (2026-11-21): 4×P2 + 1×P3; Tech Lead SOURCE CONFIRMED, FINAL HOLD.** R4-R1 ZIP `8c066d84…11635b` manifest+patch exact; 58/58 author fault records consistent; previous R4's terminal and last-fence improvements preserved. | **R4-R2 REQUIRED (narrow):** bypass of safe GPU diagnostic gate via CloudProfiler/P,C/transition/settings/timing sinks; swallowed loop flush `Application.cpp:2733`; blocked-pipe test restores streams before actual minimize/restore; parser witness-disabled case omits pipe-status, stream ownership/rollback P3. Historical PNG **4/16 NOT MET**, transition+GBV **NOT RUN** despite author frame completion; independent review and Tech Lead acceptance needed. **01C-C NOT RUN, V-Q4 BLOCKED.** |
 | **V-WEATHER-01C-C / final standalone qualification** | **NOT RUN**: повторяемая проверка GPU p50/p95, clocks/thermal/coverage, GPU/VRAM lifetime, настройка безопасного quality default, regression и документация экспорта. | Без общего production/performance PASS и без ложной гарантии 60 FPS. |
+
+
+
+> **Инженерная спецификация из истории проекта — Последнее значимое независимое review с реальными блокерами.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
+
+##### V-WEATHER-01C-B-R4 (REBUILT) — Independent Codex STRICT READ-ONLY review + Tech Lead decision (2026-11-21; REQUEST CHANGES 2×P2, R4-R1 REQUIRED)
+
+- **Verified artifact and review:** Codex independently read **the rebuilt R4** ZIP SHA256 **bfc4bdd5d74da39226617a2093981e5819d207f7d6ae67d6aedda69a7d5151c8** (not the superseded c1a47f...); checked 863 SHA manifest entries, five Windows EXE hashes, 13-file patch vs R3 fca08ade..., and read all 49 raw fault records/parsing. Tech Lead re-opened exactly the same R4 ZIP source for this gate. **Independent verdict REQUEST CHANGES; final standalone V-WEATHER-01C-B HOLD.** No Codex Windows/real GPU compilation, CTest/GBV or fault replay; read-only source/evidence proof.
+- **P2-A / interactive multi-frame in-flight logger stall:** Renderer.cpp **470–504** BeginFrame() waits **only backBufferFenceValues_[index]** (3 back buffers, Renderer.h:105), then runs **FlushPendingPresentNotice()** (calls LogWarnBestEffort/LogBestEffort → potentially blocking sink) and **DrainDebugMessages("frame")** (also emits synchronous messages). That fence only proves completed work **up to that frame's value**, not any *later* frame submissions still on the same queue. Application.cpp **2522–2563** RunInteractive() directly Log()s window minimize/restore while earlier Present frames can remain pending. This violates documented no-blocking-diagnostic-while-unknown-completion intent in Application.cpp:2530–2534. **Not a proven COM use-after-free**, but a reproduced-by-source **P2 liveness/safety-contract hole**. R4-R1 must remove/defer/block-proof these diagnostic operations during multi-frame in-flight, without performing a full GPU WaitForGpu on every BeginFrame (would serialize CPU/GPU and invalidate timings). Audit other interactive diagnostics reachable while later GPU work is pending, including occlusion/resize.
+- **P2-B / stderr proof incomplete:** CloudFaultInjection.cpp **154–169** ActivatePipeHandle ignores return status of SetStdHandle and _dup2 (also check _open_osfhandle, handle ownership/CRT and GetStdHandle/actual FILE fd mapping). **245–250** unconditionally marks BlockedPipesActivated even when one pipe redirect may have failed; **258–262** sole sensitivity probe writes stdout even in both-pipes mode. Therefore timeout proves **stdout** can block but not stderr. Witness-disabled terminal case has no witness activation proof (exit1 alone could be main() exception exit). R4-R1 must expose **verified stdout and stderr activation status** to parent without relying on blocked stdout/stderr, add separate positive stdout-only, stderr-only, both independently exercised sensitivity controls, preserve timeout≠success and ensure failed hook setup=FAIL, and prove terminal completion when logging remains enabled.
+- **Coverage note (not new P1):** CloudFaultInjection.cpp **348–381** TerminalFaultPending / PreRetirementFaultPending / ShutdownFaultPending are coarse group predicates; actual activation depends on label/fault pairing. Test disjoint owner-specific faults and mismatch/non-activation negative controls, inspect pre_submit_no_submit which did **not** run with a full pipe (author REPORT §9). Scope statements must distinguish blocked vs not-blocked control and actual Test-only harness instrumentation from complete COM Release tracking.
+- **Previous findings retained as fixed for inspected C++ paths:** Common.cpp **176–187** [[noreturn]] noexcept TerminalFailClosed uses mapped-memory atomic WitnessEvent then std::_Exit(1), no stdout/stderr, allocation or ordinary logger. Renderer.cpp TrySignalFence / TryWaitForFence / TryWaitForGpu status/noexcept and ExecuteImmediate submission→fence path prevent C++ stack unwinding before unknown-completion terminal for reviewed paths. R3 immediate terminal P2 closure **not rescinded**; new interactive P2 is separate. Legacy pending-cancel and candidate recoverable rollback tested in earlier scope remain.
+- **Visual and validation holds:** Independently R2 current ↔ rebuilt R4 **16/16 exact**, historical **4/16 exact** with 188 differing RGBA channel values max 1 LSB and rain_sf 4/4 exact. Historic gate **NOT MET** until formal separate Tech Lead narrow deviation or strict restoration; no silent baseline rewrite or attribution to Windows hotfix. Transition shader + GPU Based Validation **NOT RUN** after 150s on R2/R3/R4 controls; author Debug Layer-only transition and four regular GBV runs **do not resolve it**. For complete standalone qualification require successful transition+GBV in suitable environment **or explicit Tech Lead gate waiver/modified acceptance with documented risk**; no acceptance now. Overall GPU performance NOT ACCEPTED.
+- **Next narrow checkpoint R4-R1 (same 01C-B gate; NOT R5):** test-only fixture 3-buffer multi-frame submission with per-index fence F(k) completed while F(k+1)/F(k+2) not, blocked stdout/stderr/both; test interactive minimize/restore, occlusion, deferred notice and debug InfoQueue; prove absence of synchronous sink during pending later work and continued render progress with bounded watchdog, and no forced full WaitForGpu on every frame. Add independent stdout/stderr sensitivity controls, check pipe replacement syscall success and real CRT stream ownership, parent-observable activation for witness-off case; exact fault-point/owner matching and negative controls. Preserve author source/EXE/patch SHA, static comparisons, 108 CLI, CTest dev/shipping/fault and Debug Layer/GBV/InfoQueue, shipping hook isolation. DeepSeek supplies ZIP; Codex strictly READ-ONLY; Tech Lead separate final decision / docs-only update.
+- **Hard gates unchanged:** 01C-C NOT RUN, V2 formal NOT ACCEPTED (V2.3h R02 BLOCKED), V-L/V-S1 runtime NOT STARTED, V-Q4 BLOCKED. No HLSL/morphology/V-SF Rain/OD default, no DX11/R4/game production or duplicate device/queue/JobSystem. No commit/push from DeepSeek.
+
+##### V-WEATHER-01C-B-R4-R1 — Tech Lead artifact/source audit (2026-11-21; targeted REQUEST CHANGES / Codex PENDING / final HOLD)
+
+- **Exact ZIP:** \`OGSR_V_WEATHER_01C_B_R4_R1_Interactive_Diagnostic_Corrections.zip\`, SHA256 \`8c066d84db4195d801582b2b9be6196235ee03a632140cc9541628e8be11635b\`. Independent ZIP CRC PASS **1051 entries** incl manifest; **1050/1050 SHA256SUMS** match; **136/136 source** + **34/34 shader hashes** + **5/5 Windows EXE SHA** verified. Patch \`d101e9b4eff98ac586a0dd77d7fc9c359fb4bf2be47d2f07b1927a4140ccc7d1\`: \`git -c core.autocrlf=false apply --check\` + actual apply on prior rebuilt R4, **136/136 final source paths byte-exact**, 10 changed files, HLSL unchanged. Binary hashes ≠ independent MSVC build provenance.
+- **Author fault evidence:** **58/58** rows match per-case exit/timed-out/witness/pipe-status raw files: 37 ordinary terminal exit1, 1 witness-disabled exit1, 1 failure-to-activate negative exit1, 10 healthy/recoverable exit0, 4 interactive inflight exit0, **5 intentional pipe-probe timeouts (exit 0xDEAD)**. Independently checked case counts and failure/no-activation; **author Windows/GPU replay NOT repeated**. Inflight author counters each \`frame_submit_count=9, diag_defer=6, diag_flush=3, diag_unsafe=0, inflight_at_check/defer=2\`; stdout and stderr separate sensitivity controls and failed handle setup negative evidence present. Source \`Renderer::GpuIdleConfirmed()\` compares actual fence with \`lastSubmittedFence_\` including device-removal sentinel, without a full wait on each BeginFrame; \`CloudFaultInjection::InstallStream()\` checks per-stream setup steps; **targeted improvements, not final safety PASS**.
+- **New source finding P2 (deferred diagnostics correctness):** \`source/src/Application.cpp:2733\` literally \`#endif        flushDeferred();\`. The tokens after \`#endif\` are **not** an executable call to the deferred-flush lambda (verified with independent minimal C++ preprocess reproduction). Normal interactive developer/shipping builds therefore have no periodic \`flushDeferred()\` call in the loop; only exit-time flush remains, so bounded 16×192 queue may retain/drop events. The special fault-only resume path separately calls the lambda at line ~2668, so author inflight success does not establish ordinary build behavior. **Require source correction to a separate \`#endif\` line and standalone \`flushDeferred();\`, plus developer/shipping runtime regression/overflow test.** Not proven GPU lifetime UAF.
+- **Coverage gap (must resolve accurately):** \`Application.cpp:2705–2731\` activates filled pipes, directly calls \`FlushDiagnosticsIfIdle\` under in-flight, then **deactivates pipes at line 2727 before \`ShowWindow(SW_MINIMIZE)\`**. These tests cover the gating function, but **not an actual BeginFrame-reuse + minimize/restore sequence while pipes remain blocked**. Require honest acceptance scope or targeted interactive test that observes real BeginFrame and window cycle under blocked sinks with proper bounded watchdog.
+- **Visual and transition gates:** independent R4-R1 vs unchanged same-session R2 PNG **16/16 exact**; vs actual historical R2 01C-A-R1 static PNG **4/16 exact** (12 images, 188 changed decoded RGBA channel values max 1 LSB, rain_sf 4/4 exact). Historical gate **NOT MET** until explicit Tech Lead deviation/restoration. Transition shader+GBV investigation used **unchanged R4 developer EXE**, not R4-R1: two author logs report frame completion ~770.36/771.83s, zero debug errors/warnings in logs; process then fails to terminate before 900/1200s during live-object/shutdown activity. **Whole-run transition+GBV PASS NOT ESTABLISHED; source of stall not independently proven**. 72 min/frame is an **extrapolation** from actual steps=128, shadow=6 (requested steps=8 did not apply), not a measured production benchmark. Standard 5/5 Debug Layer/GBV are author logs, transition under Debug Layer only, no independent GPU replay.
+- **Next:** independent Codex STRICT READ-ONLY review of exact R4-R1 ZIP, explicitly evaluating the preprocessor source finding and test-coverage gap, plus GPU no-block fence semantics, pipe fd/HANDLE ownership, shader+GBV shutdown and source-to-EXE provenance. If confirmed, request **only a narrow follow-up correction** (do not auto-start R5 or broaden HLSL). Final Tech Lead 01C-B acceptance **HOLD**, 01C-C NOT RUN, V2 formal NOT ACCEPTED, lightning/surge/game production BLOCKED.
+
+##### V-WEATHER-01C-B-R4-R1 — Independent Codex STRICT READ-ONLY review + Tech Lead decision (2026-11-21; REQUEST CHANGES 4×P2 + 1×P3 / R4-R2 REQUIRED)
+
+- **Scope:** Independent Codex read the exact R4-R1 ZIP SHA256 \`8c066d84db4195d801582b2b9be6196235ee03a632140cc9541628e8be11635b\`, checked CRC, 1050/1050 payload SHA, source 136/136, HLSL 34/34, 5 Windows EXEs, patch \`d101e9b4eff98ac586a0dd77d7fc9c359fb4bf2be47d2f07b1927a4140ccc7d1\` byte-for-byte against rebuilt R4, and all 58 reported raw cases. **REQUEST CHANGES**. Tech Lead independently reopened ZIP and confirmed the cited C++/Python control-flow paths. No independent Windows/MSVC/EXE/GPU/GBV replay, no source→binary build proof.
+- **P2-1 — unsafe synchronous diagnostics outside the new renderer gate:** \`Application.cpp:3145–3155\` interactive P/C can invoke normal logger after Present while latest GPU fence pending; \`Application.cpp:2806–2811\` \`RenderOneFrame()\` calls \`CloudProfiler::Collect()\`, and \`CloudProfiler.cpp:135–137,170–174\` logs Map errors and periodic GPU timestamps after per-buffer idle but not necessarily last-submission idle. \`Application.cpp:3495\` transition completion and \`Application.cpp:3822–3845\` \`WriteFrameTiming()\` synchronous file stream/flush also reachable in unsafe window; review all settings/transition/input/resize/exit paths. Not a demonstrated GPU UAF, but violates the no-blocking diagnostic sink before **last** submission completion rule. **R4-R2:** one centrally enforceable diagnostic contract, no per-frame global WaitForGpu that serializes CPU/GPU; profile data collection/metrics should not be silently skipped, only I/O deferred.
+- **P2-2 — loop flush incorrectly swallowed by preprocessor:** \`Application.cpp:2733\` literally \`#endif        flushDeferred();\`. Tokens after directive are not an executable C++ statement, so ordinary developer/shipping \`RunInteractive()\` does **not** periodically call \`flushDeferred()\`. Its fixed 16×192 queue silently drops later entries; separate \`pendingPresentNotice_\` has separate overwrite behavior. Fix line break, explicit overflow policy, developer and shipping interactive tests with >16 events and real idle, shutdown and minimize/restore; fault-only \`flushDeferred()\` at line 2668 does not cover this.
+- **P2-3 — blocked-pipe in-flight test does not exercise full claimed interactive path:** \`Application.cpp:2681–2731\` does real bursts with pending submissions then activates blocked streams and directly calls \`FlushDiagnosticsIfIdle()\`, but **deactivates streams at line 2727 before real \`ShowWindow(SW_MINIMIZE)\`**. Evidence \`inflight_at_check=2\`, defers, \`diag_unsafe=0\` demonstrates *that direct gate only*, not global sink safety, reuse in \`BeginFrame()\`, or real minimize/restore with pipes full. Harness JSON lacks per-flush \`lastFlushSubmitted/lastFlushCompleted\` although shared memory stores them; \`gate_inserted=0\` in fixture. Add real BeginFrame/3-buffer reuse, input/profiler/transition, minimize/restore/occlusion under blocked stdout and stderr, parent hard watchdog, numeric actual fence snapshots on each defer/flush; no false PASS if test stage not reached.
+- **P2-4 — witness-disabled parser accepts invalid pipe activation:** \`reproduction/parse_01c_b_r4_faults.py:260–267,380–407\` \`witness_failure_checks()\` checks exit 1/no witness but does **not** invoke \`pipe_checks(case,3)\`; raw \`blocked_both_witness_failure\` happens to have valid pipe status, but parser could PASS absent/failed activation. Add predicate, mutation/negative tests proving FAIL for missing pipe-status / requested stream not installed.
+- **P3 — fault-only stream ownership & rollback:** \`CloudFaultInjection.cpp:197–221,305–345,393–421\` does not check \`_dup\`; temporary fd returned by \`_open_osfhandle\` is not closed after \`_dup2\`; if stdout succeeds but stderr fails, changed stdout is not rolled back because \`g_blockedPipesActive=false\`; restoration status ignores \`_dup2\`/\`SetStdHandle\` failures yet marks deactivated. Correct ownership (including _open_osfhandle transfer) and error-safe partial rollback, verify all return codes, negative cases for failed stderr-after-successful-stdout and restore failures. **Test-only**, no evidence of shipping hook leakage.
+- **Retained gains:** \`GpuIdleConfirmed()\` tracks the latest signaled submission and rejects device-removed sentinel, \`BeginFrame()\` still waits its reused buffer fence; direct \`FlushDiagnosticsIfIdle()\` defers with pending latest submissions, and independent stdout+stderr author sensitivity controls time out as expected. \`TerminalFailClosed()\` remains no-throw/no-logger until \`_Exit(1)\`. No new proven premature COM Release in checked paths. These localized source gains **do not** justify full 01C-B acceptance.
+- **Separate hard gates:** exact R4-R1 vs current-session unchanged R2 **16/16 PNG exact**, versus historic baseline **4/16 exact**, 12 frames /188 changed RGBA channels / max 1 LSB / \`rain_sf\` 4/4 exact; **historical gate NOT MET**, waiver/restoration decision pending. Transition HLSL + GBV tested using unchanged **R4** developer EXE rather than R4-R1: author reports frames ~770–772s/zero errors then forced timeout during/after live-object reporting; no normal whole-process exit, exact stall cause unproven. **Transition+GBV NOT RUN / full acceptance unresolved**, require successful run or explicit Tech Lead risk-scoped gate disposition. No performance PASS and no 01C-C.
+- **Next:** **R4-R2** narrow correction, source+full patch SHA and reproducible developer/shipping/fault build/run, independent validation of all newly exposed sinks and fault/parser failures, visual regression and GBV honest status. DeepSeek no commit/push; Codex STRICT READ-ONLY; Tech Lead final safety, historical visual and transition GBV acceptance **separate**. V2/V3 formal NOT ACCEPTED; lightning V-L, Surge V-S1 and game V-Q4 remain gated.
 
 **Release-грань подтверждена как требование, не как готовность игровой сборки:** обычный игрок может менять **качество облаков и поддерживаемый render mode**; вручную задавать погоду, длительность transitions, cloud density/seed и debug CLI/hotkeys — **не может**. Действительную погоду для игры задаёт `CEnvironment`. Проверка standalone shipping-controls-OFF **не заменяет** проверку игрового Release.
 
@@ -2136,195 +706,9 @@ V-Visual-итерации **не запускать по инерции**; во�
 
 **В целом:** V-WEATHER standalone функционально продвинут; **V2/V3 NOT ACCEPTED**, полнофункциональная игровая погода и GPU efficiency не приняты. До готовности игрового DX12 продолжаем V-WEATHER-01C-B и квалификацию GPU отдельно от F4.0; DX11/R4 и production не затрагивать без отдельного гейта.
 
-### V2-O — оптимизация без потери уникальности облаков (решение 2026-10-27)
+> **Инженерная спецификация из истории проекта — Молнии после принятой системы облаков.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
 
-**Неприкосновенный принцип: `Cloud uniqueness first — reuse computation, not cloud identity`.**
-Оптимизация ray marching должна **переиспользовать только те данные и
-вычисления, которые уже совпадали бы без оптимизации**, и не должна
-искусственно увеличивать количество одинаковых облаков, повторять готовые
-силуэты или превращать небо в равномерно заполненный клонами тайл.
-**План / NOT IMPLEMENTED:** запись в roadmap не означает наличия кеша,
-пропуска пустого пространства или принятого V2 visual gate.
-
-**Разделение естественного повторения и тайлинга:**
-
-- **Допустимо:** метеорологически обусловленные волны, ряды и ячейки
-  (*undulatus* / слоистые поля), где повторяется **закономерность**,
-  но отдельные элементы имеют естественные различия размера, высоты,
-  плотности, промежутков и формы. Их ритм задаёт погодная морфология,
-  а не необходимость многократно использовать один и тот же рендер-результат.
-- **Недопустимо:** очевидное клонирование одной облачной массы по границам
-  NoiseVolume/WeatherMap, одинаковые силуэты через фиксированное расстояние,
-  искусственная синхронность отдельных облаков и упрощение weather/type
-  распределения ради высокого cache hit rate.
-- Периодический 3D noise tile с `WRAP` **может оставаться общим входом**,
-  но не должен быть единственным источником уникальности окончательной
-  облачной геометрии. Крупномасштабные world-space weather/shape поля,
-  локальные параметры и развитие во времени сохраняют разнообразие
-  облаков. Никаких новых крупных повторений ради оптимизации.
-
-**Допустимые кандидаты на ускорение (после принятой базовой морфологии):**
-
-1. **Conservative empty-space skipping / occupancy hierarchy:** пропускать
-   только области с доказанной нулевой итоговой плотностью; границы
-   должны учитывать coverage, type/height profile, warp, erosion,
-   анимацию и используемые пороги. Дешёвая проба без доказанной
-   верхней оценки плотности **не даёт права** удалять тонкие края и
-   слабые облачные элементы.
-2. **Adaptive/coarse-to-fine ray marching:** увеличивать шаг там,
-   где это не искажает структуру, и уменьшать возле видимых границ;
-   измерять пропущенные тонкие детали, banding и temporal popping.
-3. **Переиспользование существующих noise/density данных:** повторять
-   результат только при совпадении **всех влияющих входов** (world-space
-   координаты, seed, форма, погодный тип, coverage, высота, ветер/время,
-   параметры модели). При изменении входов — пересчёт либо корректная
-   инвалидация. Совпадение периодических координат базового шума
-   **не означает** совпадения итоговой плотности.
-4. **Lighting/temporal caches — отдельный гейт:** конечное освещение
-   дополнительно зависит от солнца, затенения соседними массами,
-   атмосферы и вида камеры; нельзя переиспользовать его только потому,
-   что совпал базовый noise. Temporal reuse требует корректной
-   reprojection, rejection и history reset.
-
-**Гейт качества и доказательства до включения оптимизации по умолчанию:**
-
-- A/B **optimization OFF vs ON** при одинаковых камере, seed, мировых
-  координатах, погоде, времени, ветре, освещении и пресете; заранее
-  фиксировать допустимые погрешности изображения и плотности.
-- Многокилометровые camera sweeps и разные погодные циклы: проверять
-  соседние и удалённые области на **искусственные совпадения** силуэтов,
-  повтор тайла, утрату локального разнообразия, исчезновение тонких
-  просветов/волокон и чрезмерно однородное заполнение неба.
-- Отдельно проверять ожидаемые **естественные волновые серии** и
-  нежелательные идентичные клоны: регулярность ритма сама по себе
-  не является дефектом; точная повторяемость готовой массы — кандидат
-  на визуальную регрессию.
-- Зафиксировать GPU median/p95, число фактических primary/shadow
-  samples, ранние выходы и VRAM; проверять стабильность в движении
-  (ghosting, popping, shimmer) и DX12 Debug Layer/GBV.
-- **Если оптимизация ускоряет GPU ценой утраты облачной уникальности,
-  её visual gate — FAIL независимо от выигрыша в миллисекундах.**
-
-**Порядок:** сначала закрыть визуальные дефекты и принять базовую
-3D-морфологию V2; затем испытывать V2-O отдельными переключаемыми
-кандидатами. Не задерживать F4.0 и не подключать V2-O к игровому
-DX12, V3–V5, молниям или выбросам преждевременно.
-
-**Правила параллельной работы и слияния:**
-
-1. Работы V0–V2 вести отдельно от критического пути F4.0 в
-   `feature/dx12-volumetric-clouds` (ветка создана; рабочие изменения V0/V1
-   не считаются опубликованными без отдельной проверки коммита и push).
-   Повторно использовать общие DX12-инструменты, но не изменять без
-   согласования ownership, frame scheduling и базовые ресурсы F4.0.
-2. Интерфейс cloud pass и соглашения по shader compiler, root signatures,
-   ресурсным состояниям, descriptor lifetime и fences документировать до
-   интеграции; проверять соответствие
-   [Microsoft Direct3D 12 Programming Guide](https://learn.microsoft.com/en-us/windows/win32/direct3d12/directx-12-programming-guide).
-3. Интеграцию V3–V5 делать отдельными проверяемыми изменениями **после**
-   появления необходимых F4/F5 data paths; прототип не считать production
-   готовым по факту отдельного окна или успешной сборки.
-4. **Classic 2D остаётся вариантом по умолчанию**, в том числе для игроков,
-   предпочитающих оригинальный стиль. Новый режим должен быть **опцией**, а
-   не принудительным визуальным изменением всего проекта.
-5. Каждому PASS нужны исходный commit, воспроизводимые build/runtime steps,
-   GPU captures/тайминги, визуальные сравнения, тесты init/shutdown,
-   resize/reload и явные известные ограничения. Не объявлять GPU performance
-   без измерений.
-
-**Статус V на 2026-10-23 (раздельно подтверждение и слова разработчика):**
-
-- **V0 — PASS WITH NOTES по независимому source/delta audit** предоставленного
-  финального пакета: 3D-шумы, самостоятельный EXE, negative validation tests.
-  Подтверждение Windows GPU-испытаний основано на приложенных логах разработчика,
-  а не на повторном запуске аудитором. Локальная Git-фиксация/публикация исходников
-  V0 не подтверждена; решение об интеграции в игровой DX12 не принималось.
-- **V1 — IN PROGRESS / NOT YET ACCEPTED:** разработчик тестирует ray marching;
-  пользователь сообщил, что увидел **небольшие фрагменты облаков** в тестовом
-  приложении. Это не доказывает завершения V1.1, пригодности освещения,
-  непрерывности облачного слоя, производительности или корректного поведения
-  камеры. **Нет предоставленного завершённого V1 audit package, GPU timings
-  и независимого V1 PASS**. До получения отчёта и исходников не объявлять
-  ни V1.1, ни V1 завершёнными.
-- **V2 — PLANNED / NOT ACCEPTED:** визуальная связность, крупномасштабные
-  структуры, морфология, погодные пресеты, стабильность в движении,
-  GPU-производительность и устранение артефактов ещё предстоят.
-- **V3–V5 — PLANNED:** игровая интеграция, настройка Classic 2D / Volumetric 3D,
-  подключение реальных погодных циклов и окружения отсутствуют.
-- **V-L — DEFERRED / NOT STARTED:** молнии являются опциональным направлением
-  внутри V; реализация запрещена до cloud quality gate ниже.
-
-### V2.3h-A03b-R02 — независимый аудит и следующий гейт (2026-11-01)
-
-**Источник/пределы доказательств:** полученный отдельно от репозитория
-`OGSR_V2_3h_A03b_R02_Independent_Audit_2026-11-01.md` и CSV с независимыми
-метриками (24 строки). Аудит — offline-инспекция предоставленного пакета,
-его CPU-геометрии и evidence. **R02 HLSL, DX12/GPU, weather/Storm runtime и
-temporal GPU tests не выполнялись.** Ни новые GPU PASS, ни публикация
-исходников R02 этим обновлением не подтверждаются. Сообщения разработчика
-о Legacy V2.3 / Storm S2new pixel identity 9/9 не являются независимым
-Windows replay.
-
-**Решение: R02 BLOCKED на CPU geometry gate, STOP до GPU/HLSL; V2 NOT
-ACCEPTED.** Это корректно остановленный исследовательский эксперимент,
-а не успешная реализация новой облачной морфологии.
-
-| Гейт R02 | Итог независимого аудита |
-|---|---|
-| Целостность и воспроизводимость | PASS: ZIP CRC, manifest 345/345; R01→R02 patch, 136/136 source snapshot |
-| D — diagnostics | PASS WITH NOTES: 10/10 unit tests |
-| G — CPU 3D geometry | BLOCKED |
-| V — vertical morphology | BLOCKED |
-| U — spatial uniqueness / morphology | BLOCKED |
-| K — computational feasibility | BLOCKED как риск по CPU, **не** GPU benchmark |
-| C — weather; S — Storm | NOT RUN |
-| R02 HLSL/DX12/GPU/temporal | NOT RUN |
-
-**Числовые результаты, не смешивать каналы:** в HCS1 при seed 1337,
-threshold 0.2, 16 км occupancy XZ = 30.154%, крупнейшая компонента
-occupancy = 46.515%; на 60 км occupancy XZ = 42.703%, крупнейшая компонента
-occupancy = 97.581%, но **по final density > 0.2 — 84.045%**.
-Среди шести локальных seed HCS1 occupancy XZ при cut 0.30 варьирует
-от 0 до 69.195%. HCS2 сохраняет однотипную округлую морфологию;
-заявленные 129 3D-компонент HCS2 независимым пересчётом не подтверждены,
-поскольку полный поддерживающий 3D binary volume отсутствовал.
-
-**Evidence gap:** независимая проверка охватила **41/41 приложенных Float32
-полей, 6 549 184 значений, 0 NaN/Inf**. Производитель заявлял 53 поля и
-7 540 416 значений; **12 полей / 991 232 значения отсутствовали в
-переданном ZIP**. Публиковать 53/53 как независимо подтверждённые нельзя.
-Статистику components, рассчитанную по промежуточному `occupancy > 0.2`,
-нельзя подменять статистикой `final density > 0.2`.
-
-**Цена модели (сведения из CPU/Python producer environment):** HCS1 —
-55.8 с/млн evaluations, 92 hash evaluations/sample; HCS2 —
-26.7 с/млн, 18 site evaluations/sample. **Это не GPU ms и не прогноз для
-RTX 5070.** Большая связность сама по себе не дефект Overcast/Storm;
-BLOCKED основан на совокупности морфологических проблем, нестабильности
-между seed/регионами, слабого вертикального развития и риска стоимости.
-
-**Сохранить:** Legacy V2.3 — default; Storm S2new — независимая
-контрольная модель. Не заменять рабочие варианты HCS1/HCS2.
-Отдельные прежние PASS не повышаются до нового V2/GPU PASS.
-
-**Следующее действие — R03A: Cloud Morphology Reference & Architecture
-Decision (PLANNED / READ-ONLY, NOT STARTED).** Сначала выбрать
-геометрически осмысленный подход по WMO/визуальным референсам и сравнению
-архитектур; зафиксировать матрицу нескольких seed, world regions,
-16/60 км, XZ/XY/YZ и occupancy/final-density, отдельные целевые погодные
-статистики и предварительный work-per-sample budget. **Не начинать
-очередную крупную шумовую систему, HLSL-port или R03B автоматически.**
-R03B — только малый CPU reference после отдельного R03A review.
-Никаких изменений DX11/R4, F4.0 runtime, существующего облачного освещения
-или игрового weather manager.
-
-**Git provenance (сверка 2026-11-01):** опубликованная ветка
-`feature/dx12-volumetric-clouds` указывала на `b38ff438` (2026-10-22);
-публикация R02 source в этой ветке не подтверждена. Этот roadmap-коммит
-фиксирует только документарное решение, без переноса источников или
-выполнения тестов.
-
-### V-L — Lightning in Volumetric Clouds (отложенное расширение)
+#### V-L — Lightning in Volumetric Clouds (отложенное расширение)
 
 **Решение 2026-10-23:** планируем красивые грозовые молнии: внутриоблачные
 вспышки, разряды между различными облачными массами, впоследствии
@@ -2358,10 +742,11 @@ renderer отвечает за форму/освещение облаков, V-L
 **Названия:** `V-L0…V-L3` — внутренние подэтапы V, не путать с занятым
 самостоятельным направлением `L — DX12/DXR portability / IX-Ray`.
 
-**Приоритет сейчас:** закончить V1, получить полный отчёт + исходники,
-независимо проверить, затем стабилизировать V2. **Не начинать молнии сейчас.**
+**Актуализация 2026-11-21 (старое предложение ниже было приоритетом 2026-10-23):** standalone ray marching и weather runtime теперь имеют гораздо больше исходников, captures и safety evidence, чем первоначальные видимые V1-фрагменты, **но формальные независимые V1 PASS и V2 PASS всё ещё отсутствуют**. V2.3h-A03b-R02 BLOCKED, R03A READ-ONLY только запланирован. Поэтому жёсткий gate V-L0–V-L2 остаётся прежним: **не начинать реализацию молний до V1+V2 PASS**; после их принятия можно делать V-L1/V-L2 в standalone **до V3 game integration**. Ближайший статус/порядок см. в V-PLAN.
 
-### V-S — Weather Cycle & Surge Visual System (отложенное расширение)
+> **Инженерная спецификация из истории проекта — Weather Cycle и Surge визуальные подсистемы.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
+
+#### V-S — Weather Cycle & Surge Visual System (отложенное расширение)
 
 **Решение 2026-10-23:** выброс — важный самостоятельный аномальный
 визуальный сценарий S.T.A.L.K.E.R. В будущем используем **ту же технологию
@@ -2412,11 +797,7 @@ S3 активный выброс/облачное ядро → S4 затухан
 | **V-S2 — surge lightning** | Переиспользование **V-L1/V-L2** для электрических разрядов между облаками, объёмной подсветки и аномального свечения. | V-S1 и принятые V-L этапы, без двойного legacy-освещения. |
 | **V-S3 — in-game surge adapter** | Связь с настоящими Lua-событиями и `CEnvironment`, sky/depth/HDR/fog/scene lighting, сохранение исходных игровых событий и Classic 2D. | Соответствующие V3–V5/F4/F5 игровые проходы + независимые игровые тесты. |
 
-**Жёсткий запрет:** пока не работает и не принят полноценный облачный
-рендерер (V1 + V2), **DeepSeek не начинает молнии, аномальное небо или
-интеграцию выброса**. Сейчас пользователь видел только небольшие
-фрагменты V1 облаков; текущий прогресс неизвестен без полного
-отчёта, исходников, GPU timings и captures.
+**Актуализация 2026-11-21:** историческое ограничение «не начинать V-L/V-S1 до V1+V2 PASS» остаётся действующим. Описание лишь небольших фрагментов V1 относится к 2026-10-23 и **не отражает** поставки V-WEATHER-01C-B-R4; тем не менее **V1/V2 официально NOT ACCEPTED**, Storm визуально не принят, а game integration отсутствует. **V-S0 source inventory** разрешается как отдельная READ-ONLY исследовательская задача при наличии фактической геймдаты и без runtime-кода; V-S1/S2 и lightning остаются отложенными. Не изменять игровые surge/weather события до отдельного game adapter gate, см. V-PLAN.
 
 **Game-data gap:** в доступной копии репозитория отсутствует полный
 актуальный `surge_manager.script` и соответствующие
@@ -2433,84 +814,25 @@ CoP/модовых материалах, **не подтверждены в на
 
 ---
 
-## Этап P — Portable PhysX Ragdoll: OGSR DX11 → IX-Ray (G4.2-R1 experimental review accepted; G5 planned)
 
-**Первый приоритет направления P (решение 2026-10-22): ragdoll-физика персонажа.** Самый первый игровой результат — **один NPC-сталкер, у которого анимированный скелет переключается на PhysX CPU ragdoll и сталкивается со статической геометрией настоящего игрового уровня на OGSR DX11/R4**. Оригинальное передвижение и AI остаются на ODE. Дополнительные PhysX-ящики — только инструмент тестирования, не самостоятельный игровой milestone. Полная замена character movement и GPU PhysX отложены.
+## 9. PhysX ragdoll — основной ODE и opt-in физика
 
-### Актуальный checkpoint P3.3 — G4.2-R1 → G5 (2026-11-06)
+PhysX source integration действительно находится в `prypiat` после [PR #1](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/pull/1). Это не готовый default-on physics replacement: ODE движение/AI и fallback сохраняются. Управляемый 16-live human ragdoll тест имеет узкий PASS WITH NOTES, обычная сохранённая ALife сцена, loot, rig variety и perf всё ещё **FULL G5.1 HOLD**.
 
-**Ранее принятый milestone:** `P3.3-G4.2-R1` — **EXPERIMENTAL PASS WITH NOTES** по результатам предыдущей независимой проверки `p33g42r1-review.zip`. Из переданного текста review: 22 ZIP-записи (CRC PASS); source diff 5 файлов (+489/−79); Release x64 `XR_3DA` сборка успешно по журналу; CTest 10/10; `git diff --check` exit 0 по отчёту. При трёх загрузках уровня подтверждены три регистрации/снятия diagnostic callback и три успешных visual debug draws (`shapes=21 joints=10`); после unload `ReleaseAllV2 remaining=0 live=0`, DLL lease refs возвращаются к 0. В all-human v2 устранены несинхронизированные обращения к registry/lastBodyWorld; snapshot-by-value отрисовывается после освобождения mutex, callback снимается до уничтожения scene/level. **Эти свидетельства не перепроверялись здесь по оригинальному ZIP или новому игровому запуску.**
+### G5.1-S3R-R2 — конкретная текущая работа
 
-**Git provenance:** SHA `a02eca549b05e057a9fe6c1542bd0d5d9918a7d8` указан в принятом отчёте, но не найден через GitHub commit API для `rafaelisraelyan/OGSR-Engine-rtx` в ходе текущей сверки. Не считать R1 **опубликованным / INTEGRATED**, пока не проверены фактический remote HEAD, ancestry и Git blobs. Roadmap обновляется как учёт достигнутого *по evidence*, а не подтверждение наличия этого исходного кода в `prypiat`.
-
-**G5.0 remote-source audit (2026-11-06):** в текущем `prypiat` каталоги `ogsr_engine/Layers/PhysicsPortable`, `PhysicsPhysX`, `PhysicsAdapterOGSR` **не обнаружены**. Проверена резервная ветка [`backup/physx-p31c-20261029`](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/tree/backup/physx-p31c-20261029) (`2253acd743725d1799b2759a8ed6462a099d694f`): код и документация соответствуют историческому **P3.1-C-R3**, не принятому **G4.2-R1**. Ветки разошлись (backup относительно `prypiat`: +6/−48 commits); перенос backup целиком запрещён без отдельного source/ABI review. **G5.0 = BLOCKED — R1 source provenance**, clean Windows build/CTest в рамках текущей сверки NOT RUN; G5.1 NOT ACCEPTED. Подробное read-only задание: [PhysX G5.0 provenance audit](physx-p3-3-g5-0-provenance.md). GitHub Issues в этом репозитории отключены; задача отслеживается документацией/roadmap.
-
-**G5.0 независимая проверка evidence (2026-11-06): `READY FOR INTEGRATION REVIEW — CONDITIONAL`, не `G5.0 PASS`.** Принят архив `G5.0-Provenance-Review.zip`: внешний ZIP 10 записей, CRC PASS; `ARCHIVE-MANIFEST` 9/9; вложенный R1 ZIP 22 записи, CRC PASS; `G5.0-Evidence-Manifest` 19/19 предоставленных файлов совпали, один внешний game-derived fixture **не предоставлен**; R1 patch 29 450 bytes, diff 5 файлов (+489/−79); восстановлены 3/3/3 collider registration/unregistration/draw и исторические CTest 10/10 по логам. Командный отчёт подтверждает **локальное** наличие коммита `a02eca5`, parent `7778170d`, tree `bd235c15`, но напрямую проверить локальные Git objects по данному ZIP невозможно: предоставлен R1 delta patch, а не полный R1 source tree. Legacy callback остаётся отдельным fix; внешний fixture — обязательный clean-CTest gate; no-vis crash — UNRESOLVED; fresh build вместе с DX12 — NOT RUN. **Следующее действие:** review branch от актуального `origin/prypiat`, только whitelist интеграции и отдельная независимая проверка, **не** push старого PhysX целиком в `prypiat`. [Независимый G5.0 review](physx-p3-3-g5-0-independent-review.md); [G5.0 audit plan](physx-p3-3-g5-0-provenance.md).
-
-**G5.0-I1 — Source Integration Review (2026-11-06): `CONDITIONAL PASS / MERGE HOLD`.** По предоставленному `G5.0-I1-Review.zip` SHA-256 `64C5984733AE17543B3A830D8E6E3C2E85D77B7D0C455F5FA89DA79EA44924CD`: 36 ZIP entries, CRC PASS, evidence SHA 35/35; patch 110 file sections (109/110 воспроизведено через `git apply --check` на реконструированной базе, один ADR не проверялся из-за отсутствия файла в старом локальном ZIP); 16/16 engine old Git blobs match; PhysX R1 runtime blob и узкий v1→v2 callback fix сопоставлены с original R1 Git blobs. По журналам CTest 11/11 с внешним fixture, **10 PASS + 1 SKIPPED** без него; feature-on/off/diagnostic/feature-off-workaround builds succeed; v2 3 register/3 unregister/3 draw, 9 ragdolls, 3 successful `ReleaseAllV2`, DLL leases→0; v1 callback не регистрирует; DX12 standalone smoke `failures=0`. **Runtime blocker:** нормальный запуск без diagnostic workaround падает `0xC0000005` в `CDialogHolder::OnFrame` → `CMainMenu::OnFrame` и на чистом `prypiat` feature-off baseline; 5 MiniDumps/логи подтверждают одинаковую логическую точку, точная root cause неизвестна. Внешние EXE/DLL не представлены; remote integration commit `16b88226b96315f00a1cd098f8dcbd189619b75e` не опубликован, локальный commit reviewer не читал напрямую. **Гейт на merge: HOLD**, без утверждения normal gameplay. Следующее действие `G5.0-I2`: отдельный baseline UI startup fix + обычные feature-on/off gameplay startup без workaround + повторная независимая регрессия PhysX/ODE/DX12. [Полный независимый G5.0-I1 review](p3.3g5.0i1-independent-review.md). **G5.0 overall NOT PASSED; G5.1 NOT STARTED.**
-
-**G5.0-I2 execution task (2026-11-06):** опубликовано [техническое задание на исследование baseline UI crash](p3.3g5.0i2-ui-startup-recovery.md). Ветка baseline fix создаётся **от актуального `origin/prypiat`**, а не от исторической I1 базы; fix должен доказать root cause по dump/PDB и пройти обычный feature-off startup до переноса в PhysX integration. Минимум 5 холодных прогонов, source/binary SHA, полноценная feature-on/off матрица без `OgsrDiagnosticRuntimeWorkaround`, повтор CTest и DX12 smoke. **Задание опубликовано, реализация/тесты не запускались; merge HOLD, G5.1 NOT RUN.**
-
-**G5.0-I2 independent review (2026-11-07):** архив `G5.0-I2-Review.zip` (SHA-256 `16B810388DD6E587F17CA613BE07C36850A45C25A6E67720B7A850D2486037AC`) — **39 ZIP entries, CRC PASS, 38/38 manifest PASS**, 3 валидных minidump `0xC0000005`; исходный startup crash — доказанный **use-after-free**: `CMainMenu::DestroyInternal(true)` удаляет `m_startDialog`, оставляя raw pointer в `CDialogHolder::m_input_receivers`. Диагностические логи показывают одинаковый адрес уничтоженного диалога в receiver на следующем кадре. UI patch применяется к оригинальному Git blob `MainMenu.cpp`, исправленная последовательность `HideDialog`/`CleanInternals` очищает receiver; 5 baseline cold startups и normal integration feature-on/off без workaround прошли **по представленным evidence**, однако подтверждён только startup, не полноценный gameplay. Отдельный `CGamePersistent` guard устраняет наблюдавшийся null-level `Level().name()` crash на disconnect. **I2-A PASS; I2-B startup PASS (evidence-limited); I2-C UI fix CONDITIONAL PASS; I2-B reload/exit BLOCKED; I2-D collider/lease/reload NOT RUN; CTest 10 PASS + 1 SKIPPED; DX12 standalone CPU/jobs smoke PASS.** Новый crash в `CUISequenceSimpleItem::Update` при `load` подтверждён dump, но воспроизведён из **временного `pureFrame::OnFrame` harness**, поэтому «pre-existing tutorial/reload root cause» **NOT PROVEN** без обычного replay и dump/PDB triage. Дополнительно проверить `m_dialogsToRender_new` (не очищается `CleanInternals()`) и reentrant cleanup. Локальные I2 Git commits `74400fa...`/`281cdab...` не опубликованы; старый I2 target `dc80a3...` требует revalidation против нового DX12 `prypiat`. **G5.0-I2 overall BLOCKED; MERGE HOLD; G5.1 NOT STARTED.** [Полный независимый I2 review](p3.3g5.0i2-independent-review.md).
-
-**G5.0-I2-R1 independent review (2026-11-07):** архив `G5.0-I2-R1-Review.zip` SHA-256 `874333699EE9FCF0F77075269AA6479000135C3BAD521A3F663D64FC62D98FBA` — **31 ZIP entries, CRC PASS, 30/30 manifest PASS**. Доказательства подтвердили tutorial/HUD crash: `CGamePersistent::m_intro` продолжал обновляться после `disconnect` при `g_hud == nullptr`; queued-event driver без прямого `Console->Execute("load")` из `pureFrame` успешно выполнил **2 disconnect / 2 start / normal quit**, нормальная разгрузка в raw log; OS exit code 0 указан в отчёте, не отдельно в raw game log. По raw evidence PhysX v2 3 draws, 9 ragdolls, 3 `ReleaseAllV2 complete=1`/`lease_refs=0`; CTest **10 PASS + 1 SKIPPED**, DX12 standalone smoke `failures=0`. **Но найден новый блокер F1 в R1 source:** `CGamePersistent::Disconnect()` вызывает `m_intro->Stop(); xr_delete(m_intro);`, при этом `CUISequencer::Stop()` может завершиться через `etsPlayEachItem → Next()` без `Destroy()`/снятия `Device.seqFrame`, а обычный `Destroy()` вызывает `m_on_destroy_event`, чьи `CGamePersistent::update_game_loaded()/update_logo_intro()` сами удаляют `m_intro`. В R1 log при disconnect 3 раза сработал `intro_delete ::update_game_loaded`; отсутствие crash **не доказывает безопасный single-owner teardown**. R1 evidence/observed reload — PASS, **R1 production lifetime — BLOCKED / MERGE HOLD**, требуется узкий **G5.0-I2-R2**: гарантировать один путь удаления, отсутствие callback self-delete/reentrant destruction, seqFrame/seqRender deregistration и проверить обе ветви `etsPlayEachItem`. Pending dialog queue требует детерминированного теста. Remote `prypiat` продвинулся на DX12, локальная интеграция не опубликована. [Независимый I2-R1 review](p3.3g5.0i2r1-independent-review.md). **G5.0 overall NOT PASSED, G5.1 NOT STARTED.**
-
-**G5.0-I2-R2 independent review (2026-11-08):** `G5.0-I2-R2-Review.zip` 318 481 bytes, SHA-256 `249C04F82C5CC6C12345163C98A5EF5475E63C2125DB6C50E0DBE8A2697DAEF6`; **38 ZIP entries/CRC PASS, manifest 37/37 PASS**. Новая forced-teardown архитектура `m_intro`: один владелец `CGamePersistent`, callback больше не удаляет сам объект, `StopForced()` обходит `etsPlayEachItem → Next`, `Destroy(false)` снимает seqFrame/seqRender/input, item/sequencer Lua stop callbacks на forced path подавлены; обычный путь сохраняет side effects. **F1 PASS WITH NOTES** по исходникам и тестам. Детерминированные тесты **48/48 PASS** на baseline и integration; 5 baseline cold runs, 2 queued-event reload + shutdown, PhysX V1-only/V2 3/3/3 с `ReleaseAllV2` и lease zero; CTest **10 PASS + 1 SKIPPED**, DX12 standalone CPU `857/0`, jobs `130/130` и 80 frames без ошибок по raw logs. **Minor F2:** обычный `CUISequencer::Stop()` не проверяет `m_bDestroyed` на входе и при повторном вызове может затронуть pause; это требует narrow hardening/contract proof перед merge. Патч охватывает шесть production paths; **5/6** восстановлены `git apply --check` и совпадающими post Git blob SHA, а `GamePersistent.cpp` на старом OGSR ZIP полностью не воспроизведён из-за отсутствующего DX12 OnEvent context. R2 в двух рабочих деревьях **uncommitted**, EXE/PDB/DLL bytes не предоставлены, локальный R2 source commit отсутствует, актуальный удалённый `prypiat` продвинулся на DX12. **G5.0-I2-R2 targeted CONDITIONAL PASS; G5.0 overall NOT PASSED / MERGE HOLD; G5.1 NOT STARTED.** Дальше **G5.0-I3**: фиксация immutable code, проверка 6/6 на точной базе, fresh integration на актуальный `prypiat`, build/CTest/ODE/PhysX/DX12 runtime evidence, independent final review. [Независимый аудит G5.0-I2-R2](p3.3g5.0i2r2-independent-review.md).
-
-**G5.0-I3 execution directive (2026-11-08):** утверждено [точное задание на immutable source integration](p3.3g5.0i3-immutable-integration-gate.md). Актуальный remote HEAD на момент публикации: `7620b98672919c26e4f7d6fd349cc04b4750ccc6` (сверить заново при начале). Требуется локально зафиксировать R2 и отдельный F2 normal `Stop()` regression, подтвердить 6/6 production files на **точной** I2-R1 базе, перенести принятую PhysX + UI source integration на новый worktree от свежего `origin/prypiat` **без перезаписи DX12 J1 R2B и R4**. После controlled local commits — clean Release feature-on/off, UI/ODE/PhysX lifecycle, 2 queued reload + clean OS exit, synthetic CTest, текущий DX12 CPU/jobs и актуальные J1 R2B compatibility gates; проверить hashes Git blob/EXE/PDB/DLL и, по возможности, приложить git bundle для независимого аудита неопубликованных commits. **Это только опубликованное задание: выполнение NOT RUN; full G5.0 NOT PASSED; merge HOLD; G5.1 NOT STARTED.**
-
-**G5.0-I3 independent review (2026-11-08):** загруженный `G5.0-I3-Review.zip` — **965 985 bytes, SHA-256 `0FF389EF30FAEAA7A3C90872ADA91A89829F75819DEDFAA347867891CF25A78E`, ZIP 46/CRC PASS, SHA256SUMS 45/45 PASS**. Git bundle независимо разобран: commit SHA **`760f4872584137d2db822d027420d735f09e4f2f`**, parent `5cf20ada3`, root tree **`872118f256d10d234f64802546f6fcae5487bd98`** совпали. Для 91 путей (68 новых, 23 изменённых) Git postimage blobs проверены: 90/91 через `git apply` на старом OGSR архиве и точные blob hashes; для `GamePersistent.cpp` старый архив отличается по DX12, но old blob актуального GitHub совпадает с patch index, а новый root tree пересчитан по GitHub base + manifest — **EXACT MATCH**. Поддеревья `Layers`, `xrGame`, `xr_3da` и root SHA в точности совпадают с bundle. F2/UI selftest **70/70**, 5 cold starts, 2 queued reload/exit feature-off/on по логам PASS; PhysX V1/V2 callback Python validator повторно исполнен reviewer (exit 0), 3 draws/3 releases/3 lease0; CTest **10 PASS + 1 SKIPPED**; DX12 CPU **857 checks / 0 failures**, jobs **130/130, rendered=80, failures=0**. Изменения current `prypiat` после I3 базы — три **docs-only** коммита. **I3 SOURCE/EVIDENCE PASS WITH NOTES**; **J1 R2B integrated GPU readback/reset NOT RUN**, EXE/PDB/DLL SHA source-backed only (binary bytes/CI not provided), Windows tests не запускались reviewer. **G5.0 overall READY FOR PRE-MERGE VALIDATION / MERGE HOLD; G5.1 NOT STARTED**. [Независимый I3 review](p3.3g5.0i3-independent-review.md). Следующий узкий этап **G5.0-M0**: review branch/CI source & binary provenance + integrated J1 in-game GPU A/B, затем отдельное решение о merge.
-
-**G5.0 fast-track directive / H0 all-human prep (2026-11-08):** по прямому запросу ускорена дорога к **PhysX CPU ragdoll для всех подходящих человеческих NPC после смерти** (живое передвижение/AI на ODE; мутанты отдельным этапом). Код I3 уже содержит `-physx_all_humans`, V2 multi-instance и `-physx_max_ragdolls` (диапазон **2–40**, default 2), eligibility в `CCharacterPhysicsSupport::TryActivatePhysXRagdoll()` и fallback ODE при лимите/отсутствии static coverage/неподдержанной модели. **Наличие кода ≠ принятый массовый gameplay.** Утверждён [M0 Fast Merge + H0 all-human rollout task](p3.3-g5-m0-fast-merge-all-human-rollout.md): M0 закрывает **только** проверку точных исходников/бинарников и integrated J1 R2B GPU A/B без переписывания PhysX; H0 *параллельно, read-only* готовит реальную human-rig coverage, fallback metrics, матрицу 1→2→4→8→16 (32/40 только после performance review), DLC/quest NPC, save/load/loot и rollback. Тестовый H0 код в отдельной ветке, не менять замороженный I3. **M0 NOT RUN, H0 TASK DEFINED/NOT ACCEPTED, G5.0 MERGE HOLD, G5.1 NOT STARTED.**
-
-**G5.0-M0 independent review (2026-11-09): `M0 BLOCKED / integrated J1 R2B GPU NOT RUN`.** Архив `G5.0-M0-Review.zip`: **22 870 294 bytes**, SHA-256 `8CC42F9704CB730D362F76CC61B2D0B838467784C13A8465BA5D5B17523B2232`; ZIP **55 / CRC PASS**, `SHA256SUMS` **54/54 PASS**. Frozen I3 commit/tree **`760f487...`/`872118f...`** unchanged; 91/91 replay from exact `5cf20ada3` and `GamePersistent.cpp 08ec5cd→2bfddb` PASS **по replay logs** (I3 root Git tree independently verified previously). **Впервые reviewer независимо пересчитал SHA-256 из реальных байтов** обоих Release EXE, `ogsr_physx_runtime.dll` и четырёх PhysX DLL: **7/7 MATCH**. PE RSDS обоих EXE GUID/age **MATCH**, однако PDB bytes отсутствуют и PDB SHA report-backed; OS exit 0 дан в summary PowerShell receipt, не независимо replayed процессом. Feature-on/off startup/reload, 70 UI tests, PhysX V1/V2 3 collider draws + 3 `ReleaseAllV2` и 3 `lease_refs=0`, CTest **10 PASS + 1 SKIPPED**, DX12 standalone CPU 857/0 + jobs 130/130 failures=0 по первичным логам; callback Python validator reviewer повторно выполнил, exit 0. **GPU blocker independently verified:** `m0-j1-jupiter-bridge.log` падает на **отсутствии `jupiter.spawn` в `CALifeSpawnRegistry::load()`** до реального DX12 Draw; альтернативная сохранённая игра не найдена/не загружена, reviewed **test-only** `j1_test_look_at` camera/reset harness отсутствует в среде. **GPU A/B = NOT RUN (test-data/harness unavailable, не доказанный regression)**. H0 CSV: **223** stalker sections, **414** profiles, но source `configs.db` в ZIP отсутствует; V2 diagnostic подтверждает лишь две человеческие NPC-секции и **cap=2 → 2 PhysX + 1 ODE fallback** (3 cycles); 4/8/16 NOT RUN. **Next: M0-GPU1 — восстановить имеющиеся легальные CoP Jupiter game/spawn assets и ранее проверенный test-only J1 harness, исполнить GPU readback/reset A/B на неизменном I3 source, R4 Present/GBV/InfoQueue/shutdown. Не переписывать PhysX; G5.0 MERGE HOLD; G5.1 NOT STARTED.** [Полный независимый M0 review](p3.3g5.0m0-independent-review.md).
-
-**G5.0-M0-GPU1 independent review (2026-11-09): `GPU1 PASS WITH NOTES`, cumulative `M0 PASS WITH NOTES`, PhysX SOURCE INTEGRATION READY FOR CONTROLLED MERGE (NOT YET MERGED).** Archive `G5.0-M0-GPU1-Review.zip` **31 174 117 bytes**, SHA-256 `3B064113B942646FC06A91C2CE719DD9FF79EF967A1202E37003515F25CF731E`; ZIP **48/CRC PASS**, SHA256SUMS **47/47 PASS**. Independently recomputed SHA-256 of both GPU test-only EXEs and parsed their PE RSDS GUID/age (off/on same GUID, ages 12/13); actual PDB bytes absent. All **14 GPU logs** inspected: 7 scenarios per PhysX off/on, correct one-shot Draw vs skip, reset-before Draw rebinding epoch 3→4, reset-after consumed attempt no-repeat, zero-coverage and negative PNG expected FAIL, InfoQueue Debug Layer/GBV verdict PASS, shutdown complete in all runs (OS exit 0 report-backed). Independently decoded **12 PNGs**: 2560×1600 readback no-reset **10 623** non-clear pixels (bbox 1129,1099–2108,1599), reset-before **7430** (703,454–1617,1599), zero-coverage **0**. PhysX off/on **byte-identical** readback PNG for all relevant scenarios, matching prior R2B PNG SHA. **Two distinct** R4 Present screenshots (1707×1067) visually inspected, contain actual game scene + HUD. Test-only `j1_test_look_at`/`CJ1Harness` touches only `console_commands.cpp` and `x_ray.cpp`, absent from accepted frozen production commit `760f4872584137d2db822d027420d735f09e4f2f`. A/B means **same frozen integrated source PhysX toggle off/on**, not working preintegration `5cf20ada3` baseline: that separately reproduced old UI `0xC0000005` before GPU. Asset/save hashes report-backed, not included. Real TDR/long soak/clean Debug NOT RUN and not conflated with passed GPU1 gate. **G5.0-M0 functional last blocker CLOSED**; approved **local source-only merge-candidate** subject to review of exactly 91 approved files and no camera harness/binaries/assets. Actual push/merge into `prypiat` requires explicit owner authorization. G5.1 normal human NPC ragdoll stress **NOT STARTED**, default PhysX stays opt-in and ODE remains fallback. [Full independent GPU1 review](p3.3g5.0m0gpu1-independent-review.md).
-
-**G5.0-M1 independent review (2026-11-09): `PASS WITH NOTES / OWNER MERGE DECISION PENDING`.** Package `G5.0-M1-Merge-Candidate.zip` **233 009 bytes**, SHA-256 `2407CCEC72605D763B847B17448CC2CD232ADA133F68F57C9B97059BFA867E14`; ZIP **13/CRC PASS**, `SHA256SUMS` **12/12 PASS**. Full production patch **byte-for-byte identical to independently accepted G5.0-I3**, SHA `BCC95F1C...`; independently parsed **91 paths = 68 added + 23 modified, 26 038 insertions/61 deletions**, whitelist+Git postimage manifest **91/91** agree with patch; no GPU test-only camera/temporary hooks, no file additions outside `ogsr_engine/`. GitHub public first parent `9aa93fc50eeaaaba64f527a83a62106243a8a3ea`, tree `faf9e434cfd1f2827cd1d8a185370b7fb7eb14c3` independently confirmed. Replacing only its `ogsr_engine` subtree with accepted I3 engine subtree `61f6403a...` produces exactly **M1 root tree `1b19e19a1dba8f7e09f9cdc60cffe6a125098388`**. Independently reconstructed canonical Git commit hash from supplied metadata, parents/tree and exact commit message → **`fe0f7347d2dbbf3dc9b75d5f3ca2b1bf12b9535e`**, MATCH. Raw M1 Git object not packaged and should be checked on published review branch; local worktree clean and source-only claims additionally supported by submitted logs. No new Windows/GPU runs on M1 (source equivalent to tested frozen I3; prior M0+GPU1 accepted with notes). **M1 PASSED WITH NOTES: controlled source-only merge accepted for explicit owner decision, not yet published/merged.** Since audit docs commit advances `prypiat`, refresh and bring in docs-only commits before actual PR merge; stop if engine/DX12 differs. PhysX default OFF/ODE remains fallback; G5.1 all-human stress NOT STARTED. [Independent review M1](p3.3g5.0m1-independent-review.md).
-
-**G5.0 production source merge COMPLETED (2026-11-09):** владелец явно разрешил публикацию review branch и controlled source-only merge. В GitHub создан [PR #1](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/pull/1), merged=true, **merge commit `4e97ba9f6b4af5c419498de32cef0b82ba77e002`**, PR source commit `91bd1248368d31f2d696b40ebdc73c963f9e7f2b`. Подтверждено GitHub: **ровно 91 file path, 68 added/23 modified/0 deleted; только `ogsr_engine/`**. После merge дерево `ogsr_engine` **`61f6403ae8997121085c8a602bb11117822ccb7a` EXACT MATCH** независимо принятому frozen I3; `GamePersistent.cpp` blob `2bfddb749542ddc5ea6a32b18e6201cbd4385051`, `console_commands.cpp` `c1811931...`, `xrGame.vcxproj` `9cbe1f8...` и defaults `OgsrPhysXRuntime=false`, `OgsrPhysXRagdoll=false` подтверждены. Никаких GPU1 camera/test-only hooks, binaries, DB/game assets. Современные DX12 J1 R2B, R4 renderer и ODE baseline сохранены. **Source merge DONE; производственные Windows post-merge smoke/build/soak на новом GitHub HEAD всё ещё NOT RUN** (I3/M0/GPU1 ранее приняли источник-побайтово идентичного движка; не выдавать за свежие прогоны). **G5.1-HUMAN task теперь определён** в [postmerge acceptance spec](p3.3g5.1-human-npc-ragdoll-stress.md), но **1→2→4→8→16 реальных человеческих NPC ragdoll gameplay NOT RUN**; all-human flag не включён по умолчанию, движение живых NPC на ODE, мутанты отдельно.
-
-**G5.1 start directive (2026-11-09):** После owner-approved G5.0 source merge подготовлен узкий [S0–S2 postmerge execution gate](p3.3g5.1-s0-s2-postmerge-human-ragdoll-validation.md) с конкретными условиями: fresh normal Release feature-off/on без workaround, legacy ODE и две reload + clean exit, UI 70/70, CTest 10 PASS + 1 SKIPPED при отсутствии fixture, затем настоящий `CAI_Stalker` 1→2 PhysX и 3-й ODE capacity fallback при cap=2, rig/pose/static tiles, save/load/loot, DLL lease=0 и CPU/frame p50/p95/p99 относительно ODE. Код уже автоматически включает V2/multi/free при `-physx_all_humans`, `-physx_ragdoll_multi` конфликтует с V2; compile/runtime flags должны быть сверены. Это **только ТЗ: S0–S2 NOT RUN, G5.1 stress NOT ACCEPTED**, никакого default-on или мутантов.
-
-**G5.1 S0–S2 independent review (2026-11-09):** uploaded `G5.1-S0-S2-Review.zip` verified **114 255 054 bytes**, SHA-256 `A03BF097FCF515053E898C5CFAA62694BC451E85EAB0021ECFE94B57F6C25796`; ZIP **81 entries/CRC PASS**, `SHA256SUMS` **80/80 PASS**. Reviewer independently recalculated actual SHA-256 of four supplied EXEs, `ogsr_physx_runtime.dll`, all four PhysX SDK DLLs and included S2 save `g51_s2_after.scop`; EXE PE RSDS ages **1/2/12/13**, PDB SHA remains report-backed. Git source `48e50bd9915f7db3a2540d14257edddfc11487e9`, engine subtree `61f6403a...` — unchanged; newer `prypiat` docs only. S0: ten cold startups, UI **70/70**, CTest **10 PASS+1 SKIPPED**, V1-only callback 0, V2 **3 register/3 unregister/3 draw**, 9 instances, 3 ReleaseAll/lease0; DX12 CPU **857/0**, jobs **130/130 zero fails**, R4 startup PASS within raw evidence. **S0 normal reload matrix PARTIAL:** единственный S0 reload log использует test-only `bin_g51_ui` с diagnostic workaround=true, а не два отдельных обычных Release feature-on/off reload теста. S1 реальный `CAI_Stalker`: PhysX ownership committed **11 bodies/10 joints**, bone continuity `0.00015m`, 47 callbacks, ODE shell null, loot/inventory functioning, V2 lease zero, ODE comparison; **PASS WITH NOTES** (сырой S1 PhysX журнал имеет 5 игровых событий активации вместо 6 в отчёте, ODE показывает 6). S2: два V2 активных одновременно, третий **ODE capacity fallback at 2/2**, две разные sections, все 3 inventory interactions, скриншоты реальной сцены; at disconnect **two live V2 instances destroyed** before V2 scene lease0. **S2 core PASS WITH NOTES**, но **нет same-process disconnect→new level load**, сохранение загружается в другом процессе без post-load NPC owner/pose evidence (**save load PASS, ragdoll persistence NOT VERIFIED**), visual-model diversity unresolved, coverage-negative NOT RUN. S2 p99 **39.9911ms vs ODE 33.4027ms (+6.5884ms)** на ~30FPS cap и неодинаковых frame windows; per-frame raw samples/CPU physics timing отсутствуют, причинность не доказана. **G5.1 S0–S2 CONDITIONAL PASS; S3/S4/S5 (4/8/16) NOT ACCEPTED**. Required narrow [S2R1 evidence closure](p3.3g5.1-s2r1-lifecycle-perf-closure.md): normal no-workaround reload both modes, same-process active-ragdoll reload, post-save NPC verification and uncapped repeat p99/CPU physics benchmark. [Independent review](p3.3g5.1-s0s2-independent-review.md). No rewriting PhysX; defaults remain OFF.
-
-**G5.1-S2R1 independent review (2026-11-10): BLOCKED on same-process live-2 V2 ragdolls → deferred disconnect → new level load.** `G5.1-S2R1-Review.zip`: **21 310 439 bytes**, SHA-256 `62DFBFDE81867BFA6D6496C3F538CC4DB5BF187F0A922A8D5EDBF720AAE92553`, **48 ZIP entries CRC PASS**, `SHA256SUMS` **47/47 PASS**. Feature-off/on EXE + five runtime/SDK DLL SHA recomputed independently, EXE RSDS **`{22997a6e-916d-413b-bdde-f01d7470f33a}` age 7 off / 6 on**; PDB bytes not provided, final feature-on PDB hash unavailable. R1-A **four separate test-only UI driver runs** (two per build with `OgsrDiagnosticRuntimeWorkaround=false` by report): each 2 load/2 disconnect, OS exit 0 by runner JSON. R1-B saved `g51_s2_after.scop` loads, NPCs 7198/7213/7225 dead ODE owner/shell, 47 bones finite, inventories 11/9/8; **PhysX rigid state is not serialized**, ODE corpse restoration is expected. In the valid live-2 hang run, `live=2 scene=(0,1) lease_refs=3`, then V2 teardown remaining/live 0, lease refs 0, both wrappers released and last `S2R1_TEARDOWN: after hud` at 13:01:34.376; **no level down/start**. This marker is **before optional camera teardown callback and destructor return**, so root call is NOT proven; no thread stacks attached; existing 4.6GB full dump is local only. **NEW evidence F1:** build log compiles `ogsr_s2r1_harness.cpp` and test-only patch references it, but implementation source is **missing from ZIP and patch** (patch UTF-16LE); test driver not reproducible, possible lifecycle cause not auditable. R1-C six raw CSV independently recalculated: 2401 samples per CSV (incl markers); frame p99 median **PhysX 33.4894 vs ODE 33.4718ms**; **PhysX-3 p99 60.8378ms, 217 frames >50ms, PhysX CPU step max 35.1611ms** (also 32.7122/31.6157), so no blanket claim that all hitches are physics-unrelated. Real visual both `sim_default_killer_0/1` = `stalker_merc_2`, 47 bones; diversity still untested. **S2R1 BLOCKED, 4/8/16 S3–S5 HOLD**. Next [G5.1-S2R2 narrow root-cause task](p3.3g5.1-s2r2-live2-disconnect-hang.md): recover missing test CPP, WinDbg text thread stacks from existing dump, bracket final destructor/Console/menu/persistent/EventAPI, 0/1/2-ragdoll A/B and only then minimal fix; never commit harness to production. [Full independent S2R1 review](p3.3g5.1-s2r1-independent-review.md). Source engine unchanged; PhysX remains default OFF.
-
-**G5.1-S2R2 independent review (2026-11-10): `PASS WITH NOTES` — S2R1 hang = TEST-ONLY harness early-return bug, не production PhysX deadlock.** Evidence `G5.1-S2R2-Review.zip` **73 861 417 bytes**, SHA-256 `27C09FB9D00EBA3AADCD24D661423E345A4E85022336E0813ED397E59E7EE037`; 121 entries CRC PASS, `SHA256SUMS` **120/120 PASS**. Независимо реконструированы **старый и новый test-only `ogsr_s2r1_harness.cpp`** из UTF-8 patches: 373/498 lines and exact Git blob SHA. В S2R1 глобальный `if (!g_pGameLevel || !...bReady) return;` расположен **перед** `phaseDisconnectWait`, поэтому после уничтожения уровня никогда не ставился `KERNEL:start`; в S2R2 эта фаза вынесена выше guard. Новый valid mini-dump имеет `MDMP` + module RSDS dump-build age 1, WinDbg text shows `CMainMenu::OnRender`/Theora normal menu rendering, не PhysX wait; **dump-build PDB не приложен**, old 4.6GB dump был невалиден **по текстовому отчёту разработчика**, его bytes reviewer не видел. Final feature-on EXE `8CB1F481...` and included 175MB PDB `4BA72B60...` **independently SHA-256 MATCH + PE/MSF7 PDB GUID `D557CBDA...` age 5 exact match**; feature-off EXE age 2 PASS, feature-off PDB bytes absent. Контроли real-game event reload **0/1/2 live, released V2 scene, ODE off ×2 runs ×2 cycles**, normal menu, callback/destructor/end-of-event markers, new-level ready, exit=0 по runner JSON; additionally final feature-on live-2 ×2 cycles PASS. Два live перед каждым disconnect, V2 teardown `lease_refs=0`; **production fix patch EMPTY (0 bytes)**, все изменения instrumentation/harness test-only, source `ogsr_engine` `61f6403a...` unchanged. Шесть новых raw CSV независимо пересчитаны: frame p99 ODE **33.404–33.464 ms**, PhysX **33.404–33.460 ms**, PhysX wall step mean **0.312–0.327 ms**, CPU mean **0.049–0.060 ms**, CPU p99 **0.087–0.106 ms**, max **0.572 ms**, **zero steps >5ms**; прежние 31–35ms outliers в новых прогонах не повторились, но FPS ~30 pacing и тестовый WPO/LTCG off, definitive uncapped production perf **NOT VERIFIED**. **S2R2 PASS WITH NOTES; S3 4-real-human-ragdoll opt-in TESTING AUTHORIZED, S3 NOT RUN**; S4/S5 8/16 и PhysX default-on HOLD. [S2R2 independent review](p3.3g5.1-s2r2-independent-review.md), [S3 task](p3.3g5.1-s3-four-human-ragdolls.md).
-
-**Historical high-count PhysX rediscovered (2026-11-10):** В P3.3 экспериментальном [all-human smoke 4/8/32/40](p3.3-historical-all-human-32-40-smoke.md) уже сообщалось о **4, 8, 32, 40 одновременно активных PhysX ragdolls**, capacity ODE fallback, повторном использовании слота, 3 сессиях/2 reload и lease_refs=0. Для 32 записано **55 dropped physics steps**, для 40 **57**, FPS 53.9–111.2. Исторический исходный документ `docs/p3.3-experimental-all-human-ragdolls.md` (отдельно отсутствует в текущем prypiat) восстановлен из `G5.0-I1-Review.zip` → `G5.0-I1-Source.patch`; его Git blob `6fc48fbc22653be68ed14803ce007c47515b5410` независимо пересчитан. **Сырые 32/40 логи в доступном I1 review ZIP отсутствуют; предыдущая G4.2-R1 review отдельно исключала эти stress runs из своего объёма.** Это historical reported diagnostic smoke, не независимая production G5.1-приёмка разных visual rigs, static collisions и performance p99. **S3/S4/S5 NOT RUN означает «ещё не принято на нынешней mainline», а не «никогда не тестировали свыше 2 NPC».** Повторный 32/40 smoke без новой диагностической цели не требуется.
-
-**Tech Lead / owner decision — unified human-ragdoll G5.1 testing (2026-11-11):** по прямому предложению владельца проекта **убраны отдельные approval gates на 4 и 8 NPC перед тестом на 16**. Исторические P3.3 smoke 4/8/32/40 уже сообщали о high-count capacity, а незакрытые риски относятся к postmerge разным actual visual rigs, владельцу ODE/PhysX, static collisions, loot, lifecycle и измеримой производительности. Утверждён [G5.1-S3R: ONE direct 16-real-human campaign](p3.3g5.1-s3-direct-16-human-validation.md): при 4 и 8 **только checkpoints/early-stop внутри одного испытания**, затем 16 одновременно реально PhysX-owned NPC, matched ODE feature-off vs PhysX feature-on (минимум 3+3 прогона), 16-live unload/reload, разные validated runtime visual paths, CPU/wall/frame p99 и память, source/binary hashes и **одно независимое ревью**. Старое [S3(4) задание](p3.3g5.1-s3-four-human-ragdolls.md) сохраняется как superseded, прежние исторические вердикты неизменны. **Статус: TASK AUTHORIZED FOR TESTING / NOT RUN; S4/S5 per-count approval gates RETIRED, not retroactive PASS.** Остановка при первом критическом сбое; PhysX default OFF и ODE fallback, никаких production patches/merge, мутантов, живого PhysX locomotion или дополнительных 32/40 trials без нового решения владельца.
-
-**Исторические наблюдения/мониторинг:** (1) legacy v1 registration исправлен в I1, V1-only/V2 валидатор повторно PASS на I3, но mixed transitions отдельно не проверены; (2) исторический no-vis `0xC0000005` в `CLevel::IR_OnMouseMove` не воспроизведён в поздних коротких reload, однако root cause остаётся **UNRESOLVED/MONITOR**. Не приписывать автоматически PhysX.
-
-**P3.3-G5 — Real Gameplay Readiness.** Scope freeze: не добавлять новые физические возможности. Цель — доказать пригодность существующего PhysX ragdoll для обычной игры OGSR DX11/R4 при ODE movement/AI, ODE fallback и отсутствии регрессий.
-
-| Гейт | Требуемые доказательства | Статус |
+| Направление | Действие | Результат |
 |---|---|---|
-| G5.0 — provenance/build | I3/M0/GPU1 independently accepted source/binary/UI/PhysX/DX12 GPU evidence; **PR #1 MERGED** with 91 source paths and exact accepted engine tree; DX12/R4/ODE kept, feature default OFF; fresh Windows postmerge smoke NOT RUN | **SOURCE MERGED / G5.0 CLOSED AS SOURCE INTEGRATION, postmerge smoke PENDING** |
-| G5.0-I2 — baseline UI startup | [Независимый review](p3.3g5.0i2-independent-review.md): UAF root cause доказан; UI fix + 5× cold baseline + feature-on/off startup; reload/exit crash in frame-callback harness требует независимого воспроизведения | **I2-A PASS, I2-B startup PASS (limited), reload/exit BLOCKED; I2 overall BLOCKED** |
-| G5.0-I2-R1 — reload/exit isolation | [Независимый review](p3.3g5.0i2r1-independent-review.md): 2 queued-event reload, shutdown, PhysX v1/v2 lease/callback, CTest и DX12 smoke; **новый F1: m_intro Stop→callback self-delete / etsPlayEachItem early return** | **EVIDENCE PASS; SOURCE LIFETIME BLOCKED / MERGE HOLD** |
-| G5.0-I2-R2 — intro teardown ownership | [Независимый review](p3.3g5.0i2r2-independent-review.md): F1 forced teardown принят, 48/48 selftests ×2, reload/exit, PhysX V1/V2 и DX12 smoke; обычный Stop idempotence F2 note, 5/6 patch replay | **F1 PASS WITH NOTES; R2 CONDITIONAL PASS, MERGE HOLD** |
-| G5.0-I3 — immutable source integration | [Independent review](p3.3g5.0i3-independent-review.md): 91-file source, Git commit/tree exact SHA, F2, builds, 2 reload+exit, PhysX CTest and V1/V2, DX12 CPU/jobs; in-game GPU NOT RUN | **SOURCE/EVIDENCE PASS WITH NOTES** |
-| G5.0-M0 — premerge compatibility | [M0 audit](p3.3g5.0m0-independent-review.md) + [GPU1 acceptance](p3.3g5.0m0gpu1-independent-review.md): exact 91-file source replay, independent real EXE/DLL PE SHA, UI/PhysX CTest logs and successfully executed Jupiter J1 in-game GPU readback/reset A/B | **PASS WITH NOTES / READY FOR OWNER-APPROVED MERGE** |
-| G5.0-M0-GPU1 — in-game GPU A/B | [Independent GPU1 review](p3.3g5.0m0gpu1-independent-review.md): 14 raw GPU logs, 12 image pixel oracle, off/on byte-identical readbacks, reset-before/after, negative cases, Debug Layer/GBV, R4 Present | **PASS WITH NOTES** |
-| G5.0-M1 — controlled PhysX merge candidate | [PR #1](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/pull/1) successfully **merged** after explicit owner consent. Mainline merge commit `4e97ba9f6b4af5c419498de32cef0b82ba77e002`; 91/91 reviewed paths, resulting `ogsr_engine` tree matches accepted I3. No camera harness, SDK binaries or game assets | **MERGED / SOURCE PASS; new Windows smoke pending** |
-| H0 — all-human NPC rollout preparation (parallel) | [Independent M0 review](p3.3g5.0m0-independent-review.md): CSV 223 stalker sections/414 profiles, cap=2 diagnostic 2 PhysX + 1 ODE fallback ×3; only two NPC sections runtime-tested. 4/8/16 and model coverage pending | **COVERAGE MAP COMPLETE AS REPORT; WIDE GAMEPLAY NOT ACCEPTED** |
-| G5.1 — normal gameplay | [Consolidated G5.1-S3R direct-16 campaign](p3.3g5.1-s3-direct-16-human-validation.md): S1/S2 and S2R2 accepted narrow evidence; postmerge 16 unique real PhysX-owned human NPCs with varied visual rigs, collisions, 16-live reload, same-save ODE vs PhysX A/B and raw p99/CPU/memory. Intermediate 4/8 counts are **in-run fail-fast checkpoints, NOT separate approval gates** | **S2R2 PASS WITH NOTES; OWNER AUTHORIZED S3R DIRECT-16 TESTING (2026-11-11); S3R NOT RUN; FULL G5.1 NOT ACCEPTED** |
-| G5.1-S0/S1/S2 — postmerge rollout gate | [Independent source/log review](p3.3g5.1-s0s2-independent-review.md): S1 1 real PhysX 11 bodies/10 joints, S2 2 simultaneous PhysX + 3rd ODE at capacity, teardown/lease0; 80/80 manifest, real binaries; S0 normal reload workaround-only, no same-process S2 reload, post-load ragdoll state/perf unresolved | **CONDITIONAL PASS; lifecycle/perf closure before S3 acceptance** |
-| G5.1-S2R1 — historical blocked test-only driver | [Historical independent review](p3.3g5.1-s2r1-independent-review.md): reported hang after teardown, missing CPP and 31–35ms CPU step tail; **root cause now identified** as test-only phase/level-null early return, resolved for subsequent tests in S2R2; no production fix | **HISTORICAL BLOCKED, superseded by S2R2** |
-| G5.1-S2R2 — live2 lifecycle source/hang root-cause | [Independent S2R2 review](p3.3g5.1-s2r2-independent-review.md): reconstructed old/new test-only harness, matched final EXE/PDB, mini-dump menu render, 0/1/2/release/ODE ×2 runs ×2 cycles; V2 leases=0; 6 CSV new perf recomputed, no recurring spike; production unchanged | **PASS WITH NOTES; S3 TESTING UNBLOCKED** |
-| G5.1-S3R — direct 16 concurrent real human ragdolls | [Single 16-human acceptance specification](p3.3g5.1-s3-direct-16-human-validation.md) supersedes [historical S3 4-only plan](p3.3g5.1-s3-four-human-ragdolls.md). Real 16 PhysX-owned unique IDs, multiple real visual/rig families, ownership/pose/static collision/loot, 17th ODE fallback, 16-live reload+ODE corpse restoration, ≥3 matched ODE/PhysX perf CSV sets and independent review; 4/8 checkpoints inside the same run | **AUTHORIZED FOR CONTROLLED TESTING ONLY / NOT RUN; independent review pending; default-on, production merge, mutants and 32/40 expansion HOLD** |
-| G5.2 — save/load/lifecycle | Повторные сохранения/загрузки и level reload с ragdolls, выход из игры; до/после counts registry/callbacks/scene leases; нет stale snapshots, двойной симуляции, UAF | NOT RUN |
-| G5.3 — stability | Overlay on/off, повторные запуски и длительная игровая сессия, раздельная диагностика legacy callback и `IR_OnMouseMove` no-vis crash; fail-closed при ошибках | NOT RUN |
-| G5.4 — measured performance | На одном save/железе ODE baseline vs PhysX feature-on: physics CPU p50/p95/p99, кадр p50/p95/p99, память и рост live bodies; без подмены игровых замеров smoke/harness | NOT RUN |
-| G5.5 — independent review | Raw evidence manifest, commit hashes, воспроизводимые команды, source diff, runtime-логи, визуальная проверка, независимый verdict | NOT RUN |
+| ALife lifetime | Источник post-load `GE_DESTROY`, corpse ID, одинаковый save PhysX off/on, loot | Event producer и отсутствие потери corpse/inventory |
+| Long-frame | Синхронные CPU/worker/GPU traces, dropped ticks и physics step p95/p99 | Причина stalls, не предположение |
+| Static collision | Dense/empty/boundary, cache/cooking, unload/revisit | Контакты и bounded memory |
+| Review | Targeted independent проверка только нерешённых задач | Решение по исправлению, без повторного широкого 16 NPC теста |
 
-**Приёмка G5:** PASS только если реальный gameplay, save/load/reload, CPU/memory budget (согласованный по baseline), provenance и независимый review проходят все критичные гейты. Любой необъяснённый crash/lifetime violation — блокер соответствующего гейта. G4.2-R1 PASS не равен G5 PASS. Данный трек не блокирует F4.0/DX12.
+**R2 NOT RUN.** [Подробное ТЗ](p3.3g5.1-s3r-r2-targeted-followup.md); переносимые физические rig и массы NPC остаются отдельными задачами.
 
-### P-S — адаптация PhysX к скелету модели (решение 2026-10-25; PLANNED)
+> **Инженерная спецификация из истории проекта — Автоматическая адаптация PhysX к реальным skeleton metadata.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
+
+#### P-S — адаптация PhysX к скелету модели (решение 2026-10-25; PLANNED)
 
 **Требование:** PhysX ragdoll должен строиться по фактической иерархии костей и физическим метаданным загруженной модели X-Ray, а не по жёстко зашитому списку костей одного сталкера. Существующие `CCharacterPhysicsSupport::CreateSkeleton/CreateShell`, `PHGeometryOwner`, `PHElement` использовать как исходный материал для аудита и переноса данных. **Это требование к будущему адаптеру, не подтверждение уже работающего PhysX auto-rig.**
 
@@ -2545,9 +867,11 @@ CoP/модовых материалах, **не подтверждены в на
 
 **Первый сквозной критерий успеха:** один физический скелет NPC в OGSR DX11, созданный из исходной модели и игровой позы, симулируется PhysX и правильно отображается в мире; весь остальной gameplay остаётся на ODE. Производственные гарантии P3 не объявлять выполненными после P2.
 
-**Ссылка:** [Portable PhysX ADR](physics-portability-adr.md). **Статус P (2026-11-11):** G5.0 owner-approved PhysX source-only PR #1 MERGED; unchanged engine tree `61f6403ae8997121085c8a602bb11117822ccb7a`. S1 one and S2 two real human PhysX ragdolls + third ODE fallback PASS WITH NOTES. **S2R1 apparent live-2 disconnect hang traced to a test-only harness early-return before `phaseDisconnectWait`; S2R2 independent PASS WITH NOTES**, 0/1/2 live & release/off 2×2 queued level transitions in source-equivalent Windows logs, lease0, no production fix. Final feature-on PDB and binary independently matched; six raw perf CSV independently recomputed, ~30 FPS pacing and true uncapped production perf unverified. **Owner decision 2026-11-11: [single postmerge direct-16 real-human S3R test](p3.3g5.1-s3-direct-16-human-validation.md) AUTHORIZED / NOT RUN; 4/8 now internal checkpoints, not sequential independent acceptances.** PhysX default-on, new production implementation/merge, mutants, living locomotion and 32/40 repeat NOT AUTHORIZED. Test-only changes remain outside production.
+**Ссылка:** [Portable PhysX ADR](physics-portability-adr.md). **Статус P (2026-11-11):** G5.0 owner-approved PhysX source-only PR #1 MERGED; unchanged engine tree `61f6403ae8997121085c8a602bb11117822ccb7a`. S1 one and S2 two real human PhysX ragdolls + third ODE fallback PASS WITH NOTES. **S2R1 apparent live-2 disconnect hang traced to a test-only harness early-return before `phaseDisconnectWait`; S2R2 independent PASS WITH NOTES**, 0/1/2 live & release/off 2×2 queued level transitions in source-equivalent Windows logs, lease0, no production fix. Final feature-on PDB and binary independently matched; six raw perf CSV independently recomputed, ~30 FPS pacing and true uncapped production perf unverified. **S3R 16-live controlled-gate independent Codex PASS WITH NOTES / TECH LEAD ACCEPTED WITH NOTES; full G5.1 REQUEST CHANGES/HOLD.** [Codex audit](p3.3g5.1-s3r-codex-independent-review.md), [Tech Lead decision](p3.3g5.1-s3r-techlead-decision.md), [targeted R1 follow-up](p3.3g5.1-s3r-r1-targeted-evidence.md). Three P1s: wrong savecheck EXE/no root stack, 178 dropped ticks and 60 raw intervals >50ms, ordinary ALife geometry cap fallback 10/11. PhysX stays default OFF; no production merge/PhysX locomotion/mutants/new 32/40 stress authorized. **R1 (2026-11-11) author targeted evidence delivered, Tech Lead ZIP/preimage/perf/static-matrix pre-reviewed with notes; independent Codex R1 review PENDING.** [R1 detailed tech lead audit](p3.3g5.1-s3r-r1-techlead-prereview.md). Static budget 3-constant proposal remains unmerged/default OFF; regular ALife corpse lifecycle and optimized long-play performance still HOLD. **R1 now independently reviewed by Codex: A REQUEST CHANGES (local invalid graph crash mechanism PROVEN; corpse GE_DESTROY sender unknown); B REQUEST CHANGES (3+3 raw data, 8 drops, long frame source unproven); C NARROW PASS WITH NOTES (11/11 one normal ALife scene using test-only budgets).** [Review](p3.3g5.1-s3r-r1-codex-independent-review.md), [Tech Lead decision](p3.3g5.1-s3r-r1-techlead-decision.md), [R2 focused follow-up](p3.3g5.1-s3r-r2-targeted-followup.md). R1 overall REQUEST CHANGES; 3-constant patch, G5.1 default-on and production rollout HOLD; R2 test-only authorized/not run.
 
-### P-M — Индивидуальная масса NPC и подвижность экипировки (решение 2026-10-25; PLANNED)
+> **Инженерная спецификация из истории проекта — Масса/экипировка и независимая мобильность NPC.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
+
+#### P-M — Индивидуальная масса NPC и подвижность экипировки (решение 2026-10-25; PLANNED)
 
 **Принцип:** *масса определяет реакцию персонажа на физические воздействия, а экипировка и её механизмы — насколько хорошо он может эту массу перемещать*. Не связывать скорость ходьбы напрямую с общей физической массой.
 
@@ -2572,8 +896,485 @@ CoP/модовых материалах, **не подтверждены в на
 **Порядок и статус:** P-M0 можно исследовать параллельно как независимый ODE baseline; P-M1/P-M2 — только после отдельных тестов; P-M3 не подменяет первый P2 ragdoll. **PLANNED / NOT IMPLEMENTED.** Не блокировать F4.0, DX11/R4 и исходные P0–P6.
 
 
+## 10. Оптимизация больших миров и архитектура будущего
 
-## Направление VFX — базовая физика среды → улучшение аномалий (решение 2026-10-25; PLANNED)
+Отдельные дальние направления не блокируют текущие F4.1/E и F4.2. Прежде чем менять subsystem, измерять реальный bottleneck и сохранять R4 fallback.
+
+> **Инженерная спецификация из истории проекта — Общая многопоточность всего движка.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
+
+### Этап H — Многопоточность и производительность всего X-Ray (после RT-теней и отражений)
+
+**Цель:** после работающих **G3 RT-теней** и **G5 RT-отражений**
+проверить, насколько эффективно OGSR использует многоядерный CPU и
+готовит кадры для DX12/DXR. Оптимизировать реальные узкие места, а не
+распараллеливать код по предположениям. **DX11 baseline сохранить.**
+
+**Различие между F3.5 / F6 / H:** F3.5 заранее определяет безопасные границы
+многопоточного **CPU-side DX12 renderer** и испытывает минимальный parallel
+recording prototype **до F4**. F6 стабилизирует и оптимизирует готовый игровой
+рендер по измерениям. H — **сквозной аудит simulation/A-Life/physics/AI и
+игрового движка** после затратных RT-эффектов; не откладывает фундамент F3.5.
+
+| Подэтап | Работа | Гейт / проверяемый результат |
+|---|---|---|
+| **H0 — исходные профили** | Ещё до DXR сохранить воспроизводимые CPU/GPU frametime, 1% low, загрузку потоков, draw calls и накладные расходы синхронизации в одинаковых сценах/настройках DX11 и DX12. Инструменты — Tracy, Visual Studio Profiler, PIX/ETW по применимости. | Есть baseline, методика и конфигурация замеров, чтобы отделять регрессии DXR от старых ограничений X-Ray. |
+| **H1 — аудит многопоточности** | **После G3 и подтверждённых RT-отражений G5** исследовать реальный frame loop, main/render threads, A-Life/AI, физику, анимации, culling, очереди рендера, загрузку ресурсов, создание PSO, worker/job systems, mutex/lock contention, ожидания CPU↔GPU и распределение задач по ядрам. Сначала составить карту существующих потоков и зависимостей, затем снять профили тяжёлых игровых сцен. | Markdown-отчёт с картой потоков, горячими участками, величиной блокировок и перечнем приоритетных проблем **с измеренным вкладом в frametime**; никаких архитектурных переписываний на стадии аудита. |
+| **H2 — адресная оптимизация** | По результатам H1 выносить независимые задачи simulation/A-Life/AI/physics в workers, уменьшать блокировки и main-thread stalls, улучшать сквозной streaming и связку игры с рендером. Развивать, но не изобретать заново, F3.5/F6 parallel D3D12 recording; дальнейшее масштабирование только по измеренной выгоде. | Для каждой правки — изолированный diff, до/после CPU ms, GPU ms, frametime/1% low, отсутствие новых race/deadlock, validation errors и потери корректности игрового поведения. |
+| **H3 — масштабирование и регрессии** | Проверить несколько сцен (NPC/A-Life, тяжёлая геометрия, RT-тени/отражения), разные нагрузки и число доступных CPU-потоков; сравнить DX11/DX12, проверить стабильность длительных сессий. | Воспроизводимый regression suite и таблица выигрыша/потерь; откат изменений без пользы; DX11 fallback и корректность игровой логики сохранены. |
+
+**Правила H:**
+- H1 начинается **после рабочих RT-теней и RT-отражений**, а не после одного
+  DX12 Clear/Present. **Это не запрещает ранний F3.5 — архитектуру и
+  тестирование многопоточного DX12 до F4.** RTGI и прочие тяжёлые эффекты
+  можно планировать отдельно по итогам замеров.
+- Низкая загрузка GPU сама по себе не доказывает bottleneck главного потока:
+  сопоставлять CPU/GPU timeline, очереди, ожидания и профиль конкретной сцены.
+- Не заменять целиком scheduler, физику или AI, не вводить «многопоточность
+  везде» и не переключать DX11 на новый backend ради оптимизации.
+- Все изменения вносить поэтапно: **профиль → гипотеза → минимальная правка
+  → измерения → регрессия → решение оставить/откатить**.
+
+**Статус:** ⬜ **NOT STARTED**. H0 — запланирован как ранний baseline;
+H1–H3 — после указанных RT-рубежей. Реализованных оптимизаций этапа H пока нет.
+
+
+
+> **Инженерная спецификация из истории проекта — World Partition и асинхронная загрузка.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
+
+### Этап I — World Partition и асинхронный World Streaming (план; не реализован)
+
+**Цель:** по мере движения игрока подгружать и освобождать GPU/CPU-ресурсы секций мира без остановки кадра, сохраняя совместимость с классическими переходами между уровнями. **Это не тождественно frustum culling:** объект может не рисоваться, но оставаться резидентным; игровой AI/A-Life не должен автоматически выгружаться вместе с его рендер-представлением.
+
+| Подэтап | Работа | Гейт / проверяемый результат |
+|---|---|---|
+| **I0 — аудит и метрики** | Исследовать существующие OGSR level geometry, details/trees, visual/LOD formats, spatial DB, lifetime и владение ресурсами, загрузчик уровней, Game/A-Life. Снять RAM/VRAM/frametime и причины блокировок в нескольких сценах; установить интерфейс секций без допущения о текущем формате данных. | Документ: что уже делится на части, что загружается монолитно, где безопасна выгрузка, матрица рисков. Никакого рефакторинга в I0. |
+| **I1 — пространственные секции** | Прототип manifest/index с AABB/иерархическими ячейками и ссылками на ресурсы; поддержать неравномерное деление для леса, зданий, подземелий; reference counting общих ресурсов. | Дебаг-оверлей границ и список ресурсов секции; повторяемые тесты загрузки/выгрузки небольшого тестового участка. |
+| **I2 — async IO / upload / eviction** | Рабочие очереди чтения/декомпрессии, CPU staging, D3D12 upload queues/fences, budgets, residency, безопасный deferred destruction после GPU fences; приоритет ближайших/ожидаемых секций, контроль thrashing. | Нет заметных main-thread IO stalls, use-after-free, GPU validation errors; RAM/VRAM и worst-frame измерены до/после. |
+| **I3 — predictive streaming** | Приоритет от 3D camera position, frustum, скорости/направления и предполагаемого маршрута; hysteresis, предзагрузка на поворотах/при подъёме и запасные LOD при cache misses. | Тестовые маршруты с резкими поворотами и подъёмами, статистика late loads и видимых pop-in; отсутствие жёстко фиксированного радиуса в качестве единственного критерия. |
+| **I4 — compatibility / stress** | Сохранение старого режима загрузки уровней, дебаг-инструменты, memory pressure, частые перемещения, alt-tab/resize, cold/warm cache, DX11 fallback. | Откат одной настройкой/сборкой; длительная сессия без утечек и повреждений ресурса, критерии измеряются на фиксированных маршрутах. |
+
+**Зависимости:** I0 можно исследовать параллельно F3–F4; GPU-resident streaming внедрять после F4 и базовой синхронизации F6 (с использованием правил ownership/snapshot из F3.5). Не делать streaming обязательным блокером G0–G3. Не обещать абсолютного отсутствия stalls до замеров и настройки бюджета.
+
+
+
+> **Инженерная спецификация из истории проекта — Visibility/LOD/растительность/тени.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
+
+### Этап J — Height-Aware Visibility, LOD, растительность и тени (план; не реализован)
+
+**Цель:** устранить заметное «появление в пяти метрах» травы, деревьев и теней без безусловного увеличения дальности рисования. J использует менеджер секций I, но **видимость, уровень детализации, резидентность и тенеобразование остаются разными решениями**.
+
+| Подэтап | Работа | Гейт / проверяемый результат |
+|---|---|---|
+| **J0 — инвентаризация** | Проверить реальные форматы и механизмы progressive/static LOD, деревьев, detail objects, foliage shaders, CSM/sun, существующие shadow LOD и impostors непосредственно по исходникам и ассетам текущей ветки. | Матрица «существует / нуждается в конвертере / отсутствует»; никаких предположений, что все модели уже имеют пригодный LOD. |
+| **J1 — система высот** | Определить единый vertical datum: условное **0 м относительно согласованного уровня моря** как метаданные мира; per-level vertical offset из локального X-Ray Y (ось проверить в коде), без перемещения старой геометрии. Хранить altitude камеры, AGL (над поверхностью), 3D camera pose, FOV, скорость. Геодезическую привязку к реальному уровню моря делать только при наличии достоверных исходных данных и datum. | Два тестовых уровня с разными локальными нулями дают непрерывную высоту, корректны на крыше/холме/в подвале; старые уровни не ломаются при отсутствии метаданных. |
+| **J2 — visibility и screen-space LOD** | Выбирать LOD по projected screen-space error/размеру, применить hysteresis, dither/cross-fade и стабильные temporal переходы; окклюзию и дальний силуэт считать отдельно; поддержать HLOD/impostors для горизонта, terrain tiles для дальнего рельефа. | Одинаковые маршруты у земли и на высокой точке: дальние силуэты сохраняются, в движении нет заметного popping/мерцания, LOD переключается стабильно. |
+| **J3 — vegetation streaming** | Секции деревьев/detail grass, плотность и анимация по бюджетам, density LOD и HLOD леса, предзагрузка растительности до входа в кадр; proxy fallback при запоздавшем детальном ассете. | Нет очевидной растительности, появляющейся непосредственно перед игроком; измерены density, pop events, GPU ms, RAM/VRAM на лесной сцене. |
+| **J4 — shadow coverage** | Согласовать растительный LOD и caster LOD с cascaded shadow maps; **shadow casters включать также вне frustum камеры**, если они отбрасывают тени в видимую область. Стабилизация cascades, blend/hysteresis, distance shadow representations / контактные тени — по измерениям. | На солнце и при ходьбе по лесу нет резкого включения теней у ног; проверены motion/camera height, GPU ms и shimmering. |
+| **J5 — DXR integration** | Streaming-aware BLAS/TLAS, выбор RT proxies для растительности, alpha-tested foliage, ограничение RT-caster region по влиянию света и памяти, async rebuild/refit по валидным гейтам G. | Отсутствуют missing RT shadows/invalid TLAS при границах секций, корректный raster fallback, DXR cost измерен. |
+
+**Принцип:** высота над морем — **общая координатная ссылка**, а не магическая формула дальности; обзор определяется геометрией/окклюзией, AGL и проектируемым размером объектов. Для distant shadows не просто расширять CSM без бюджета: допустимы HLOD/proxy, impostors, baked/distant occlusion по качеству.
+
+**Зависимости:** J0–J1 проектировать после I0, части J2/J4 можно прототипировать после F4 и до полного streaming; J3 требует I1–I3; J5 — после G1–G4 + I2. DX11-сохранность обязательна.
+
+
+
+> **Инженерная спецификация из истории проекта — Seamless World, пока концепция.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
+
+### Этап K — Seamless World / экосистема бесшовных модов (долгосрочно, не реализовано)
+
+**Цель:** после внедрения I/J предоставить техническую возможность создавать бесшовные объединённые регионы без экранов загрузки. Это **не отдельный режим рендерера или движка** и не обязательное автоматическое объединение старых уровней. Существующие level transitions и моды продолжают работать; новые проекты смогут использовать streaming для перехода между регионами без загрузочного экрана.
+
+| Подэтап | Работа | Гейт / проверяемый результат |
+|---|---|---|
+| **K0 — world composition contract** | Global transform/coordinates (при больших размерах camera-relative GPU positions / precision strategy), per-level offsets, границы, порталы и региональные метаданные, отдельная система абсолютной высоты J1. | Технический формат сцепления двух тестовых уровней и правила миграции/версий, без копирования игровых ассетов в репозиторий. |
+| **K1 — render-only crossing** | Бесшовный рендер двух тестовых регионов на I/J, не обещая seamless AI; текстуры, геометрия, небосвод и освещение непрерывны. | Проход через границу без загрузочного экрана и заметного скачка геометрии/экспозиции, фиксированные frametime/VRAM. |
+| **K2 — gameplay persistence** | Сериализация/переход владения игровыми сущностями, A-Life offline/online, межрегиональные navmesh/AI paths, физика, звуки, задания, сохранение/загрузка, спавн. | NPC/объекты/квесты не дублируются и не пропадают, долговременный переход туда-обратно и save/load воспроизводимы. |
+| **K3 — modding tools и compatibility** | Утилита сборки world manifest, валидатор границ/высоты/LOD, диагностические overlay, версия формата; единая архитектура world streaming для обычных и бесшовных локаций без отдельного переключателя «Classic / Seamless». | Малый пример бесшовного мода и документация для моддеров; существующие переходы CoP и старые моды не регрессируют. |
+
+**Не включено автоматически:** объединение всех канонических уровней CoP, seamless A-Life, единая глобальная навигация или сохранность существующих модов при включённом новом режиме. Каждое направление требует самостоятельного теста. Зависит от I и J; K2 не блокирует K1.
+
+
+
+> **Инженерная спецификация из истории проекта — Portable DX12/DXR и возможный IX-Ray adapter.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
+
+### Этап L — Переносимый DX12/DXR модуль и возможное сотрудничество с IX-Ray Platform (предложение, не согласовано)
+
+**Цель:** сделать результат полезным вне OGSR. **IX-Ray Platform — потенциальный партнёр, не заявленный участник проекта и не получатель согласованного кода**. Никаких утверждений о сотрудничестве до контакта и согласия команды.
+
+| Подэтап | Работа | Гейт / проверяемый результат |
+|---|---|---|
+| **L0 — legal / technical feasibility** | Сравнить лицензии, provenance кода/шейдеров, сторонние SDK, актуальные renderer interfaces OGSR и IX-Ray, форматы ассетов, toolchains и API; определить допустимые условия перераспределения. | Compatibility matrix и архитектурное ADR; без предположения, что весь OGSR backend можно просто скопировать. |
+| **L1 — backend boundaries** | Минимизировать зависимости D3D12 device/queues/descriptors/PSO/resources/RT path от OGSR game layer, API-specific adapters и ownership; не переписывать уже работающий рендер без доказанной причины. | Изолируемые компоненты, минимальный integration harness, документированная зависимость на игровые типы. |
+| **L2 — reproducible technical preview** | После F4/F6 и достаточной зрелости G3 собрать пример, test scenes без лицензируемых игровых данных, CI build-only + отдельные GPU runtime измерения, feature matrix, известные ограничения и DX11 fallback. | Повторяемый preview с проверяемыми RT shadow результатами и реальными GPU timings; DXR не заявлять готовым раньше G. |
+| **L3 — outreach / optional integration** | Подготовить техническое предложение IX-Ray Team с краткими ограничениями, ссылкой на репозиторий, bench evidence и возможным небольшим экспериментальным портом, **только после самостоятельного решения о публикации**. | Заинтересованность/обратная связь команды; дальнейшие действия зависят от их решения. |
+
+**Общая стратегия:** OGSR-Engine-rtx сохраняется самостоятельным экспериментальным форком. Не менять лицензии, авторство и attribution без юридической проверки; не заявлять совместимость с IX-Ray до прототипа.
+
+#### Межэтапные приоритеты и ограничения I–L
+
+1. **Ближайший исторически записанный шаг:** F3 — минимальная DX12 геометрия. **После достижения тестовых F3.x — F3.5 до массового F4**; I–L не сдвигают графический путь F/G. Актуальность F3-статуса проверять по коммитам и GPU-логам, а не по этой записи.
+2. **До окончания F4:** допустим только исследовательский I0/J0/L0; не смешивать массовое переписывание загрузчика/игрового мира с DX12 bring-up.
+3. **После игрового кадра F4/F6:** секционный streaming I, затем Height-Aware LOD/vegetation/shadows J, поэтапно и с контролем DX11.
+4. **DXR G и streaming I/J могут развиваться параллельно:** RT streamer J5 интегрировать только когда базовые BLAS/TLAS и foliage path валидны; полное K не является предпосылкой аппаратных RT-теней.
+5. **K (seamless) — долгосрочная возможность, возникающая на базе I/J**, а не отдельный режим или обязательный deliverable первой DX12/DXR версии. Классические переходы остаются поддерживаемыми как контентная механика; L — необязательный путь сотрудничества после проверки лицензий/переносимости.
+6. **Контроль качества:** fixed routes — Кордон/лес, Припять/улица и крыша, холм/горизонт, помещение/подвал, переход через границу двух тестовых регионов; capture screenshots/video, sudden pop-in counters, frame-time percentiles, GPU/CPU times, VRAM/RAM peak и resource residency. Численные целевые пороги назначать только после baseline.
+7. **Никаких ложных PASS:** каждый milestone требует соответствующий commit, воспроизводимые логи/тесты и указание реальных ограничений. Streaming, RT или seamless не считать реализованными из факта DX12 bootstrap.
+
+**Статус I–L на 2026-10-15:** ⬜ **PLANNED / NOT STARTED**. Вся эта секция — roadmap proposal, не реализованная функциональность.
+
+---
+
+
+## 11. Дополнительный DX11 renderer и инфраструктура
+
+Детальные ранее принятые технические исследования. Новая интеграция по отдельному приоритету; не подменять F4.2 косметической чисткой.
+
+> **Инженерная спецификация из истории проекта — DLSS SDK 310.9.1 — историческое обновление.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
+
+### Этап A — Обновить DLSS SDK 310.7.0 → 310.9.1
+
+**Приоритет:** высокий · **Риск:** низкий · **Сложность:** дни
+**Статус:** ✅ **выполнено 2026-10-14** — правка внесена, совместимость проверена,
+сборка подтверждена.
+
+#### Что сделано
+
+`Update_Components.cmd:26`:
+```diff
+-git clone --branch v310.7.0 --depth 1 ... 3rd_party/Src/NVIDIA_DLSS/DLSS
++git clone --branch v310.9.1 --depth 1 ... 3rd_party/Src/NVIDIA_DLSS/DLSS
+```
+
+#### Проверка совместимости (по исходникам SDK, не предположение)
+
+| Проверка | Результат |
+|---|---|
+| 42 API-символа `NVSDK_NGX_*` / `NGX_*` из движка в 310.9.1 | 42/42, отсутствующих 0 |
+| `nvsdk_ngx_helpers.h` тянет `nvsdk_ngx_helpers_d3d.h` | да, `:116` |
+| 4 `.lib` из `AdditionalLibraryDirectories` | все на месте |
+| `rel/` + `dev/` DLL для post-build | обе на месте |
+| `NVSDK_NGX_DLSS_Hint_Render_Preset_*` | без перенумерации |
+| `NVSDK_NGX_PerfQuality_Value` | идентичен побайтно |
+
+Preset L/M включатся автоматически через `DlssDllVersionAtLeast(310,5,0)`
+(`RenderTargetPhaseAA.cpp:248`).
+
+#### Результат сборки
+
+```
+bin_x64\xrEngine.exe     31 463 424 Б (CoP)   валидный PE
+bin_x64\nvngx_dlss.dll   310,9,1,0   NVIDIA Deep Learning SuperSampling
+bin_x64\OpenAL32.dll
+23 проекта, 1315+ объектов, ошибок компиляции — 0
+```
+
+#### Рантайм-проверка CoP (подтверждено)
+
+Билд установлен в `D:\Games\S.T.A.L.K.E.R. Call of Pripyat`; оригинальные
+`xrEngine.exe` и `OpenAL32.dll` сохранены рядом как `.bak`.
+
+| Проверка | Результат |
+|---|---|
+| `r_aa_dlss_version` | 310.9.1 |
+| Апскейлинг Balanced | 1485x928 -> 2560x1600 |
+| Пресеты DLSS | переключаются и применяются |
+| FSR3 / TAA / SMAA | работают без падения |
+
+#### Что осталось
+
+Косметическая ошибка A1 (`XR_3DA.vcxproj:395-397`, post-build `dbghelp.dll`).
+EXE линкуется; падает только шаг копирования. Либо поставить
+«Debugging Tools for Windows», либо пропатчить в форке (этап E).
+
+#### Откат
+
+Вернуть одну строку и перезапустить `Update_Components.cmd`.
+
+---
+
+
+
+> **Инженерная спецификация из истории проекта — NVIDIA Image Scaling и DX11.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
+
+### Этап B — NVIDIA Image Scaling
+
+**Приоритет (DX11-направление):** высокий · **Риск:** средний до первой
+успешной проверки compute-шейдера · **Сложность:** недели
+**Статус:** B1 ✅; B2–B4 ⬜.
+
+#### Зачем
+
+NIS — официально поддерживаемый NVIDIA пространственный апскейлинг + шарпинг,
+идущий **одним шейдером на DX11**. Для движка, у которого DLSS доступен
+только на NVIDIA, это логичный fallback для AMD/Intel и старых карт.
+
+`README.md` самого SDK: *«It contains compute shaders that can be integrated
+with **DX11**, DX12, and Vulkan.»* — цитата проверена локально.
+
+На момент диагностики submodule `NVIDIAImageScaling` (SHA
+`35e13ba3…`) не инициализировался из-за отсутствия
+`--recurse-submodules` в `Update_Components.cmd`.
+
+**Статус B1:** ✅ **выполнено 2026-10-14 по исходному roadmap** — скрипт
+поправлен, `NVIDIAImageScaling v1.0.3` активирован в рабочем дереве
+(333 файла). **Осталось проверить воспроизводимость клона в чистом CI**;
+локальная инициализация не доказывает её автоматически.
+
+#### B1. Починить скрипт — ✅ СДЕЛАНО
+
+```diff
+-  git clone --branch v310.9.1 --depth 1 https://github.com/NVIDIA/DLSS.git 3rd_party/Src/NVIDIA_DLSS/DLSS
++  git clone --branch v310.9.1 --depth 1 --recurse-submodules https://github.com/NVIDIA/DLSS.git 3rd_party/Src/NVIDIA_DLSS/DLSS
+```
+
+Активация сабмодуля в существующем дереве (без перекачки 2 ГБ):
+```cmd
+git -C 3rd_party\Src\NVIDIA_DLSS\DLSS submodule update --init --recursive
+```
+
+#### B2. Compute-гейт и загрузка NIS HLSL
+
+Текущее состояние: `.cs`-файлов в `gamedata` **ноль**, хотя
+`ShaderTypeTraits<SCS>` (`ShaderResourceTraits.h:47-63`) умеет `cs_5_0`,
+и `CResourceManager` имеет пул `m_cs` (`ResourceManager.h:39-49`).
+
+1. **B2.0 — короткий тест:** создать минимальный compute-шейдер, реально
+   выполнить `Dispatch`, записать предсказуемый результат в UAV и прочитать/
+   показать его в ImGui/RenderDoc. Пройти путь компиляции и дискового кэша
+   (`r4.cpp:823-869`) до конца. Без этого NIS не начинать.
+2. Изучить `NIS_Main.hlsl`, `NIS_Scaler.h`, `NIS_Config.h` **ровно версии
+   подключённого submodule**. Определить необходимые `NIS_*` defines,
+   thread-group layout и поддерживаемые форматы.
+3. Выбрать способ интеграции: исходный HLSL + рантайм-компиляция через
+   действующий `CRender::shader_compile()` либо отдельно управляемый DXBC.
+   **Не считать `.cs` в `gamedata` готовым исполняемым шейдером само по себе.**
+4. Подключить shader-resource создание (`ShaderResourceTraits.h:137-144`),
+   проверить путь `getShaderPath()` и очистку/инвалидацию shader cache.
+
+> Это первый реально используемый compute-проход на данном пути рендера.
+> Конкретный вызов создания (`s_nis.create` или отдельный compute handle)
+> выбирать по фактическому API ResourceManager после B2.0.
+
+#### B3. Обёртка и ресурсы
+
+По месту вызова ориентироваться на `PhaseAA()` и `Fsr3Wrapper`
+(`RenderTargetPhaseAA.cpp:685-851`), **но не копировать temporal-контракт FSR3**:
+
+```
+Вход:  rt_Generic_0 (render-res, SRV)
+NIS:   config/constants + коэффициенты фильтра (SRV) + sampler
+Выход: rt_Generic_combine (display-res, UAV)
+Далее: BeginPostprocess(..., temporalOutput=true) / проверенный путь resolve
+```
+
+- Подать корректные коэффициенты scaler/USM и constant buffer по
+  `NIS_Config.h`; задать `NIS_HDR_MODE` в соответствии с фактическим
+  цветовым пространством `rt_Generic_0`.
+- Проверить формат текстур, bind flags, SRV/UAV, sampler, размер dispatch,
+  выход за границы viewport, отсутствие конфликтов одновременных RTV/UAV/SRV.
+- NIS пространственный: история, jitter и `RequestHistoryReset` для самого
+  NIS не требуются. CAS/другой sharpen не применять дважды.
+- **Не изменять автоматически текущую цепочку отказа DLSS → FSR3 → TAA/SMAA.**
+  Сначала ввести NIS как явный режим и сравнить качество/скорость. Порядок
+  fallback менять только отдельным решением после тестов.
+- При смене render-res обеспечить пересоздание зависимых RT или штатный
+  `vid_restart`; просто вызов `u_setrt` проблему resize не решает.
+
+#### B4. Интерфейс
+
+Добавить в `pp_aa_mode_token` (`xrRender_console.cpp:37-47`) и `enum`
+(`xrRender_console.h:264-272`) значение `NIS`.
+
+**Обязательно синхронизировать Lua-UI** —
+`Game/Resources_CoP_1.6.02/gamedata/scripts/ui_mm_opt_video_adv.script`:
+строки `:27-29` объявляют `dlss_quality` / `dlss_preset` / `fsr3_quality`;
+строка `:174` читает `r_aa_mode`. Это **реальный путь в GitHub**
+(нижний регистр `scripts`), старое написание `Scripts/` было ошибкой документации.
+Новый режим нужно поддержать как в C++ токенах, так и в Lua-UI.
+
+#### Критерии приёмки
+
+- B2.0: минимальный `Dispatch` корректно пишет в UAV; RenderDoc/ImGui показывает ожидаемые пиксели.
+- `r_aa_mode <зарегистрированный токен NIS>` даёт корректный полный кадр
+  на native и на пониженном render-res; CPU/GPU validation не сообщает ошибок.
+- Работает без DLSS на совместимой DX11-видеокарте; NIS не должен требовать RT cores.
+- Переключение DLSS/FSR3/TAA/SMAA/NIS и resize не приводят к падениям,
+  чёрным кадрам, использованию устаревших ресурсов или неправильному aspect ratio.
+  `vid_restart` допустим, **если это осознанный контракт UI**; без рестарта
+  применять режим только после явной реализации пересоздания ресурсов.
+- В Lua-меню правильные доступность/подсказка/качество; сохранённые настройки
+  не меняют смысл. Нет двойного CAS/sharpen; HDR-яркость и альфа не ломаются.
+- Сравнение NIS/FSR3/DLSS в одинаковых сценах: скриншоты, резкость,
+  мерцание травы, задержки GPU (Tracy/RenderDoc), обоснованный выбор fallback.
+
+#### Риски
+
+| Риск | Оценка | Митигация |
+|---|---|---|
+| Тег NIS/повторяемость CI | Средняя | Закрепить проверенный submodule SHA и выполнить clean checkout |
+| Первый `.cs` в проекте — неисследованный путь | Средняя | B2.0: отдельный тест `Dispatch` + UAV + RenderDoc |
+| HDR/linear/PQ и коэффициенты NIS | Средняя | Следовать версии `NIS_Config.h`, визуальный тест |
+| Двойной sharpen с CAS | Средняя | Не включать CAS поверх NIS без явного выбора |
+| Смена render/display размеров | Средняя | Рестарт/пересоздание RT по контракту |
+| Меню опций рассинхронизируется | Низкая | Правка `ui_mm_opt_video_adv.script` в том же коммите |
+
+---
+
+
+
+> **Инженерная спецификация из истории проекта — DLSS quality/alpha/jitter tests.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
+
+### Этап C — Тюнинг текущего DLSS
+
+**Приоритет:** средний · **Риск:** низкий · **Сложность:** дни
+
+#### C1. `AlphaUpscaling`
+
+`RenderTargetPhaseAA.cpp:341`. Проверить, поддерживается ли флаг выбранной
+версией DLSS и соответствует ли он реальной семантике alpha на входе.
+**Не включать вслепую:** сравнить траву, дым, дождь и UI до/после.
+
+#### C2. `MVJittered`
+
+`:337`. Наличие camera jitter (`:418-419`) само по себе **не доказывает**,
+что motion vectors передаются jittered. Сначала сверить генерацию `rt_Velocity`,
+знаки `InMVScale*` и контракт NGX, затем решить вопрос с флагом.
+
+#### C3. `DoSharpening` — требует решения
+
+`:332`. Без него `InSharpness` игнорируется (`:316-317`), но движок
+имеет собственный CAS (`ProcessCAS`, `:611`), вызываемый в `PhaseAA()`
+для всех режимов кроме SMAA (`:966-967`).
+
+Варианты: оставить внешний CAS; использовать DLSS sharpening, если режим
+поддерживается активной версией SDK; либо предоставить явный выбор
+в настройках. **Критерий:** одна активная стадия sharpening, а не
+предположение, что включённый флаг обязательно улучшает картинку.
+
+#### C4. Задокументировать DLAA как дефолт
+
+`xrRender_console.cpp:58`. Пользователь может не понимать, почему
+при «DLSS» нет апскейлинга. Отражено в `ui_mm_opt_video_adv.script`.
+
+#### Критерии приёмки C
+
+Флаги проверены по контракту соответствующего SDK; видимые различия
+сохранены скриншотами в статике и движении, артефакты не усилились,
+производительность не ухудшилась непредсказуемо. Изменения независимы
+и могут быть откатаны по одному.
+
+---
+
+
+
+> **Инженерная спецификация из истории проекта — DX11 SSGI/Hi-Z — отложено.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
+
+### Этап D — SSGI / Hi-Z на compute-шейдерах
+
+**Приоритет:** высокий по ценности, **высокий** по сложности · **Месяцы**
+
+**Это один из путей получить приближение к трассируемому освещению
+в DirectX 11.** Hi-Z/DDA — **screen-space ray marching** с ограничениями
+вне экрана и за заслоняющими поверхностями; это **не DXR** и не замена
+аппаратным acceleration structures. Hardware RT в выбранной D3D-архитектуре
+требует перехода на DX12/DXR (направление F–G).
+
+#### Что уже есть
+
+| Актив | Где |
+|---|---|
+| Компиляция `cs_5_0` | `ShaderResourceTraits.h:47-63` (`:54`) |
+| Пул CS-шейдеров | `ResourceManager.h:39-49` |
+| UAV-таргеты | `r4_rendertarget.cpp:287-292` |
+| **Нормали** | `rt_Position.xy` — закодированы, см. `common_iostructs.h:287-293` |
+| **Gloss → roughness** | `rt_Color.a` |
+| **Material ID** | `rt_Position.w` (закодирован с hemi) |
+| Отладка в движке | `r4_imgui.cpp:75-81` — `DrawTexture` показывает `rt_Color`, `rt_Position`, `rt_heat`, `rt_Generic_1/2`, `rt_Bloom_1` |
+| Тайминг-инструменты | Tracy с `PIX_EVENT` |
+
+#### Чего ещё нет
+
+- Ни одного `.cs`-файла (блокер; снимается этапом B).
+- Metallic/emissive в 4 MRT.
+- Hi-Z пирамиды.
+- Равномерного доступа к треугольникам.
+- Денойзера.
+
+#### Подэтапы
+
+| # | Подэтап | Содержание | Видимый результат |
+|---|---|---|---|
+| D0 | Compute-гейт | Минимальный `.cs` + UAV (можно использовать результат B2.0) | Работающий `Dispatch` и запись результата |
+| D1 | Hi-Z | Построить и визуализировать mip-пирамиду глубины; выбрать доступный для compute формат и преобразование depth | Корректные mip-уровни в ImGui |
+| D2 | Screen-space tracing | Проверить декодирование normal/depth, reconstruction позиции, DDA/Hi-Z и критерии hit/miss | Отладочная маска попаданий, предсказуемые экранные ограничения |
+| D3 | SSGI lighting | Применить screen-space hit к освещению, учитывать emissive отдельным входом при необходимости | Измеримый непрямой свет без явных GPU-ошибок |
+| D4 | Temporal/filter | Reprojection по motion vectors, rejection, spatial denoise, camera-cut reset | Стабильность в движении, контролируемый ghosting |
+| D5 | Интеграция | Добавить независимый runtime-флаг, debug modes, профилирование и возврат к исходному освещению | Toggle в консоли без порчи baseline |
+| D6 (опц.) | Off-screen geometry | Отдельно оценить программную структуру геометрии (BVH/SDF/voxel) | **Отдельное решение:** это уже не обычная Hi-Z SSGI, не делать без замеров |
+
+**Первый шаг:** найти используемые шейдерами функции распаковки G-buffer,
+переиспользовать их в compute-проходе, сверить преобразования координат
+и `rt_Position.xy/.z/.w`. Наличие закодированной normal **не означает**,
+что весь вход для GI уже подготовлен.
+
+#### Критерий приёмки
+
+Для D0–D2: воспроизводимая маска попаданий на нескольких сценах,
+сопоставление с depth и нормалями, известные ограничения на краях экрана.
+Для D3–D5: видимое улучшение непрямого освещения без заметного ghosting,
+управляемая стоимость в GPU ms и без регрессии исходного DX11 при выключенном
+эффекте. Любой шаг может завершиться решением **не продолжать**.
+
+#### Риски
+
+| Риск | Оценка |
+|---|---|
+| Hi-Z требует корректного доступа к глубине и форматов compute/UAV | Средняя |
+| Screen-space не видит невидимую геометрию | Высокая, алгоритмический предел |
+| Off-screen BVH/гриды (D6) — отдельный большой проект | Высокая |
+| Temporal/reprojection, leakage/ghosting | Высокая |
+| Reconstruction позиции/нормали и coordinate spaces | Средняя |
+
+#### Рекомендация
+
+Начинать только с D0–D2. Если Hi-Z + DDA не покажут полезного качества и
+приемлемого GPU time — остановиться. Для достижения DXR **не требуется**
+завершать D3–D6. Часть screen-space наработок пригодится позднее, но
+программный BVH не является обязательной ступенью перед BLAS/TLAS.
+
+---
+
+
+
+> **Инженерная спецификация из истории проекта — Адресная инженерная чистка.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
+
+### Этап E — Гигиена репозитория
+
+**По договорённости — только диагностика, без правок.**
+
+| Пункт | Файл | Что предложить |
+|---|---|---|
+| Закрепить коммиты | `Update_Components.cmd` | Заменить 12 веток на SHA |
+| Проверить `--recurse-submodules` на чистом CI | `Update_Components.cmd:26` | **B1 уже выполнен локально**; проверить воспроизводимость |
+| Условный `dbghelp.dll` | `XR_3DA.vcxproj:395-397` | `IgnoreExitCode="true"` или `Condition` на `Exists(...)` |
+| `ReleaseTracyProfiler` как настоящая конфигурация | `Engine.sln` | Добавить в SolutionConfigurationPlatforms |
+| Поправить устаревший комментарий | `build_config_defines.h:63-64` | Сказать 128, а не 768 |
+| Убрать мёртвый код | `xrRender/*`, `xrPhysics.cpp`, `lua_studio.cpp`, `PHSynchronize.cpp` | см. §B |
+| Защитить `Game/` | `.gitignore` | Добавить `Game/Resources_CoP_1.6.02/bin_x64/` |
+| Проверить DirectPlay 8 на поддерживаемых Windows | `xrNetServer` / запуск CoP | Документировать runtime-требования; **не копировать системные DLL вслепую** |
+| dependabot на зависимости | `.github/dependabot.yml` | изучить ограничения для сторонних git clone |
+| Исправить пути `Configs/`/`Scripts/` в документации | `docs/*`, `Game/` | сверить с реальным деревом: `gamedata/scripts` |
+
+---
+
+
+## 12. VFX, аномалии и звук
+
+Сначала исходные огонь/дым/вода/частицы и оригинальные gameplay события, затем расширенные аномалии и акустика; AMD/не-NVIDIA GPU должны сохранять корректный fallback.
+
+> **Инженерная спецификация из истории проекта — VFX план и физические взаимодействия.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
+
+### Направление VFX — базовая физика среды → улучшение аномалий (решение 2026-10-25; PLANNED)
 
 **Порядок обязателен:** сначала модернизировать родные эффекты X-Ray (огонь, дым, искры, вода, лужи и реакции на ветер/геометрию), сохраняя игровые события и оригинальные эффекты; **только затем** использовать общую систему для электрических, огненных и гравитационных аномалий. Не писать второй независимый particle engine для аномалий. Это отдельный трек, не блокирующий DX12 F4.0 и PhysX NPC ragdoll.
 
@@ -2592,7 +1393,7 @@ CoP/модовых материалах, **не подтверждены в на
 | **A-VFX2 — огненные/гравитационные аномалии** | Переиспользовать VFX огонь/дым/искры/ветер для огненных; локальные поля частиц/пыли и визуальные вихри для гравитационных. | Оригинальные механики, характер и ритм аномалий сохранены, сравнение Classic/Enhanced/Advanced и замеры производительности. |
 
 
-### VFX-AMD — предварительная оценка NVIDIA vs AMD, временный режим и риски (2026-10-25; PLANNED)
+#### VFX-AMD — предварительная оценка NVIDIA vs AMD, временный режим и риски (2026-10-25; PLANNED)
 
 **Граница подтверждения:** это вводная инженерная оценка, **не измерение** на реальных GPU и не обещание совместимости. До выбора конкретных версий SDK, тестовых видеокарт и прототипов нельзя утверждать точные FPS, миллисекунды, расход VRAM или сроки. Flow и PhysX GPU — разные технологии; поддержку Flow на AMD проверять по выбранному backend/SDK и реальным тестам, а не выводить из наличия DX12.
 
@@ -2619,7 +1420,11 @@ CoP/модовых материалах, **не подтверждены в на
 **Статус:** PLANNED / NOT IMPLEMENTED. Реализация, приёмка и независимое GPU evidence потребуются отдельно.
 
 
-## Направление AUDIO — Enhanced X-Ray Audio (решение 2026-10-25; PLANNED)
+
+
+> **Инженерная спецификация из истории проекта — Audio/OpenAL improvements.** Идеи, архитектура и тестовые критерии сохраняются. Датированные статусы внутри не отменяют нынешнего состояния, указанного выше.
+
+### Направление AUDIO — Enhanced X-Ray Audio (решение 2026-10-25; PLANNED)
 
 **Цель:** улучшить существующий звуковой движок OGSR/X-Ray, **не переписывая его с нуля**. Сохранить OpenAL/OpenAL Soft, оригинальные звуковые события, пространственное позиционирование, звуковую память AI, акустическую геометрию SOM и EAX/EFX, если соответствующие пути подтверждены аудитом. Улучшения звука не должны зависеть от DX12, PhysX, CUDA или производителя GPU и не блокируют DX12 F4.0.
 
@@ -2639,36 +1444,39 @@ CoP/модовых материалах, **не подтверждены в на
 **Статус:** PLANNED / NOT IMPLEMENTED. Первый следующий шаг — AUDIO0, без преждевременной замены OpenAL backend.
 
 
-### F4.5 — Native DX12 HUD / UI (production design)
+## 13. Работа агентов, тесты, приёмка и история
 
-> Историческое архитектурное дополнение; текущий статус по A–D — в актуальной матрице F выше.
+### Процесс
 
-[Architecture and source investigation](dx12-f45-hud-ui-architecture.md), pinned to 36fd6a4670fc79d8daa837860db56631d390be3b. **IMPLEMENTATION STARTED (A command core, not native UI rendering).** A: native menu/loading/game UI frame modes, actual UI and font backend; B: animated first-person HUD with correct transforms/depth/skin and required HUD Contact Shadows (IX-Ray-inspired screen-space ray marching using HUD depth/projection; sun and relevant local-light visibility, stable filtering, no 2D UI occlusion; DXR optional later); C: scopes, 3D item UI, dynamic textures/video and composition; D: runtime parity/lifecycle/performance. No new prototype scene quotas, no second swapchain, no R4 UI framebuffer copy. Retain XML/LTX/Lua and input behavior. Native frame must support no-level menu/loading, preserve single owner and fence/descriptor lifetimes, and stop relying on forced startup menu close once native UI exists. Existing R4 and prypiat remain unchanged. Windows/GPU NOT RUN.
+1. Изучить `AGENTS.md`, документацию и реальный code path. Проверить `git status`, branch и base SHA.
+2. Реализовывать крупный функциональный результат. Субагенты получают независимые R4 audits, test fixtures, scripts, source/visual comparison; главный агент отвечает за интеграцию и GPU.
+3. Адресные build/smoke в процессе; итоговая чистая матрица на последнем SHA этапа, независимое ревью source/artefacts. Не превращать разработку в бесконечные однотипные аудиты.
+4. Соблюдать game-owned CPU snapshots, VFS/GPU ownership, fences/epochs. Не считать «уровень загрузился» доказательством clean exit; повреждение lifetime/GBV/UAF блокирует гейт.
+5. Публиковать логические commits, не выгружать игровые архивы/тяжёлые captures и чужие изменения; remote feature push не даёт разрешения на production merge.
 
-**F4.5-B contact-shadow gate:** required alongside animated hands/weapon, not postponed to DXR. See [HUD Contact Shadows design and acceptance](dx12-f45-hud-ui-architecture.md#f45-b--hud-contact-shadows-required). Reference IX-Ray `7b74303e`; tune quality and sampling against actual OGSR assets, without copying hard-coded reference parameters. PLANNED / NOT IMPLEMENTED; Windows/GPU NOT RUN.
+| Класс изменения | Минимальная приёмка |
+|---|---|
+| CPU parser | Malformed input, budgets, rejected reason diagnostics, fault/ASan |
+| Level geometry | R4 visual ID/type/reachability parity и matched game screenshots |
+| Game dynamic visual | Spawn/delete, animated transforms, stable object generation, R4 same-pose |
+| Материалы | Opaque/cutout/blend/depth, actual DDS/THM semantics |
+| GPU frame | InfoQueue Debug Layer/GBV, fences/retire, resize/close/reload |
+| Weather/cloud | CEnvironment snapshot, single device/queue/GR, HDR/depth/barriers, fallback |
+| PhysX | ODE baseline, save/loot/contacts, lifetime и сравнимые CPU timings |
+| Performance | Same-save A/B, p50/p95/p99 CPU/GPU, VRAM, качество и power где нужно |
 
+### История значимых результатов
 
-### F4.3 — Hybrid shadow evolution (IX-Ray comparison, production)
+| Рубеж | Событие |
+|---|---|
+| Октябрь 2026 | Стратегия DX12 → DXR, PhysX portability и GPU volumetric clouds |
+| Начало ноября | GR, J1 real assets/VFS/readback/reset, CPU/GPU foundation |
+| 9 ноября | [PhysX production source merge PR #1](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/pull/1) |
+| 20 ноября | F4.0-B реальная игровая DX12 камера, DDS и Present |
+| 21 ноября | F4.1-E static R4 inventory parity, TREE_PM/LOD geometry restored |
+| 21 ноября | [F4.1 feature branch опубликована](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/tree/feature/f41-full-static-jupiter), исходники доступны |
+| Следом | F4.2 игровые skeleton-rigid props и `level.details` |
 
-> Исторические incremental checkpoints, сохранены для provenance. Текущий порядок B3c2/B3d и baseline — в актуальной матрице F выше.
+**Обновление этого файла:** вносить только актуальный статус задачи, архитектурный контракт/план, blocker и acceptance. Повторный лог/review по одному и тому же пункту — отдельный отчёт/Issue/PR со ссылкой здесь.
 
-[Implementation plan and current PCF delta](dx12-f43-hybrid-shadow-evolution.md). Preserve 1–4 CSM, receiver-plane mode, immutable GR preparation and ordered per-view DX12 recording. P0: paired comparison-sampler box PCF3/5 and new PCF7 (source implemented; CPU math PASS; GPU pending). P0-B1 adaptive logical admission/resolution planner implemented and CPU-tested (2048 synthetic candidates; GPU/runtime still banked). P0 next: physical adaptive local shadow allocation (resolution/coverage/hysteresis, budgeted pages, point groups atomic, eliminate fixed candidate and bank topology quotas; no silent fail-open), scalable light admission and per-view metadata/recording. P1: caster visibility, guard bands, vegetation/LOD and depth reuse only when proven safe. F4.5-B retains HUD contact shadows; DXR contact/soft shadows later. No replacement of existing CSM/GR architecture. Windows/GPU acceptance pending.
-
-
-**F4.3-P0-B2a:** CPU frame-slot placement implemented: resolution-tiered array pages, complete spot/point groups, stable ranges, whole-page budget and explicit create/retire/denied results, completed-fence gate. [Details and limitations](dx12-f43-hybrid-shadow-evolution.md#p0-b2a-frame-slot-shadow-page-placement-cpu-implemented). Native D3D12 resource manager/descriptor binding, global budget reconciliation and scalable GPU light/view metadata still pending; existing banked runtime unchanged. No new Windows/GPU validation.
-
-
-**F4.3-P0-B2b:** real D3D12 shadow page resource owner source implemented: adapter-specific allocation sizes, DXGI budget observation, committed depth arrays, per-slice DSV/page SRV, transactional staging, completed-fence protection and terminal quarantine. [Implementation contract and WARP fixture](dx12-f43-hybrid-shadow-evolution.md#p0-b2b-physical-d3d12-shadow-page-owner-source-implemented-gpu-validation-pending). Windows/WARP NOT RUN; not yet wired to the native scene; next global budget/descriptor and variable GPU metadata/view scheduling integration. Existing banked fallback and R4 unchanged.
-
-
-**F4.3-P0-B3a:** native local light/projection arrays migrated out of FrameCB into growable per-slot structured upload SRVs t13/t14. CBV stride 3328 -> 768 bytes; unchanged CSM and legacy banked shadow mapping. [ABI and validation](dx12-f43-hybrid-shadow-evolution.md#p0-b3a-native-structured-light-and-projection-buffers-source-integrated). CPU reference PASS 84834; MSVC/FXC/WARP/runtime NOT RUN. CPU capture cap 16 and shadow recording cap 28 remain; next dynamic capture/admission, page-aware GPU metadata, scalable GR views and clustered lighting research. Do not label this full removal of runtime limits.
-
-
-**F4.3-P0-B3b:** native capture changed from top-16 to all eligible supported world point/spot lights from frustum/near queries; dynamic ID-sorted snapshots and unbounded-by-prototype legacy-bank candidate list replace fixed arrays and 32-bit eligibility mask. CPU PASS (690739 allocator assertions; 8192 synthetic capture records), [scope and pressure caveats](dx12-f43-hybrid-shadow-evolution.md#p0-b3b-dynamic-native-light-capture-and-legacy-bank-candidate-admission-source-integrated). Windows/FXC/WARP/game runtime NOT RUN. Legacy physical banks/28 projection IDs remain; default unassigned shading may leak, existing suppression A/B available. Next page-aware GPU metadata/descriptor/global budget and scalable GR views, then clustered light lists for dense scenes.
-
-
-**F4.3-P0-B3c1:** native projection ABI now carries physical page/slice/resolution/group metadata (t14 stride 80 bytes). Staged physical page manager exposes deterministic mapping and CPU SRV handles. CPU address test PASS (256 pages, 2048 projections, 100 shuffled layouts); Windows/FXC/WARP NOT RUN. Legacy single-page rendering remains active; adaptive multi-page descriptor heap/lifetime, actual page allocation in native frames and scalable GR/timing still pending. [Contract](dx12-f43-hybrid-shadow-evolution.md#p0-b3c1-logical-projection--physical-page-address-abi-source-integrated-multi-page-rendering-pending). Clustered Lighting follows correct multi-page integration, not yet implemented.
-
-### Cross-cutting DX12 architecture — modularity (owner approved 2026-11-27)
-
-**ACCEPTED / MANDATORY FOR FUTURE NATIVE DX12 CHANGES.** See [Modular production architecture ADR](dx12-modular-production-adr.md) and [AGENTS.md](../AGENTS.md). Bridge and StaticScene retain orchestration/integration responsibilities; substantial feature implementation moves incrementally into focused modules with explicit ownership, dependency direction, frame/fence lifetime, immutable GR inputs and independently reviewable regression evidence. Reuse shared infrastructure, preserve R4/DX11 and Production First; no arbitrary file-size or scene-content quotas. B3c2 starts with focused descriptor management coordinated with existing material bindings and native frame owner. No blanket rewrite, no implementation or new test result claimed by this decision.
+[README](../README.md) · [DX12 ADR](dx12-architecture-adr.md) · [R4 Renderer](02-renderer.md) · [GitHub Issues](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues) · [полная историческая версия](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/521cde4e685d003a7ee8f4e0cf08a2730fb45ab8/docs/08-roadmap.md)
