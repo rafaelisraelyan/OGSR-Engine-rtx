@@ -11,7 +11,12 @@
 
 namespace gameaux12
 {
-struct DetailSlotRect { int32_t xmin = 0, xmax = -1, zmin = 0, zmax = -1; };
+struct DetailSlotRect
+{
+    int32_t xmin = 0, xmax = -1, zmin = 0, zmax = -1;
+
+    bool operator==(const DetailSlotRect&) const = default;
+};
 
 // Возрастающий обход объединения. Каждый слот учитывается в рабочем
 // бюджете один раз. Биты указывают запрашивающие его каскады.

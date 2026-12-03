@@ -903,6 +903,78 @@ void LevelDetails::CollectShadow(std::span<const DetailShadowRegion> regions,
             evidence.reason = DetailShadowCoverageReason::HostMemory;
     }
 }
+
+void LevelDetails::PrepareColorSlots(const float eye[3], const DetailSlotRect& window, DetailStats& stats)
+{
+    if (m_readyColorWindow == window)
+    {
+        PruneSharedSlots();
+        return;
+    }
+
+    m_readyColorWindow.reset();
+    const auto [xMin, xMax, zMin, zMax] = window;
+    std::erase_if(m_colorSlots, [&](const auto& entry)
+    {
+        const int32_t x = static_cast<int32_t>(entry.first % m_width);
+        const int32_t z = static_cast<int32_t>(entry.first / m_width);
+        const bool outside = x < xMin || x > xMax || z < zMin || z > zMax;
+        if (outside)
+            m_cachedPlacements -= entry.second->placements.size();
+        return outside;
+    });
+    PruneSharedSlots();
+
+    m_readySlots.clear();
+    m_pending.clear();
+    for (int32_t z = zMin; z <= zMax; ++z)
+        for (int32_t x = xMin; x <= xMax; ++x)
+        {
+            const uint32_t index = static_cast<uint32_t>(z) * m_width + static_cast<uint32_t>(x);
+            if (!m_slots[index].occupied)
+                continue;
+            if (const auto it = m_colorSlots.find(index); it != m_colorSlots.end())
+            {
+                m_readySlots.push_back(it->second.get());
+                continue;
+            }
+
+            m_pending.push_back({index, SlotDistanceSquared(index, eye)});
+        }
+
+    // Новые слоты в кадре загрузки идут после резидентных. Переиспользуем
+    // список только после прохода, полностью собранного в порядке сетки.
+    if (m_pending.empty())
+    {
+        m_readyColorWindow = window;
+        return;
+    }
+
+    const size_t toLoad = (std::min)(m_pending.size(), size_t{kMaxSlotsPerFrame});
+    std::partial_sort(m_pending.begin(), m_pending.begin() + toLoad, m_pending.end(),
+        [](const PendingSlot& lhs, const PendingSlot& rhs)
+        {
+            if (lhs.distanceSquared != rhs.distanceSquared)
+                return lhs.distanceSquared < rhs.distanceSquared;
+            return lhs.index < rhs.index;
+        });
+    size_t loaded = 0;
+    for (; loaded < toLoad; ++loaded)
+    {
+        if (m_cachedPlacements > kMaxCachedPlacements - kMaxPlacementsPerSlot)
+        {
+            stats.cacheBudgetSlots = static_cast<uint32_t>(m_pending.size() - loaded);
+            break;
+        }
+        const uint32_t index = m_pending[loaded].index;
+        auto slot = AcquireSlot(index, m_settings);
+        m_cachedPlacements += slot->placements.size();
+        const auto [it, inserted] = m_colorSlots.emplace(index, std::move(slot));
+        m_readySlots.push_back(it->second.get());
+    }
+    stats.pendingSlots = static_cast<uint32_t>(m_pending.size() - loaded);
+}
+
 void LevelDetails::Collect(const float eye[3],
                            std::vector<std::vector<DetailInstance>>& instances,
                            DetailStats& stats)
@@ -925,6 +997,7 @@ void LevelDetails::Collect(const float eye[3],
     if (m_settings != settings)
     {
         m_settings = settings;
+        m_readyColorWindow.reset();
         m_colorSlots.clear();
         m_cachedPlacements = 0;
         PruneSharedSlots();
@@ -934,64 +1007,12 @@ void LevelDetails::Collect(const float eye[3],
     const int32_t radius = static_cast<int32_t>(std::ceil(lod.fade / DETAIL_SLOT_SIZE)) + 1;
     const int32_t centerX = static_cast<int32_t>(std::floor(eye[0] / DETAIL_SLOT_SIZE + 0.5f)) + m_offsetX;
     const int32_t centerZ = static_cast<int32_t>(std::floor(eye[2] / DETAIL_SLOT_SIZE + 0.5f)) + m_offsetZ;
-    const int32_t xMin = (std::max)(0, centerX - radius);
-    const int32_t xMax = (std::min)(static_cast<int32_t>(m_width) - 1, centerX + radius);
-    const int32_t zMin = (std::max)(0, centerZ - radius);
-    const int32_t zMax = (std::min)(static_cast<int32_t>(m_height) - 1, centerZ + radius);
-
-    std::erase_if(m_colorSlots, [&](const auto& entry)
-    {
-        const int32_t x = static_cast<int32_t>(entry.first % m_width);
-        const int32_t z = static_cast<int32_t>(entry.first / m_width);
-        const bool outside = x < xMin || x > xMax || z < zMin || z > zMax;
-        if (outside)
-            m_cachedPlacements -= entry.second->placements.size();
-        return outside;
-    });
-    PruneSharedSlots();
-
-    m_ready.clear();
-    m_readySlots.clear();
-    m_pending.clear();
-    for (int32_t z = zMin; z <= zMax; ++z)
-        for (int32_t x = xMin; x <= xMax; ++x)
-        {
-            const uint32_t index = static_cast<uint32_t>(z) * m_width + static_cast<uint32_t>(x);
-            if (!m_slots[index].occupied)
-                continue;
-            if (const auto it = m_colorSlots.find(index); it != m_colorSlots.end())
-            {
-                m_readySlots.push_back(it->second.get());
-                continue;
-            }
-
-            m_pending.push_back({index, SlotDistanceSquared(index, eye)});
-        }
-
-    const size_t toLoad = (std::min)(m_pending.size(), size_t{kMaxSlotsPerFrame});
-    if (toLoad != 0)
-        std::partial_sort(m_pending.begin(), m_pending.begin() + toLoad, m_pending.end(),
-            [](const PendingSlot& lhs, const PendingSlot& rhs)
-            {
-                if (lhs.distanceSquared != rhs.distanceSquared)
-                    return lhs.distanceSquared < rhs.distanceSquared;
-                return lhs.index < rhs.index;
-            });
-    size_t loaded = 0;
-    for (; loaded < toLoad; ++loaded)
-    {
-        if (m_cachedPlacements > kMaxCachedPlacements - kMaxPlacementsPerSlot)
-        {
-            stats.cacheBudgetSlots = static_cast<uint32_t>(m_pending.size() - loaded);
-            break;
-        }
-        const uint32_t index = m_pending[loaded].index;
-        auto slot = AcquireSlot(index, m_settings);
-        m_cachedPlacements += slot->placements.size();
-        const auto [it, inserted] = m_colorSlots.emplace(index, std::move(slot));
-        m_readySlots.push_back(it->second.get());
-    }
-    stats.pendingSlots = static_cast<uint32_t>(m_pending.size() - loaded);
+    const DetailSlotRect window{
+        (std::max)(0, centerX - radius),
+        (std::min)(static_cast<int32_t>(m_width) - 1, centerX + radius),
+        (std::max)(0, centerZ - radius),
+        (std::min)(static_cast<int32_t>(m_height) - 1, centerZ + radius)};
+    PrepareColorSlots(eye, window, stats);
 
     const float fadeSquared = lod.fade * lod.fade;
     size_t emitted = 0;

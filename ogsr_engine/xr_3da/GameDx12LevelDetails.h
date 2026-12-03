@@ -143,6 +143,7 @@ private:
     std::shared_ptr<const CachedSlot> AcquireSlot(uint32_t index, const PlacementSettings& settings);
     void PruneSharedSlots();
     float SlotDistanceSquared(uint32_t index, const float eye[3]) const noexcept;
+    void PrepareColorSlots(const float eye[3], const DetailSlotRect& window, DetailStats& stats);
 
     uint32_t m_width = 0;
     uint32_t m_height = 0;
@@ -157,7 +158,7 @@ private:
     std::unordered_map<uint32_t, SharedSlotRecord> m_sharedSlots;
     std::unordered_map<uint32_t, std::shared_ptr<const CachedSlot>> m_colorSlots;
     std::vector<PendingSlot> m_pending;
-    std::vector<uint32_t> m_ready;
+    std::optional<DetailSlotRect> m_readyColorWindow;
     std::vector<const CachedSlot*> m_readySlots;
     size_t m_cachedPlacements = 0;
     PlacementSettings m_shadowSettings;
