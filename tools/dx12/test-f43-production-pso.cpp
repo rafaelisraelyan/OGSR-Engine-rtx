@@ -28,6 +28,8 @@ void Msg(const char* format, ...)
     std::puts("");
 }
 
+void GameDx12CollectStockDetectorSelflight(std::vector<gamehud12::EmissiveSource>&) {}
+
 #include "production-pso.inc"
 
 GameDx12StaticScene12::~GameDx12StaticScene12() = default;
@@ -257,15 +259,31 @@ struct GameDx12ProductionPsoProbe
         const auto& sun = scene.SunShadowPipelines();
         if (diagnostic != (&sun != &scene.m_shadowPipelines) ||
             !sun.statics[0] || !sun.statics[1] || !sun.aux || !scene.m_shadowPipelines.aux)
+        {
+            Msg("FAIL sun bias PSO state mismatch (diagnostic=%d)", diagnostic ? 1 : 0);
             return false;
+        }
 #else
         if (!scene.m_sunShadowAuxPipeline)
+        {
+            Msg("FAIL missing m_sunShadowAuxPipeline");
             return false;
+        }
 #endif
         if (!scene.m_shadowPageSampling || !scene.m_pipelinePuddle ||
-            !scene.m_pipelineClassicCutout || !scene.m_pipelineUv24Cutout ||
-            !scene.m_waterPipelines[0] || !scene.m_waterPipelines[1] || !scene.m_waterPipelines[2])
+            !scene.m_pipelineClassicCutout || !scene.m_pipelineUv24Cutout)
+        {
+            Msg("FAIL missing required scene PSO/page_table (page_table=%d puddle=%d classic_cutout=%d uv24_cutout=%d)",
+                scene.m_shadowPageSampling ? 1 : 0, scene.m_pipelinePuddle != nullptr,
+                scene.m_pipelineClassicCutout != nullptr, scene.m_pipelineUv24Cutout != nullptr);
             return false;
+        }
+        if (gamewater12::WaterEnabled() &&
+            (!scene.m_waterPipelines[0] || !scene.m_waterPipelines[1] || !scene.m_waterPipelines[2]))
+        {
+            Msg("FAIL OGSR_DX12_GAME_WATER=1 but water PSOs missing");
+            return false;
+        }
         Msg("All production PSOs created; starting draw/readback");
         return DrawReadback(device, *scene.m_rootSignature.Get(), *scene.m_pipelineState.Get());
 #endif

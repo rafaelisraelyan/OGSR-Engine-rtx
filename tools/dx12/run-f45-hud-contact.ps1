@@ -66,7 +66,7 @@ try {
         $record.inputs += Get-FileHash $extractedPath
     }
     $shaderSource = Get-Content -Raw (Join-Path $engine 'GameDx12StaticScene.cpp')
-    @(foreach($pattern in @('(?s)struct LocalLightGpu\s*\{.*?\};',
+    @('#include "GameDx12HudSelflight.h"', '#include "GameDx12WorldEmissive.h"') + @(foreach($pattern in @('(?s)struct LocalLightGpu\s*\{.*?\};',
             '(?s)struct SceneFrameConstants\s*\{.*?\};',
             '(?s)constexpr const char\* kFrameShaderConstants = .*?\n\)";',
             '(?s)const std::string kScenePixelShader = .*?\n\)";'))
@@ -85,31 +85,35 @@ if errorlevel 1 exit /b 1
 cl /Bv /nologo /EHsc /std:c++20 /O2 /utf-8 /DNOMINMAX /DOGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE %OGSR_TEST_CONTACT_PRODUCTION% /D_CRT_SECURE_NO_WARNINGS /I. /I"%OGSR_TEST_ENGINE%" /I"%OGSR_TEST_RENDER%" /I"%OGSR_TEST_GR%" /I"%OGSR_TEST_MATH%" "%OGSR_TEST_TOOLS%\test-f45-hud-contact.cpp" native-frame.cpp %OGSR_TEST_CONTACT_EXTRA% /Fe:contact.exe /link d3d12.lib dxgi.lib d3dcompiler.lib dxguid.lib user32.lib
 exit /b %errorlevel%
 '@ | Set-Content -Encoding ascii compile.cmd
-    & ./compile.cmd *> compile.log
-    if ($LASTEXITCODE) { throw 'Compile failed. See compile.log' }
-    & ./contact.exe cpu *> cpu.log
-    if ($LASTEXITCODE) { throw 'CPU oracle failed' }
-    if ($BuildOnly) {
-        & ./contact.exe shader-compile *> shader-compile.log
-        if ($LASTEXITCODE) { throw 'CPU shader compile failed' }
-        $record.result = 'PASS_BUILD_ONLY'
-        return
-    }
-    foreach($adapter in $Adapters) {
-        foreach($mode in 'normal','world-depth') {
-            $path = New-Item -ItemType Directory -Path ($adapter+'-'+$mode)
-            Push-Location $path.FullName
-            try {
-                $fixtureArgs = @($adapter, $mode)
-                if ($KernelOnly) { $fixtureArgs += 'kernel' }
-                & ../contact.exe @fixtureArgs *> result.log
-                $exit = $LASTEXITCODE
-                $pass = if ($mode -eq 'normal') { $exit -eq 0 }
-                    else { $exit -eq 1 -and (Select-String 'case=sun-hit.*actual=160 expected=72' result.log -Quiet) }
-                $record.adapters["$adapter-$mode"] = @{exit = $exit; pass = $pass}
-            } finally { Pop-Location }
+    $prevErrorAction = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & ./compile.cmd *> compile.log
+        if ($LASTEXITCODE) { throw 'Compile failed. See compile.log' }
+        & ./contact.exe cpu *> cpu.log
+        if ($LASTEXITCODE) { throw 'CPU oracle failed' }
+        if ($BuildOnly) {
+            & ./contact.exe shader-compile *> shader-compile.log
+            if ($LASTEXITCODE) { throw 'CPU shader compile failed' }
+            $record.result = 'PASS_BUILD_ONLY'
+            return
         }
-    }
+        foreach($adapter in $Adapters) {
+            foreach($mode in 'normal','world-depth') {
+                $path = New-Item -ItemType Directory -Path ($adapter+'-'+$mode)
+                Push-Location $path.FullName
+                try {
+                    $fixtureArgs = @($adapter, $mode)
+                    if ($KernelOnly) { $fixtureArgs += 'kernel' }
+                    & ../contact.exe @fixtureArgs *> result.log
+                    $exit = $LASTEXITCODE
+                    $pass = if ($mode -eq 'normal') { $exit -eq 0 }
+                        else { $exit -eq 1 -and (Select-String 'case=sun-hit.*actual=160 expected=72' result.log -Quiet) }
+                    $record.adapters["$adapter-$mode"] = @{exit = $exit; pass = $pass}
+                } finally { Pop-Location }
+            }
+        }
+    } finally { $ErrorActionPreference = $prevErrorAction }
     if ($record.adapters.Values.Where({!$_.pass}).Count) { throw 'GPU controls failed. See run.json and per-mode logs' }
     $record.result = 'PASS'
 } finally {

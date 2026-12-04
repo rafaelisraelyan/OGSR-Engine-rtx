@@ -30,6 +30,7 @@ void Msg(const char* format, ...)
     va_end(args);
     std::puts("");
 }
+void GameDx12CollectStockDetectorSelflight(std::vector<gamehud12::EmissiveSource>&) {}
 #include "pso/production-pso.inc"
 GameDx12StaticScene12::~GameDx12StaticScene12() = default;
 #else

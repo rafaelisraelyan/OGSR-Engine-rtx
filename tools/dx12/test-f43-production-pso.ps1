@@ -69,15 +69,19 @@ $declarations = @(
     } else {
         Read-Production '(?s)uint32_t SceneSunFilter\(\).*?(?=struct SunSettings)'
     }
+    Read-Production 'using Clock = [^;]+;'
     Read-Production '(?s)constexpr const char\* kFrameShaderConstants = R"\(.*?(?=// Шесть плоскостей)'
+    Read-Production '(?s)void PrewarmStockDetector\(.*?\r?\n\}(?=\r?\n\}\r?\n\r?\nbool GameDx12StaticScene12::CreatePipeline)'
 )
 $definitions = @(
     Read-Production '(?s)bool GameDx12StaticScene12::Fail\(.*?(?=void GameDx12StaticScene12::BuildShadowCasterTrees)'
     Read-Production '(?s)bool GameDx12StaticScene12::CreatePipeline\(.*?(?=bool GameDx12StaticScene12::CreateFrameConstants)'
 )
-$sourceHeaders = @('#include "GameDx12WaterHlsl.h"', '#include "GameDx12WaterRecording.h"',
+$sourceHeaders = @('#include <chrono>', '#include "GameDx12WaterHlsl.h"', '#include "GameDx12WaterRecording.h"',
     '#include "GameDx12SceneDetailBindings.h"')
 if ($scene.Contains('gamehud12::kContactShadowsHlsl')) { $sourceHeaders += '#include "GameDx12HudContact.h"' }
+if ($scene.Contains('gamehud12::SelflightPipelineCache')) { $sourceHeaders += '#include "GameDx12HudSelflight.h"' }
+if ($scene.Contains('gameworldemissive12::')) { $sourceHeaders += '#include "GameDx12WorldEmissive.h"' }
 ($sourceHeaders + @('namespace {') +
     $declarations + @('}') + $definitions) |
     Set-Content -LiteralPath "$($out.FullName)/production-pso.inc" -Encoding utf8
@@ -86,6 +90,8 @@ $cl = "$vc/bin/HostX64/x64/cl.exe"
 $probeDefines = @()
 if ($hasSunBiasPso) { $probeDefines += '/DOGSR_TEST_SUN_BIAS_PSO' }
 $extraSources = @()
+$savedWaterEnv = $env:OGSR_DX12_GAME_WATER
+$env:OGSR_DX12_GAME_WATER = '1'
 if ($WorldOrder) {
     if ($SceneRef) { throw 'WorldOrder requires the matching live source tree' }
     $probeDefines += '/DOGSR_TEST_WORLD_ORDER'
@@ -99,6 +105,8 @@ if ($WorldOrder) {
     $extraSources = @($nativePath, "$engine/GameDx12ParticleRenderer.cpp")
 }
 Push-Location $out.FullName
+$prevErrorAction = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 try {
     & $cl /nologo /std:c++20 /EHsc /utf-8 /MT /O2 /DNOMINMAX /DOGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE `
         @probeDefines "/I$($out.FullName)" "/I$engine" "/I$math" "/I$root/ogsr_engine/Layers/xrRenderDX12" `
@@ -119,5 +127,7 @@ try {
     }
     if ($failed) { exit 1 }
 } finally {
+    $env:OGSR_DX12_GAME_WATER = $savedWaterEnv
+    $ErrorActionPreference = $prevErrorAction
     Pop-Location
 }

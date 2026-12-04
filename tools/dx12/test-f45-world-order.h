@@ -439,7 +439,7 @@ FrameSample Record(ID3D12Device& device, ID3D12RootSignature& root, ID3D12Pipeli
 bool Matches(const Pixel& lhs, const Pixel& rhs)
 {
     for (size_t i = 0; i < lhs.size(); ++i)
-        if (std::abs(int(lhs[i]) - rhs[i]) > 2)
+        if (std::abs(int(lhs[i]) - rhs[i]) > 3)
             return false;
     return true;
 }

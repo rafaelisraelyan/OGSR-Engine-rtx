@@ -194,7 +194,7 @@ std::string BuildProductionWaterPixelShaderSource()
         pos = shaderBody.find(delimiter, pos + 1))
         shaderBody.replace(pos, delimiter.size(), "\n");
 
-    return std::string("#define LEGACY_DIAGNOSTIC_LIGHT_SCALE 16\n") + frameConstants + "\n" + shaderPrefix + "\n" +
+    return std::string("#define LEGACY_DIAGNOSTIC_LIGHT_SCALE 16\n#define OGSR_DX12_WATER_SURFACE 1\n") + frameConstants + "\n" + shaderPrefix + "\n" +
         game_shadow12::ContinuousSunFilterHlsl + game_shadow12::IxRayPcf5Hlsl + shaderBody +
         gamewater12::kWaterPixelShaderHlsl;
 }
@@ -458,7 +458,7 @@ struct WarpScene
         srvRange.BaseShaderRegister = 0;
         srvRange.OffsetInDescriptorsFromTableStart = 0;
 
-        D3D12_ROOT_PARAMETER params[gamewater12::SceneEnvironmentConstants + 1]{};
+        D3D12_ROOT_PARAMETER params[gamewater12::SceneRainTable + 1]{};
         params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
         params[0].Descriptor.ShaderRegister = 0;
         params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
@@ -490,7 +490,9 @@ struct WarpScene
         }
         std::array<D3D12_DESCRIPTOR_RANGE, 2> environmentRanges{};
         gamewater12::DescribeEnvironmentRoot(params, environmentRanges);
-        D3D12_STATIC_SAMPLER_DESC samplers[4]{};
+        D3D12_DESCRIPTOR_RANGE rainRange{};
+        gamewater12::DescribeRainRoot(params[gamewater12::SceneRainTable], rainRange);
+        D3D12_STATIC_SAMPLER_DESC samplers[5]{};
         // s0: BaseSampler (wrap linear)
         samplers[0].Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
         samplers[0].AddressU = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
@@ -524,10 +526,16 @@ struct WarpScene
         samplers[3].Filter = D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT;
         samplers[3].ShaderRegister = 3;
 
+        // s5: WaterRainSampler (wrap linear)
+        samplers[4] = samplers[0];
+        samplers[4].ShaderRegister = 5;
+        samplers[4].Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+        samplers[4].MaxAnisotropy = 1;
+
         D3D12_ROOT_SIGNATURE_DESC rootDesc{};
         rootDesc.NumParameters = static_cast<UINT>(std::size(params));
         rootDesc.pParameters = params;
-        rootDesc.NumStaticSamplers = 4;
+        rootDesc.NumStaticSamplers = 5;
         rootDesc.pStaticSamplers = samplers;
         rootDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
 
@@ -543,7 +551,7 @@ struct WarpScene
         Require(device->CreateDescriptorHeap(&rtvHeapDesc, IID_PPV_ARGS(rtvHeap.GetAddressOf())), "CreateRtvHeap");
 
         D3D12_DESCRIPTOR_HEAP_DESC srvHeapDesc{};
-        srvHeapDesc.NumDescriptors = 11;
+        srvHeapDesc.NumDescriptors = 12;
         srvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
         srvHeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
         Require(device->CreateDescriptorHeap(&srvHeapDesc, IID_PPV_ARGS(srvHeap.GetAddressOf())), "CreateSrvHeap");
@@ -649,9 +657,10 @@ struct WarpScene
             {
                 const float u = static_cast<float>(x) / kNormalRes;
                 const float v = static_cast<float>(y) / kNormalRes;
-                const float nx = 0.5f + 0.48f * std::sin(u * XM_2PI * 3.0f + v * XM_2PI * 2.0f);
-                const float ny = 0.5f + 0.48f * std::cos(v * XM_2PI * 4.0f - u * XM_2PI);
-                const float nz = 0.58f;
+                // Сохраняем физичный наклон tangent-space волны при R4-сумме (first + second - 0.9) для SSR и ViewMode 45.
+                const float nx = 0.45f + 0.22f * std::sin(u * XM_2PI * 3.0f + v * XM_2PI * 2.0f);
+                const float ny = 0.45f + 0.22f * std::cos(v * XM_2PI * 4.0f - u * XM_2PI);
+                const float nz = 0.90f;
                 const uint32_t r = static_cast<uint32_t>(std::clamp(nx, 0.0f, 1.0f) * 255.0f);
                 const uint32_t g = static_cast<uint32_t>(std::clamp(ny, 0.0f, 1.0f) * 255.0f);
                 const uint32_t b = static_cast<uint32_t>(std::clamp(nz, 0.0f, 1.0f) * 255.0f);
@@ -853,6 +862,7 @@ struct WarpScene
         for (uint32_t cube = 0; cube < weatherCubes.size(); ++cube)
             device->CreateShaderResourceView(weatherCubes[cube].Get(), &cubeSrv, {cpu.ptr + SIZE_T(7 + cube) * inc});
         device->CreateShaderResourceView(nullptr, &cubeSrv, {cpu.ptr + SIZE_T(10) * inc});
+        createSrv(11, nullptr, DXGI_FORMAT_R8G8B8A8_UNORM);
     }
 
     ComPtr<ID3D12PipelineState> CreateWaterPso(ID3DBlob& vs, ID3DBlob& ps)
@@ -914,6 +924,10 @@ struct WarpScene
         gamewater12::BindEnvironment(*list.Get(), *srvHeap.Get(),
             device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV),
             cubes, rotation, weight, 10);
+        const D3D12_GPU_DESCRIPTOR_HANDLE rainDesc{
+            srvHeap->GetGPUDescriptorHandleForHeapStart().ptr +
+            11ull * device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)};
+        list->SetGraphicsRootDescriptorTable(gamewater12::SceneRainTable, rainDesc);
 
         list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         list->IASetVertexBuffers(0, 1, &vbView);
@@ -1088,6 +1102,9 @@ struct PSInput
     float3 world    : TEXCOORD1;
     float hemi      : TEXCOORD2;
     float2 lmapUv   : TEXCOORD3;
+    float4 waterWaveUv : TEXCOORD4;
+    float3 waterTangent : TEXCOORD5;
+    float3 waterBinormal : TEXCOORD6;
 };
 PSInput vsMain(float3 position : POSITION, float3 normal : NORMAL, float2 uv : TEXCOORD0)
 {
@@ -1098,6 +1115,9 @@ PSInput vsMain(float3 position : POSITION, float3 normal : NORMAL, float2 uv : T
     o.uv = uv;
     o.hemi = 1.0f;
     o.lmapUv = uv;
+    o.waterWaveUv = float4(uv * 6.0f, uv * 6.6f);
+    o.waterTangent = float3(-1.0f, 0.0f, 0.0f);
+    o.waterBinormal = float3(0.0f, 0.0f, 1.0f);
     return o;
 }
 )";
