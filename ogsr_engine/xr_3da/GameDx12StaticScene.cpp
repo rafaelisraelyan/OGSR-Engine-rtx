@@ -4000,6 +4000,7 @@ bool GameDx12StaticScene12::Load(
             return Fail(reason, "level has no drawable static materials");
         }
 
+        std::ranges::stable_sort(m_draws, {}, &DrawSource12::visualId);
         if (m_sunShadow != nullptr || m_localShadow != nullptr)
             BuildShadowCasterTrees();
         m_loaded = true;
@@ -6353,6 +6354,11 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 {
                     excluded[i] = m_forwardVisualIndices.contains(exactKey.part) ?
                         "static_geometry_registered_no_color_packet" : "static_geometry_not_registered";
+                    continue;
+                }
+                if (std::next(candidate) != m_draws.end() && std::next(candidate)->visualId == exactKey.part)
+                {
+                    excluded[i] = "ambiguous_static_visual";
                     continue;
                 }
                 if (candidate->layout == 3)
