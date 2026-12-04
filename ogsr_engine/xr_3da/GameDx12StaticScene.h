@@ -36,6 +36,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <d3d12.h>
@@ -632,6 +633,10 @@ private:
     UINT m_textureDescriptorSize = 0;
 
     LoadStats12 m_stats{};
+    ID3D12Device* m_particleBindingTierDevice = nullptr;
+    std::vector<const std::string*> m_particleStockNamesScratch;
+    std::unordered_set<std::string_view> m_particleSeenNamesScratch;
+    std::vector<gameparticle12::TextureBinding> m_particleBindingsScratch;
     uint64_t m_levelSession = 0;
     uint64_t m_levelEpoch = 0;
     uint64_t m_generation = 0;

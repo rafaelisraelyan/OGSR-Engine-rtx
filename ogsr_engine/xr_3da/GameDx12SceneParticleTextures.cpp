@@ -69,19 +69,39 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
     transfer = {};
 
     const auto heapDesc = m_textureHeap->GetDesc();
-    D3D12_FEATURE_DATA_D3D12_OPTIONS features{};
     if (heapDesc.NumDescriptors <= 1 || heapDesc.Type != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV ||
-        !(heapDesc.Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) ||
-        FAILED(device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &features, sizeof(features))) ||
-        features.ResourceBindingTier < D3D12_RESOURCE_BINDING_TIER_1)
+        !(heapDesc.Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE))
         return E_NOTIMPL;
+    if (m_particleBindingTierDevice != &device)
+    {
+        D3D12_FEATURE_DATA_D3D12_OPTIONS features{};
+        if (FAILED(device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &features, sizeof(features))) ||
+            features.ResourceBindingTier < D3D12_RESOURCE_BINDING_TIER_1)
+            return E_NOTIMPL;
+        m_particleBindingTierDevice = &device;
+    }
     capacity = (std::min)(capacity, heapDesc.NumDescriptors - 1);
     const size_t worldCount = inventory.names.size();
     const size_t hudCount = hud ? hud->inventory.names.size() : 0;
-    std::vector<const std::string*> stockNames;
+    auto& stockNames = m_particleStockNamesScratch;
+    auto& seen = m_particleSeenNamesScratch;
+    auto& bindings = m_particleBindingsScratch;
+    struct ScratchGuard
+    {
+        std::vector<const std::string*>& stockNames;
+        std::unordered_set<std::string_view>& seen;
+        std::vector<TextureBinding>& bindings;
+        ~ScratchGuard()
+        {
+            stockNames.clear();
+            seen.clear();
+            bindings.clear();
+        }
+    } scratchGuard{stockNames, seen, bindings};
+    stockNames.clear();
+    seen.clear();
     if ((input.submitted && !input.submitted->stockPasses.empty()) || !distortion.empty())
     {
-        std::unordered_set<std::string_view> seen;
         const auto add = [&](const std::string& name)
         {
             if (!name.empty() && !m_textureKeys.contains(name) && seen.insert(name).second)
@@ -104,7 +124,7 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
             add(writer.texture);
     }
 
-    std::vector<TextureBinding> bindings(worldCount + hudCount + stockNames.size());
+    bindings.assign(worldCount + hudCount + stockNames.size(), TextureBinding{});
     if (input.geometry.packets.empty() && !hud && stockNames.empty())
         return m_particleRenderer.Prepare(device, recording.slot, Generation(), input, bindings, frame);
 

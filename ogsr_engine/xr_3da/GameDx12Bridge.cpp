@@ -289,6 +289,10 @@ struct BridgeStateData
     uint64_t staticSceneSession = 0;
     uint64_t staticSceneEpoch = 0;
     uint32_t staticSceneDraws = 0;
+    std::unordered_set<ISpatial*> seenLightsScratch;
+    std::unordered_set<ISpatial*> nearLightsScratch;
+    std::vector<gameaux12::WorldDraw> worldDrawsScratch;
+    std::vector<gamehud12::OwnerDraw> hudDrawsScratch;
 };
 
 BridgeStateData& State()
@@ -2080,8 +2084,10 @@ void CaptureLocalLights(BridgeStateData& state, const DirectX::XMFLOAT4X4& viewP
 
     // Spatial queries may overlap or repeat entries. Visit each spatial
     // object once; pointer keys are owner-thread transient, not GPU IDs.
-    std::unordered_set<ISpatial*> seen;
-    std::unordered_set<ISpatial*> nearEntries;
+    auto& seen = state.seenLightsScratch;
+    auto& nearEntries = state.nearLightsScratch;
+    seen.clear();
+    nearEntries.clear();
     if (trace)
         nearEntries.insert(state.nearLightQuery.begin(),state.nearLightQuery.end());
     seen.reserve(state.lightQuery.size());
@@ -2092,6 +2098,8 @@ void CaptureLocalLights(BridgeStateData& state, const DirectX::XMFLOAT4X4& viewP
     for (ISpatial* entry : state.nearLightQuery)
         if (entry && seen.insert(entry).second)
             consider(entry,false,true);
+    seen.clear();
+    nearEntries.clear();
 
     RequireLocalLightOrder(snapshot);
     snapshot.localCandidateCount = snapshot.localCount;
@@ -2387,7 +2395,8 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
             const GameDx12StaticSceneOwner12 upload{
                 state.device.Get(), state.queue.Get(), state.fence.Get(), state.fenceEvent,
                 state.allocator.Get(), state.list.Get(), &state.fenceValue};
-            std::vector<gameaux12::WorldDraw> worldDraws;
+            auto& worldDraws = state.worldDrawsScratch;
+            worldDraws.clear();
             if (!pending.flyCamera)
             {
                 static const bool drawParticles = LightingFlag("OGSR_DX12_GAME_PARTICLES");
@@ -2401,7 +2410,8 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
                     state.staticScene.Generation(), drawParticles, sample, captureWorld, viewport);
             }
             const auto captureStart = state.native.Measuring() ? FrameClock::now() : FrameClock::time_point{};
-            std::vector<gamehud12::OwnerDraw> hudDraws;
+            auto& hudDraws = state.hudDrawsScratch;
+            hudDraws.clear();
             if (pending.gameplayEligible && !pending.flyCamera && gamehud12::Enabled())
                 GameDx12CaptureHudSubmissions(hudDraws);
             gamesolar12::FrameState solarState;
@@ -2465,6 +2475,8 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
             }
             pending.captureOk = skyReady && state.gameVisuals.Prepare(*g_pGameLevel, pending.position, state.staticScene, upload,
                 pending.reason, viewport.horizontalScale, hudDraws, worldDraws);
+            worldDraws.clear();
+            hudDraws.clear();
             if (pending.captureOk)
             {
                 pending.sun = state.staticScene.CaptureSunFrame(pending.recording, pending.viewProjection,

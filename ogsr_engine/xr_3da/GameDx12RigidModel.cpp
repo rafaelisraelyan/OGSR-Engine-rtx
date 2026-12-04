@@ -217,7 +217,7 @@ bool ReadMaterial(Bytes bytes, uint16_t levelShaderId, SkeletalPartSource& part,
     mesh.shader.assign(shader);
     mesh.surface = ClassifySurface(shader);
     const auto shaderName = CanonicalShaderName(shader);
-    if (shaderName == "models_selflightl")
+    if (shaderName == "models_selflightl" || shaderName == "models_selflight_det")
         mesh.surface = SurfaceMode::HudSelflightOnly;
     else if (shaderName == "models_selflight")
         mesh.surface = SurfaceMode::WorldEmissiveOnly;

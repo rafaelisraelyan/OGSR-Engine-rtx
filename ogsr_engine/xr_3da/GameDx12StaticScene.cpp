@@ -7174,6 +7174,10 @@ void GameDx12StaticScene12::ReleaseGpu()
     m_particleRenderer.Reset();
     m_distortion.Reset();
     m_particleTransfers = {};
+    m_particleBindingTierDevice = nullptr;
+    m_particleStockNamesScratch.clear();
+    m_particleSeenNamesScratch.clear();
+    m_particleBindingsScratch.clear();
     m_particleResidentBytes = 0;
     m_draws.clear();
     m_shadowCasters = {};
@@ -7245,6 +7249,10 @@ void GameDx12StaticScene12::QuarantineGpu() noexcept
     m_particleRenderer.Quarantine();
     m_distortion.Quarantine();
     m_particleTransfers = {};
+    m_particleBindingTierDevice = nullptr;
+    m_particleStockNamesScratch.clear();
+    m_particleSeenNamesScratch.clear();
+    m_particleBindingsScratch.clear();
     m_quarantined = true;
     m_loaded = false;
     // Ресурсы не освобождаются: их последнее использование не подтверждено.

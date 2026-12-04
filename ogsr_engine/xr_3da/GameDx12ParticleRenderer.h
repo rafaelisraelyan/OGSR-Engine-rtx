@@ -187,5 +187,6 @@ private:
     bool worldSoft_ = false;
     DXGI_FORMAT color_ = DXGI_FORMAT_UNKNOWN, depth_ = DXGI_FORMAT_UNKNOWN;
     std::vector<PipelineSet> pipelines_;
+    std::vector<uint8_t> readyScratch_;
 };
 }

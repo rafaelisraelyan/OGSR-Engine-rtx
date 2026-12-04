@@ -353,13 +353,13 @@ HRESULT Renderer::PrepareDomain(ID3D12Device& device, uint32_t slot, uint64_t re
         }
     }
     registry_ = registry;
-    std::vector<uint8_t> ready(textures.size(), 0);
+    readyScratch_.assign(textures.size(), 0);
     for (size_t i = 0; i < textures.size(); ++i)
-        ready[i] = textures[i].state == Residency::Ready && textures[i].descriptor && textures[i].version &&
+        readyScratch_[i] = textures[i].state == Residency::Ready && textures[i].descriptor && textures[i].version &&
             textures[i].format != DXGI_FORMAT_UNKNOWN;
     RenderFrame result;
     result.domain = domain;
-    if (!BuildDecodedDrawPlan(geometry, inventory, ready, result.plan))
+    if (!BuildDecodedDrawPlan(geometry, inventory, readyScratch_, result.plan))
         return E_INVALIDARG;
     if (result.plan.batches.empty())
     {
@@ -370,7 +370,7 @@ HRESULT Renderer::PrepareDomain(ID3D12Device& device, uint32_t slot, uint64_t re
     for (size_t i = 0; i < keys.size(); ++i)
     {
         const auto& sourceBinding = inventory.bindings[i];
-        if (sourceBinding.texture == UINT32_MAX || !ready[sourceBinding.texture])
+        if (sourceBinding.texture == UINT32_MAX || !readyScratch_[sourceBinding.texture])
             continue;
         const auto& key = keys[i];
         if (key.image != inventory.names[sourceBinding.texture] || key.blend != sourceBinding.source.blendId ||
@@ -524,6 +524,7 @@ void Renderer::Reset() noexcept
         }
     pipelines_.clear();
     materials_.clear();
+    readyScratch_.clear();
     registry_ = 0;
     worldSoft_ = false;
 }
@@ -544,6 +545,7 @@ void Renderer::Quarantine() noexcept
     }
     pipelines_.clear();
     materials_.clear();
+    readyScratch_.clear();
     registry_ = 0;
     worldSoft_ = false;
 }

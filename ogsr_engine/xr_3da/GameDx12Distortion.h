@@ -149,10 +149,12 @@ private:
         D3D12_INDEX_BUFFER_VIEW ib{};
         uint64_t width = 0;
         uint32_t height = 0;
+        uint32_t quadCapacity = 0;
     };
     Ptr<ID3D12RootSignature> writerRoot_, compositeRoot_;
     std::array<std::array<Ptr<ID3D12PipelineState>, 12>, 2> writers_;
     Ptr<ID3D12PipelineState> composite_;
+    std::vector<uint32_t> quadIndices_;
     std::array<Slot, SlotCount> slots_;
 };
 }

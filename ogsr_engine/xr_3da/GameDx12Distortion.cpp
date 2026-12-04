@@ -324,18 +324,26 @@ HRESULT Renderer::Prepare(ID3D12Device& device, uint32_t index, ID3D12Resource& 
     const auto& quads = frame.particles.quads;
     if (quads.size() > gameparticle12::FrameMaxQuads)
         return E_INVALIDARG;
-    std::vector<uint32_t> indices;
-    indices.reserve(quads.size() * 6);
-    for (uint32_t q = 0; q < quads.size(); ++q)
-        for (const uint32_t vertex : gameparticle12::QuadIndices)
-            indices.push_back(4 * q + vertex);
     auto hr = slot.vertices.Write(device, std::span(quads));
-    if (SUCCEEDED(hr))
-        hr = slot.indices.Write(device, std::span<const uint32_t>(indices));
+    if (SUCCEEDED(hr) && quads.size() > slot.quadCapacity)
+    {
+        const uint32_t neededQuads = static_cast<uint32_t>(quads.size());
+        const size_t currentQuads = quadIndices_.size() / 6;
+        if (currentQuads < neededQuads)
+        {
+            quadIndices_.reserve(static_cast<size_t>(neededQuads) * 6);
+            for (uint32_t q = static_cast<uint32_t>(currentQuads); q < neededQuads; ++q)
+                for (const uint32_t vertex : gameparticle12::QuadIndices)
+                    quadIndices_.push_back(4 * q + vertex);
+        }
+        hr = slot.indices.Write(device, std::span<const uint32_t>(quadIndices_.data(), static_cast<size_t>(neededQuads) * 6));
+        if (SUCCEEDED(hr))
+            slot.quadCapacity = neededQuads;
+    }
     if (FAILED(hr)) return hr;
     slot.vb = {slot.vertices.Address(), static_cast<UINT>(quads.size() * sizeof(gameparticle12::Quad)),
         sizeof(gameparticle12::Vertex)};
-    slot.ib = {slot.indices.Address(), static_cast<UINT>(indices.size() * sizeof(uint32_t)), DXGI_FORMAT_R32_UINT};
+    slot.ib = {slot.indices.Address(), static_cast<UINT>(quads.size() * 6 * sizeof(uint32_t)), DXGI_FORMAT_R32_UINT};
     return S_OK;
 }
 
@@ -414,7 +422,9 @@ void Renderer::Reset() noexcept
         slot.vertices.Reset();
         slot.indices.Reset();
         slot.width = slot.height = 0;
+        slot.quadCapacity = 0;
     }
+    quadIndices_.clear();
     writers_ = {};
     writerRoot_.Reset();
     compositeRoot_.Reset();
@@ -433,7 +443,9 @@ void Renderer::Quarantine() noexcept
         slot.vertices.Quarantine();
         slot.indices.Quarantine();
         slot.width = slot.height = 0;
+        slot.quadCapacity = 0;
     }
+    quadIndices_.clear();
     for (auto& group : writers_)
         for (auto& writer : group)
             writer.Detach();
