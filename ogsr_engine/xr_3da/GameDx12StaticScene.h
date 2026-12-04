@@ -16,6 +16,7 @@
 #include "GameDx12ObjectDrawPackets.h"
 #include "GameDx12HudSelflight.h"
 #include "GameDx12WorldEmissive.h"
+#include "GameDx12Distortion.h"
 #include "GameDx12AdaptiveShadowRuntime.h"
 #include "GameDx12FrameStructuredUpload.h"
 #include "GameDx12DetailShadowSnapshot.h"
@@ -280,6 +281,7 @@ public:
         const gamehud12::EmissiveFrame* hudEmissive = nullptr;
         const gamesky12::Frame* sky = nullptr;
         const gameworldemissive12::Frame* worldEmissive = nullptr;
+        const gamedistortion12::Frame* distortion = nullptr;
     };
 
     game_shadow12::ShadowDescriptors* ShadowPageDescriptors() const noexcept
@@ -324,8 +326,8 @@ public:
 
 private:
     friend struct GameDx12ProductionPsoProbe;
-    static constexpr uint32_t kSolarProbeBufferRoot = 21;
-    static constexpr uint32_t kSolarProbePixelRoot = 22;
+    static constexpr uint32_t kSolarProbeBufferRoot = 22;
+    static constexpr uint32_t kSolarProbePixelRoot = 23;
     struct SceneFrameRootBindings
     {
         D3D12_GPU_VIRTUAL_ADDRESS frame, transforms, lights, projections, pageShapes, clusterGrid, clusterIndices;
@@ -451,7 +453,8 @@ private:
     };
     HRESULT PrepareParticles(const GameDx12NativeFrame12::Recording& recording, IDXGIAdapter3* adapter,
         const gameparticle12::RenderInput& input, uint32_t capacity, uint64_t uploadBudget,
-        gameparticle12::RenderFrame& frame, gameparticle12::RenderFrame* hudFrame = nullptr);
+        gameparticle12::RenderFrame& frame, gameparticle12::RenderFrame* hudFrame = nullptr,
+        std::span<const gamedistortion12::Draw> distortion = {});
     HRESULT RecordHudParticles(const GameDx12NativeFrame12::Recording& recording,
         const gameparticle12::RenderInput& input, const gameparticle12::RenderFrame& hudFrame,
         uint32_t firstDepthDescriptor, gameparticle12::RecordedParticles& recorded);
@@ -461,6 +464,9 @@ private:
     gamesky12::Renderer m_legacySky;
     std::unordered_map<std::string, uint64_t> m_legacySkyRetry;
     gameparticle12::Renderer m_particleRenderer;
+    gamedistortion12::Renderer m_distortion;
+    std::vector<gamedistortion12::Renderer::Binding> ResolveDistortion(const gamedistortion12::Frame& frame,
+        const gameaux12::Frame& extras, D3D12_GPU_VIRTUAL_ADDRESS poses) const;
     std::array<ParticleTransfer, GameDx12NativeFrame12::kFrameCount> m_particleTransfers{};
     uint32_t m_particleUploadSlot = 0;
     uint64_t m_particleResidentBytes = 0;

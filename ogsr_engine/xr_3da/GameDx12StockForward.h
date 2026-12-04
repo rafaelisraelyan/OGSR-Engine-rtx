@@ -1,13 +1,26 @@
 #pragma once
 
-#include "GameDx12SelectedPass.h"
+#include "GameDx12Distortion.h"
 
 #include <string>
 #include <string_view>
 
 namespace gamestockforward12
 {
-enum class Family : uint8_t { None, LightmapEnvironment, Lightplanes, VertexColor, DynamicLightplanes };
+enum class Family : uint8_t
+{
+    None, LightmapEnvironment, Lightplanes, VertexColor, DynamicLightplanes, DistortionColor, DistortionAlpha
+};
+
+inline constexpr bool IsDistortionColor(Family family) noexcept
+{
+    return family == Family::DistortionColor || family == Family::DistortionAlpha;
+}
+
+inline constexpr bool IsDynamic(Family family) noexcept
+{
+    return family == Family::DynamicLightplanes || IsDistortionColor(family);
+}
 
 inline constexpr bool IsLightplanes(Family family) noexcept
 {
@@ -27,6 +40,12 @@ inline Family Classify(std::string_view vs, std::string_view ps) noexcept
             vs[model.size()] == '_' && vs.back() >= '0' && vs.back() <= '4'))
             return Family::DynamicLightplanes;
     }
+    gamedistortion12::Program program;
+    if (gamedistortion12::ClassifyVertex(vs, program) && program != gamedistortion12::Program::Particle)
+    {
+        if (ps == "particle_hard") return Family::DistortionColor;
+        if (ps == "particle_alphaonly") return Family::DistortionAlpha;
+    }
     if (vs == "vert" && ps == "vert")
         return Family::VertexColor;
     return Family::None;
@@ -39,6 +58,7 @@ struct PipelineKey
     gamepass12::Sampler base, lightmap;
     D3D12_CULL_MODE cull = D3D12_CULL_MODE_BACK;
     bool frontCounterClockwise = false;
+    bool sourceColor = false, depthWrite = false;
     D3D12_BLEND srcAlpha = D3D12_BLEND_ONE;
     D3D12_BLEND dstAlpha = D3D12_BLEND_ZERO;
     bool operator==(const PipelineKey&) const = default;
@@ -62,16 +82,18 @@ inline bool ReadPipelineKey(Family family, const gamepass12::State& state, Pipel
             factor == D3D11_BLEND_SRC_ALPHA || factor == D3D11_BLEND_INV_SRC_ALPHA ||
             factor == D3D11_BLEND_DEST_ALPHA || factor == D3D11_BLEND_INV_DEST_ALPHA;
     };
+    const bool distortion = IsDistortionColor(family);
     const auto dst = IsLightplanes(family) ? D3D11_BLEND_ONE : D3D11_BLEND_INV_SRC_ALPHA;
-    if (!d.DepthEnable || d.DepthWriteMask != D3D11_DEPTH_WRITE_MASK_ZERO ||
+    if (!d.DepthEnable || (!distortion && d.DepthWriteMask != D3D11_DEPTH_WRITE_MASK_ZERO) ||
         d.DepthFunc != D3D11_COMPARISON_LESS_EQUAL ||
         (d.StencilEnable && (!keep(d.FrontFace) || !keep(d.BackFace))) ||
         r.FillMode != D3D11_FILL_SOLID || !r.DepthClipEnable || r.DepthBias || r.DepthBiasClamp != 0 ||
         r.SlopeScaledDepthBias != 0 || r.CullMode < D3D11_CULL_NONE || r.CullMode > D3D11_CULL_BACK ||
-        (family == Family::DynamicLightplanes && (r.ScissorEnable || r.MultisampleEnable || r.AntialiasedLineEnable)) ||
+        (IsDynamic(family) && (r.ScissorEnable || r.MultisampleEnable || r.AntialiasedLineEnable)) ||
         state.blend.AlphaToCoverageEnable || state.blend.IndependentBlendEnable ||
         !b.BlendEnable || b.RenderTargetWriteMask != D3D11_COLOR_WRITE_ENABLE_ALL ||
-        b.SrcBlend != D3D11_BLEND_SRC_ALPHA || b.DestBlend != dst ||
+        (b.SrcBlend != D3D11_BLEND_SRC_ALPHA && (!distortion || b.SrcBlend != D3D11_BLEND_SRC_COLOR)) ||
+        b.DestBlend != dst || (distortion && state.alphaReference != 0) ||
         b.BlendOp != D3D11_BLEND_OP_ADD || b.BlendOpAlpha != D3D11_BLEND_OP_ADD ||
         !alphaFactor(b.SrcBlendAlpha) || !alphaFactor(b.DestBlendAlpha) ||
         !gamepass12::ConvertSampler(state.sampler, key.base))
@@ -79,6 +101,8 @@ inline bool ReadPipelineKey(Family family, const gamepass12::State& state, Pipel
     key.family = family;
     key.cull = static_cast<D3D12_CULL_MODE>(r.CullMode);
     key.frontCounterClockwise = r.FrontCounterClockwise != FALSE;
+    key.sourceColor = b.SrcBlend == D3D11_BLEND_SRC_COLOR;
+    key.depthWrite = d.DepthWriteMask == D3D11_DEPTH_WRITE_MASK_ALL;
     key.srcAlpha = static_cast<D3D12_BLEND>(b.SrcBlendAlpha);
     key.dstAlpha = static_cast<D3D12_BLEND>(b.DestBlendAlpha);
     return true;
@@ -95,6 +119,7 @@ struct Pass
 {
     PipelineKey pipeline;
     StaticWindow window{};
+    gamedistortion12::Program distortionVertex = gamedistortion12::Program::Particle;
     // Base хранится у SelectedSurface. Остальные имена получены из selected SPass.
     std::array<std::string, 3> lightmapHemiEnv;
 };

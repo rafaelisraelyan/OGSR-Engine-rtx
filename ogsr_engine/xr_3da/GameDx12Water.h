@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <string_view>
 #include <vector>
 
 namespace gamewater12
@@ -52,6 +53,12 @@ inline bool PuddlesEnabled() noexcept
 }
 
 inline constexpr char WaterNormal[] = "fx\\water_normal";
+inline constexpr char WaterRainRipple[] = "fx\\water_sbumpvolume";
+
+inline bool UsesLinearTexture(std::string_view name) noexcept
+{
+    return name == WaterNormal || name == WaterRainRipple;
+}
 
 struct Frame
 {

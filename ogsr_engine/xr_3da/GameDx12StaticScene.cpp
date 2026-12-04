@@ -169,7 +169,8 @@ constexpr uint32_t kMaxTerrainSets = 128;
 constexpr uint32_t kNullLocalShadowDescriptor = kTerrainDescriptor +
     kTerrainTextureCount * (1 + kMaxTerrainSets);
 constexpr uint32_t kNullWaterCubeDescriptor = kNullLocalShadowDescriptor + 1;
-constexpr uint32_t kSceneDescriptorCount = kNullWaterCubeDescriptor + 1;
+constexpr uint32_t kNullWaterRainDescriptor = kNullWaterCubeDescriptor + 1;
+constexpr uint32_t kSceneDescriptorCount = kNullWaterRainDescriptor + 1;
 constexpr uint32_t kSoftParticleDepthFirst = kSceneDescriptorCount;
 uint32_t HudContactDepthFirst() noexcept
 {
@@ -714,10 +715,22 @@ float4 ProjectLocalMatrix(float4 world, uint slice)
     return float4(dot(world,m.column0),dot(world,m.column1),dot(world,m.column2),dot(world,m.column3));
 }
 
-// Смещение поверхности использует фазу watermove из R4/IX-Ray.
+// Фаза штатных watermove/watermove_tc. Время приходит из immutable snapshot.
 float WaterDisplacement(float3 position)
 {
     return sin(WaterWeather.x + dot(position, float3(0.11f, 0.13f, 0.07f) * 25.0f)) / 60.0f;
+}
+
+float2 WaterWaveUv(float2 uv, float2 position, float amplitude, float seconds)
+{
+    const float angle = seconds * 0.1f + dot(position, float2(0.2111f, 0.2333f) * amplitude);
+    return uv + amplitude * float2(sin(angle), cos(angle));
+}
+
+float4 WaterNormalCoordinates(float2 uv, float2 position)
+{
+    return float4(WaterWaveUv(uv, position, 0.15f, WaterWeather.x),
+        WaterWaveUv(uv * 1.1f, position, 0.55f, WaterWeather.x));
 }
 
 cbuffer ShadowLayerCB : register(b6)
@@ -757,7 +770,8 @@ gamepso12::ShaderConfig SceneShaderConfig(bool pageTable)
 
 bool CompileShader(std::string_view source, const char* entryPoint,
                    const char* target, ID3D10Blob** outBlob,
-                   std::string& reason, bool pageTable = false, bool solarProbe = false, bool hudContact = false)
+                   std::string& reason, bool pageTable = false, bool solarProbe = false, bool hudContact = false,
+                   bool waterSurface = false)
 {
     ComPtr<ID3D10Blob> error;
     const auto config = SceneShaderConfig(pageTable);
@@ -768,6 +782,7 @@ bool CompileShader(std::string_view source, const char* entryPoint,
         {"OGSR_DX12_CONTINUOUS_SUN", sunRadius.c_str()}, {"OGSR_DX12_CONTINUOUS_LOCAL", localRadius.c_str()},
         {"OGSR_DX12_SOLAR_PROBE", solarProbe ? "1" : "0"},
         {"OGSR_DX12_HUD_CONTACT", hudContact ? "1" : "0"},
+        {"OGSR_DX12_WATER_SURFACE", waterSurface ? "1" : "0"},
         {pageTable ? "OGSR_DX12_SHADOW_PAGE_TABLE" : nullptr, pageTable ? "1" : nullptr}, {nullptr, nullptr}};
     std::string shader(kFrameShaderConstants);
     shader += source;
@@ -865,6 +880,11 @@ struct VSOutput
     float3 world    : TEXCOORD1;
     float hemi      : TEXCOORD2;
     float2 lmapUv   : TEXCOORD3;
+#if OGSR_DX12_WATER_SURFACE
+    float4 waterWaveUv : TEXCOORD4;
+    float3 waterTangent : TEXCOORD5;
+    float3 waterBinormal : TEXCOORD6;
+#endif
 };
 
 // F4.1: мировая матрица объекта. Для запечённой статики уровня — identity,
@@ -919,6 +939,11 @@ VSOutput main(VSInput input)
     // Для дерева последние два DWORD b4 содержат коэффициенты TREEDEF2.
     output.hemi = TreeGeometry != 0 ? input.nh.w * asfloat(AdvancedWaterGeometry) + PuddleHeight : input.nh.w;
     output.lmapUv = float2(input.tc.zw) * (1.0f / 32768.0f);
+#if OGSR_DX12_WATER_SURFACE
+    output.waterWaveUv = WaterNormalCoordinates(output.uv, worldPosition.xz);
+    output.waterTangent = mul(2.0f * input.tangent.zyx - 1.0f, (float3x3)World);
+    output.waterBinormal = mul(2.0f * input.binormal.zyx - 1.0f, (float3x3)World);
+#endif
     return output;
 }
 
@@ -935,6 +960,11 @@ VSOutput puddleMain(uint id : SV_VertexID)
     output.position = mul(worldPosition, ViewProjection);
     output.normal = normalize(World[1].xyz);
     output.uv = corner;
+#if OGSR_DX12_WATER_SURFACE
+    const float3 axis = abs(output.normal.x) < 0.99f ? float3(-1, 0, 0) : float3(0, 0, 1);
+    output.waterTangent = normalize(axis - output.normal * dot(axis, output.normal));
+    output.waterBinormal = cross(output.normal, output.waterTangent);
+#endif
     return output;
 }
 
@@ -985,6 +1015,11 @@ struct VSOutput
     float3 world : TEXCOORD1;
     float hemi   : TEXCOORD2;
     float2 lmapUv : TEXCOORD3;
+#if OGSR_DX12_WATER_SURFACE
+    float4 waterWaveUv : TEXCOORD4;
+    float3 waterTangent : TEXCOORD5;
+    float3 waterBinormal : TEXCOORD6;
+#endif
 };
 
 void SkinVertex(float3 position, float3 normal, uint4 bones, float4 weights, uint instance,
@@ -1047,6 +1082,10 @@ VSOutput main(float3 position : POSITION, float3 normal : NORMAL, float2 uv : TE
         output.hemi = ObjectSkyHemi;
     }
     output.lmapUv = 0.0f;
+#if OGSR_DX12_WATER_SURFACE
+    output.waterWaveUv = WaterNormalCoordinates(uv, worldPosition.xz);
+    output.waterTangent = output.waterBinormal = 0.0f;
+#endif
     return output;
 }
 
@@ -1112,6 +1151,11 @@ struct PSInput
     float3 world    : TEXCOORD1;
     float hemi      : TEXCOORD2;
     float2 lmapUv   : TEXCOORD3;
+#if OGSR_DX12_WATER_SURFACE
+    float4 waterWaveUv : TEXCOORD4;
+    float3 waterTangent : TEXCOORD5;
+    float3 waterBinormal : TEXCOORD6;
+#endif
 };
 
 float3 SafeDirection(float3 value)
@@ -2386,6 +2430,7 @@ StaticSceneQuarantine12 g_staticQuarantine;
 
 #include "GameDx12HudRecord.inl"
 #include "GameDx12WorldEmissiveRecord.inl"
+#include "GameDx12DistortionRecord.inl"
 
 GameDx12StaticScene12::~GameDx12StaticScene12()
 {
@@ -2515,7 +2560,7 @@ bool GameDx12StaticScene12::CreatePipeline(ID3D12Device* device,
                                            std::string& reason)
 {
     static_assert(gamewater12::SceneEnvironmentTable == kClusterIndicesRoot + 1);
-    static_assert(kSolarProbeBufferRoot == gamewater12::SceneEnvironmentConstants + 1);
+    static_assert(kSolarProbeBufferRoot == gamewater12::SceneRainTable + 1);
     m_solarProbePipeline = GameDx12NativeFrame12::SolarProbeOptions().frames != 0;
     D3D12_ROOT_PARAMETER params[kSolarProbePixelRoot + 1] = {};
     if (m_solarProbePipeline)
@@ -2635,6 +2680,8 @@ bool GameDx12StaticScene12::CreatePipeline(ID3D12Device* device,
 
     std::array<D3D12_DESCRIPTOR_RANGE, 2> waterEnvironmentRanges{};
     gamewater12::DescribeEnvironmentRoot(params, waterEnvironmentRanges);
+    D3D12_DESCRIPTOR_RANGE rainRange{};
+    gamewater12::DescribeRainRoot(params[gamewater12::SceneRainTable], rainRange);
 
     D3D12_STATIC_SAMPLER_DESC sampler = {};
     sampler.Filter = D3D12_FILTER_ANISOTROPIC;
@@ -2671,12 +2718,14 @@ bool GameDx12StaticScene12::CreatePipeline(ID3D12Device* device,
     modelShadowAlphaSampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
     modelShadowAlphaSampler.MaxAnisotropy = 1;
     modelShadowAlphaSampler.ShaderRegister = 4;
+    auto rainSampler = modelShadowAlphaSampler;
+    rainSampler.ShaderRegister = 5;
     const D3D12_STATIC_SAMPLER_DESC samplers[] = {
-        sampler, wallmarkSampler, shadowSampler, pointShadowSampler, modelShadowAlphaSampler};
+        sampler, wallmarkSampler, shadowSampler, pointShadowSampler, modelShadowAlphaSampler, rainSampler};
 
     D3D12_ROOT_SIGNATURE_DESC rootDesc = {};
     rootDesc.NumParameters = (m_solarProbePipeline ? kSolarProbePixelRoot :
-        gamewater12::SceneEnvironmentConstants) + 1;
+        gamewater12::SceneRainTable) + 1;
     rootDesc.pParameters = params;
     rootDesc.NumStaticSamplers = static_cast<UINT>(std::size(samplers));
     rootDesc.pStaticSamplers = samplers;
@@ -2809,19 +2858,32 @@ bool GameDx12StaticScene12::CreatePipeline(ID3D12Device* device,
         return true;
     };
 
-    ComPtr<ID3D10Blob> waterPixelShader;
+    const bool waterEnabled = gamewater12::WaterEnabled();
+    const bool puddlesEnabled = gamewater12::PuddlesEnabled();
+    ComPtr<ID3D10Blob> waterPixelShader, waterVertexShader, waterAuxVertexShader;
+    if (waterEnabled || puddlesEnabled)
     {
         const size_t split = kScenePixelShader.find("float3 TerrainAlbedo");
         if (split == std::string::npos)
             return Fail(reason, "water pixel shader split marker missing");
         const std::string waterSource = kScenePixelShader.substr(0, split) + gamewater12::kWaterPixelShaderHlsl;
         if (!CompileShader(waterSource.c_str(), "waterMain", m_shadowPageSampling ? "ps_5_1" : "ps_5_0",
-                           waterPixelShader.GetAddressOf(), reason, m_shadowPageSampling))
+                           waterPixelShader.GetAddressOf(), reason, m_shadowPageSampling, false, false, true))
             return false;
     }
+    if (waterEnabled &&
+        (!CompileShader(kSceneVertexShader, "main", "vs_5_0", waterVertexShader.GetAddressOf(), reason,
+                        false, false, false, true) ||
+         !CompileShader(kAuxVertexShader, "main", "vs_5_0", waterAuxVertexShader.GetAddressOf(), reason,
+                        false, false, false, true)))
+        return false;
+
     const auto createWater = [&](const char* name, D3D12_GRAPHICS_PIPELINE_STATE_DESC pso,
-                                 ID3D12PipelineState** output, const char* vertexEntry = "main")
+                                 ID3D10Blob* vertex, ID3D12PipelineState** output)
     {
+        if (!waterEnabled)
+            return true;
+        pso.VS = {vertex->GetBufferPointer(), vertex->GetBufferSize()};
         pso.PS = {waterPixelShader->GetBufferPointer(), waterPixelShader->GetBufferSize()};
         pso.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
         pso.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
@@ -2836,7 +2898,7 @@ bool GameDx12StaticScene12::CreatePipeline(ID3D12Device* device,
         target.DestBlendAlpha = D3D12_BLEND_ZERO;
         target.BlendOpAlpha = D3D12_BLEND_OP_ADD;
         std::string diagnostic;
-        if (SUCCEEDED(gamepso12::Create(*device, pso, output, name, vertexEntry, "waterMain",
+        if (SUCCEEDED(gamepso12::Create(*device, pso, output, name, "main", "waterMain",
             SceneShaderConfig(m_shadowPageSampling), m_rootSignatureHash, diagnostic, Msg)))
             return true;
         return Fail(reason, diagnostic);
@@ -2847,7 +2909,7 @@ bool GameDx12StaticScene12::CreatePipeline(ID3D12Device* device,
     if (!create("static_classic", desc, m_pipelineState.GetAddressOf()) ||
         !create("static_classic_cutout", cutoutDesc, m_pipelineClassicCutout.GetAddressOf()) ||
         !createDeferred("classic", m_deferredPipelines[0]) ||
-        !createWater("water_classic", desc, m_waterPipelines[0].GetAddressOf()))
+        !createWater("water_classic", desc, waterVertexShader.Get(), m_waterPipelines[0].GetAddressOf()))
         return false;
 
     desc.InputLayout = kStaticInputLayouts[1];
@@ -2855,15 +2917,15 @@ bool GameDx12StaticScene12::CreatePipeline(ID3D12Device* device,
     if (!create("static_uv24", desc, m_pipelineUv24.GetAddressOf()) ||
         !create("static_uv24_cutout", cutoutDesc, m_pipelineUv24Cutout.GetAddressOf()) ||
         !createDeferred("uv24", m_deferredPipelines[1]) ||
-        !createWater("water_uv24", desc, m_waterPipelines[1].GetAddressOf()))
+        !createWater("water_uv24", desc, waterVertexShader.Get(), m_waterPipelines[1].GetAddressOf()))
         return false;
 
-    if (gamewater12::PuddlesEnabled())
+    if (puddlesEnabled)
     {
         ComPtr<ID3D10Blob> puddleVertex;
         std::string puddleError;
         if (CompileShader(kSceneVertexShader, "puddleMain", "vs_5_0",
-                          puddleVertex.GetAddressOf(), puddleError))
+                          puddleVertex.GetAddressOf(), puddleError, false, false, false, true))
         {
             auto puddle = desc;
             puddle.VS = {puddleVertex->GetBufferPointer(), puddleVertex->GetBufferSize()};
@@ -2890,7 +2952,7 @@ bool GameDx12StaticScene12::CreatePipeline(ID3D12Device* device,
     desc.InputLayout = kAuxInputLayout;
     if (!create("skeletal", desc, m_pipelineSkeletal.GetAddressOf()) ||
         !createDeferred("skeletal", m_deferredPipelines[2]) ||
-        !createWater("water_skeletal", desc, m_waterPipelines[2].GetAddressOf()))
+        !createWater("water_skeletal", desc, waterAuxVertexShader.Get(), m_waterPipelines[2].GetAddressOf()))
         return false;
     ComPtr<ID3D10Blob> hudShaded, coverage;
     if (gamehud12::ContactShadowsEnabled())
@@ -3481,6 +3543,9 @@ bool GameDx12StaticScene12::CreateTextures(
         cubeSrv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         cubeSrv.TextureCube.MipLevels = 1;
         device->CreateShaderResourceView(nullptr, &cubeSrv, nullWaterCube);
+        auto nullRain = base;
+        nullRain.ptr += static_cast<SIZE_T>(kNullWaterRainDescriptor) * m_textureDescriptorSize;
+        device->CreateShaderResourceView(nullptr, &nullSrv, nullRain);
         localSrv.Texture2DArray.ArraySize = m_localShadow ? m_localShadowSlices : game_shadow12::LayersPerBank;
         Msg("ph_dx12_f43fr2: local_shadow_srv t=6 slot=%u dimension=2d_array format=R32_FLOAT "
             "slices=%u resource=%d water_end=%u terrain_start=%u", kLocalShadowDescriptor,
@@ -3553,7 +3618,7 @@ bool GameDx12StaticScene12::CreateTextures(
             continue;
         }
         const auto total = layout.bytes;
-        const auto srvFormat = cube || source.name == gamewater12::WaterNormal ? dds.format : layout.srgb;
+        const auto srvFormat = cube || gamewater12::UsesLinearTexture(source.name) ? dds.format : layout.srgb;
         if (total > kStagingBytes || total > budget - textureBytes)
         {
             ++failed;
@@ -3832,6 +3897,12 @@ bool GameDx12StaticScene12::Load(
             return false;
         }
 
+        const HRESULT distortionHr = m_distortion.Initialize(*owner.device, kAuxInputLayout);
+        if (FAILED(distortionHr))
+        {
+            m_distortion.Reset();
+            Msg("ph_dx12_distortion: state=unavailable initialize_hr=0x%08X", static_cast<unsigned>(distortionHr));
+        }
         const bool sunShadowsRequested = SceneSunShadowsRequested();
         const bool localShadowsRequested = SceneLocalShadowsRequested();
         if (sunShadowsRequested || localShadowsRequested)
@@ -4405,7 +4476,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     const SceneFrameView& scene,
     FrameStats12& stats, AuxStats& auxStats, std::string& reason)
 {
-    const auto& [logicalViewProjection, cameraPosition, extras, sun, lighting, water, particles, hudEmissive, sky, worldEmissive] = scene;
+    const auto& [logicalViewProjection, cameraPosition, extras, sun, lighting, water, particles, hudEmissive, sky, worldEmissive, distortion] = scene;
     auto* list = recording.list;
     const uint32_t frameSlot = recording.slot;
     stats = FrameStats12{};
@@ -4426,6 +4497,13 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         !std::isfinite(cameraPosition[2]))
         return Fail(reason, "static scene camera is not finite");
 
+    const bool hasDistortion = distortion && !distortion->draws.empty() &&
+        distortion->identity.domain == gameorder12::Domain::World && distortion->identity.frame == lighting.frame &&
+        distortion->identity.session == LevelSession() && distortion->identity.epoch == LevelEpoch() &&
+        distortion->identity.scene == Generation() &&
+        std::memcmp(distortion->identity.viewProjection.data(), &logicalViewProjection, sizeof(logicalViewProjection)) == 0;
+    const auto distortionTextures = hasDistortion ? std::span<const gamedistortion12::Draw>(distortion->draws) :
+        std::span<const gamedistortion12::Draw>();
     gameparticle12::RenderFrame particleFrame;
     gameparticle12::RenderFrame hudParticleFrame;
     if (particles)
@@ -4434,8 +4512,21 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             (particles->submitted && std::memcmp(particles->submitted->frame.viewProjection.data(),
                 &logicalViewProjection, sizeof(logicalViewProjection)) != 0) ||
             FAILED(PrepareParticles(recording, adapter, *particles, kMaxTextures, kStagingBytes,
-                particleFrame, &hudParticleFrame)))
+                particleFrame, &hudParticleFrame, distortionTextures)))
             return Fail(reason, "particle frame preparation failed");
+    }
+    else if (hasDistortion)
+    {
+        gameparticle12::RenderInput empty;
+        empty.inventory.session = LevelSession();
+        empty.inventory.epoch = LevelEpoch();
+        empty.inventory.frame = lighting.frame;
+        empty.geometry.session = LevelSession();
+        empty.geometry.epoch = LevelEpoch();
+        empty.geometry.frame = lighting.frame;
+        if (FAILED(PrepareParticles(recording, adapter, empty, kMaxTextures, kStagingBytes,
+            particleFrame, nullptr, distortionTextures)))
+            return Fail(reason, "distortion texture preparation failed");
     }
     const auto cullStart = Clock::now();
     SceneFrameConstants constants{};
@@ -6373,9 +6464,11 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             if (entry.surface == gameorder12::Surface::StockForward)
             {
                 const auto pass = selected.stockPasses.find(entry.draw.ordinal);
-                if (!mesh || !object || !frameBindings.transforms || mesh->surface != SurfaceMode::WorldForwardOnly ||
-                    pass == selected.stockPasses.end() ||
-                    pass->second.pipeline.family != gamestockforward12::Family::DynamicLightplanes)
+                if (!mesh || !object || !frameBindings.transforms || pass == selected.stockPasses.end() ||
+                    (mesh->surface != SurfaceMode::WorldForwardOnly && mesh->surface != SurfaceMode::WorldDistortionOnly) ||
+                    (mesh->surface == SurfaceMode::WorldDistortionOnly ?
+                        !gamestockforward12::IsDistortionColor(pass->second.pipeline.family) :
+                        pass->second.pipeline.family != gamestockforward12::Family::DynamicLightplanes))
                 {
                     excluded[i] = "stock_dynamic_geometry_or_family";
                     continue;
@@ -6412,6 +6505,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 stock.indexCount = entry.dynamic->window.geometry.indexCount;
                 stock.firstIndex = entry.dynamic->window.geometry.firstIndex;
                 stock.poseBuffer = frameBindings.transforms + uint64_t{object->poseOffset} * sizeof(DirectX::XMFLOAT4X4);
+                stock.distortionVertex = pass->second.distortionVertex;
                 auto& candidate = native.emplace_back(UINT32_MAX, entry.surface, entry.image,
                     selected.surfaces.size() + stockDraws.size());
                 candidate.dynamic = dynamic;
@@ -6455,6 +6549,45 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 std::memcpy(candidate.placement.data(), draw->world, sizeof(draw->world));
         }
 
+        // Эти выбранные color passes ещё не имеют опубликованного ресурса.
+        // Они не пишут глубину и не имеют резервного Native draw, поэтому
+        // исключение не меняет относительный порядок оставшихся участников.
+        std::vector<gameorder12::SelectedSurface> readySelection;
+        std::vector<size_t> readyIndices;
+        size_t unavailableDistortionColor = 0;
+        for (size_t i = 0; i < selected.surfaces.size(); ++i)
+        {
+            const auto& surface = selected.surfaces[i];
+            const std::string_view unavailable = excluded[i] ? excluded[i] : "";
+            if (surface.dynamic && surface.surface == gameorder12::Surface::StockForward &&
+                (unavailable == "stock_texture_pending" || unavailable == "object_generation_not_published" ||
+                    unavailable == "child_geometry_or_pose_not_published"))
+            {
+                const auto pass = selected.stockPasses.find(surface.draw.ordinal);
+                if (pass != selected.stockPasses.end() && gamestockforward12::IsDistortionColor(pass->second.pipeline.family) &&
+                    !pass->second.pipeline.depthWrite)
+                {
+                    if (unavailableDistortionColor++ == 0)
+                    {
+                        readySelection.reserve(selected.surfaces.size() - 1);
+                        readyIndices.reserve(selected.surfaces.size() - 1);
+                        for (size_t ready = 0; ready < i; ++ready)
+                        {
+                            readySelection.push_back(selected.surfaces[ready]);
+                            readyIndices.push_back(ready);
+                        }
+                    }
+                    continue;
+                }
+            }
+            if (unavailableDistortionColor)
+            {
+                readySelection.push_back(surface);
+                readyIndices.push_back(i);
+            }
+        }
+        const auto orderedSelection = unavailableDistortionColor ? std::span<const gameorder12::SelectedSurface>(readySelection) :
+            std::span<const gameorder12::SelectedSurface>(selected.surfaces);
         uint32_t rejectedEmitter = UINT32_MAX;
         std::vector<gameorder12::ParticleRange> ranges;
         for (size_t i = 0; !joinRejection && !particleOrderRejection && i < batches.size();)
@@ -6475,7 +6608,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         gameorder12::RejectedSurface rejection;
         if (!joinRejection && particleOrderRejection && selected.stockPasses.empty())
             joinRejection = particleOrderRejection;
-        hasVerifiedOrder = !joinRejection && gameorder12::Build(selected.surfaces, native, ranges, mixedOrder,
+        hasVerifiedOrder = !joinRejection && gameorder12::Build(orderedSelection, native, ranges, mixedOrder,
             &joinRejection, gameorder12::StaticMembership::SelectedVisibility, &rejection);
         if (hasVerifiedOrder)
             for (const auto& surface : selected.surfaces)
@@ -6483,21 +6616,23 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                     verifiedStockVisuals.insert(surface.draw.levelVisualId);
 
         static uint64_t reportedOrderEpoch = 0;
-        if ((!hasVerifiedOrder || particleOrderRejection || recoveredCulling) &&
+        if ((!hasVerifiedOrder || particleOrderRejection || recoveredCulling || unavailableDistortionColor) &&
             (reportedOrderEpoch != lighting.levelEpoch || lighting.frame % 120 == 0))
         {
             reportedOrderEpoch = lighting.levelEpoch;
-            const auto* failed = rejection.selected < selected.surfaces.size() ? &selected.surfaces[rejection.selected] : nullptr;
+            const auto failedIndex = !unavailableDistortionColor ? rejection.selected :
+                rejection.selected < readyIndices.size() ? readyIndices[rejection.selected] : SIZE_MAX;
+            const auto* failed = failedIndex < selected.surfaces.size() ? &selected.surfaces[failedIndex] : nullptr;
             const auto stock = failed ? selected.stockPasses.find(failed->draw.ordinal) : selected.stockPasses.end();
             const auto* window = failed && failed->dynamic ? &failed->dynamic->window : nullptr;
             const bool isStock = stock != selected.stockPasses.end();
-            const char* registry = failed ? excluded[rejection.selected] : nullptr;
+            const char* registry = failed ? excluded[failedIndex] : nullptr;
             const auto candidate = std::ranges::find(native, rejection.native, &gameorder12::NativeSurface::index);
             constexpr const char* families[] = {"water", "glass", "stock_forward"};
             Msg("ph_dx12_particles: capture=ready draw=%s reason=mixed_transparency_order batches=%zu "
                 "domain=world join_reject=%s frame=%llu session=%llu epoch=%llu scene=%llu "
                 "r4_unmatched=%llu selected_surfaces=%zu native_visible_surfaces=%zu indexed_surfaces=%zu "
-                "recovered_culling=%zu selected_emitters=%zu rejected_emitter=%u "
+                "recovered_culling=%zu unavailable_distortion_color=%zu selected_emitters=%zu rejected_emitter=%u "
                 "object_id=%u object_generation=%llu level_visual=%u child=%u selected_ordinal=%llu phase=%u "
                 "family='%s' texture='%s' window=%u first_index=%u index_count=%u vertices=%u "
                 "registry='%s' native_candidate=%zu native_texture='%.*s'",
@@ -6507,7 +6642,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 static_cast<unsigned long long>(lighting.levelSession), static_cast<unsigned long long>(lighting.levelEpoch),
                 static_cast<unsigned long long>(selected.frame.scene), static_cast<unsigned long long>(selected.unmatchedTransparency),
                 selected.surfaces.size(), visibleCandidates, native.size(), recoveredCulling,
-                selected.particles.size(), rejectedEmitter, rejection.key.objectId,
+                unavailableDistortionColor, selected.particles.size(), rejectedEmitter, rejection.key.objectId,
                 static_cast<unsigned long long>(rejection.key.objectGeneration),
                 rejection.key.objectId == UINT32_MAX ? rejection.key.part : UINT32_MAX,
                 rejection.key.objectId == UINT32_MAX ? UINT32_MAX : rejection.key.part,
@@ -6595,6 +6730,26 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         }
     }
     double particleRecordMs = particles ? Ms(particleRecordStart) : 0.0;
+    std::vector<gamedistortion12::Renderer::Binding> distortionBindings;
+    if (hasDistortion && recording.color && recording.depth)
+    {
+        distortionBindings = ResolveDistortion(*distortion, extras, validExtras ? frameBindings.transforms : 0);
+        if (!distortionBindings.empty())
+        {
+            const HRESULT hr = m_distortion.Prepare(*recording.device, frameSlot, *recording.color,
+                *recording.depth, *distortion);
+            if (SUCCEEDED(hr))
+                m_distortion.SaveOpaqueDepth(*list, frameSlot, *recording.depth);
+            else
+            {
+                if (FAILED(recording.device->GetDeviceRemovedReason()))
+                    return Fail(reason, "distortion device removed");
+                if (lighting.frame % 120 == 0)
+                    Msg("ph_dx12_distortion: state=unavailable prepare_hr=0x%08X", static_cast<unsigned>(hr));
+                distortionBindings.clear();
+            }
+        }
+    }
     recording.StampOpaqueEnd();
     if (sun.solarProbe)
     {
@@ -6603,6 +6758,17 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     }
     gameaux12::SortDeferredDraws(deferred, gameaux12::TransparencyEnabled());
     D3D12_GPU_DESCRIPTOR_HANDLE waterViews{};
+    uint32_t waterRainDescriptor = kNullWaterRainDescriptor;
+    if (waterAvailable && water.weather.w > 0.0f)
+    {
+        const auto rainTexture = m_textureKeys.find(gamewater12::WaterRainRipple);
+        if (rainTexture != m_textureKeys.end() && rainTexture->second < m_textures.size())
+        {
+            const auto& rain = m_textures[rainTexture->second];
+            if (rain.image && rain.image->GetDesc().DepthOrArraySize == 1)
+                waterRainDescriptor = rainTexture->second + 1;
+        }
+    }
     const auto beginWater = [&]()
     {
         if (waterPass)
@@ -6616,6 +6782,8 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 slotDescriptor, *normal.image.Get(), normal.srvFormat);
         }
         gamewater12::BeginSection(recording, waterViews);
+        list->SetGraphicsRootDescriptorTable(gamewater12::SceneRainTable,
+            {heapGpu.ptr + uint64_t{waterRainDescriptor} * m_textureDescriptorSize});
         const gamesky12::Frame missingSky{};
         const auto& environment = sky ? *sky : missingSky;
         gamewater12::BindEnvironment(*list, *textureHeap, m_textureDescriptorSize, environment.descriptors,
@@ -6793,6 +6961,18 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 stockSubmissions ? stockSubmissions->stockPasses.size() : size_t{0}, stockDraws.size(), recordedStock,
                 particles->captureMs, particles->prepareMs, particleRecordMs);
     }
+    size_t distortionRecorded = 0;
+    if (!distortionBindings.empty())
+    {
+        distortionRecorded = m_distortion.Record(*list, frameSlot, *recording.color, recording.rtv,
+            recording.dsv, *textureHeap, *distortion, distortionBindings);
+        list->OMSetRenderTargets(1, &recording.rtv, FALSE, &recording.dsv);
+        restoreSceneColor();
+    }
+    if (distortion && distortion->selected && lighting.frame % 120 == 0)
+        Msg("ph_dx12_distortion: frame=%llu selected=%zu unsupported=%zu hud=%zu empty=%zu compatible=%zu recorded=%zu",
+            static_cast<unsigned long long>(lighting.frame), distortion->selected, distortion->unsupported,
+            distortion->hud, distortion->empty, distortion->draws.size(), distortionRecorded);
     const auto recordHudMuzzle = [&]()
     {
         if (hudParticleFrame.plan.batches.empty())
@@ -6992,6 +7172,7 @@ void GameDx12StaticScene12::ReleaseGpu()
     m_legacySky.Reset();
     m_legacySkyRetry.clear();
     m_particleRenderer.Reset();
+    m_distortion.Reset();
     m_particleTransfers = {};
     m_particleResidentBytes = 0;
     m_draws.clear();
@@ -7062,6 +7243,7 @@ void GameDx12StaticScene12::QuarantineGpu() noexcept
     m_stockForwardPipelines.Quarantine();
     m_legacySky.Quarantine();
     m_particleRenderer.Quarantine();
+    m_distortion.Quarantine();
     m_particleTransfers = {};
     m_quarantined = true;
     m_loaded = false;

@@ -340,6 +340,12 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <ExceptionHandling>Sync</ExceptionHandling>
     </ClCompile>
+    <ClInclude Include="GameDx12Distortion.h" />
+    <ClInclude Include="GameDx12DistortionRecord.inl" />
+    <ClCompile Include="GameDx12Distortion.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
     <ClCompile Include="GameDx12SceneParticleTextures.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <ExceptionHandling>Sync</ExceptionHandling>
@@ -375,6 +381,7 @@
     <ClInclude Include="GameDx12LegacySky.h" />
     <ClInclude Include="GameDx12Water.h" />
     <ClInclude Include="GameDx12WaterHlsl.h" />
+    <ClInclude Include="GameDx12WaterSurfaceHlsl.h" />
     <ClInclude Include="GameDx12WaterRecording.h" />
     <ClInclude Include="GameDx12Surface.h" />
     <ClInclude Include="GameDx12GameVisuals.h" />

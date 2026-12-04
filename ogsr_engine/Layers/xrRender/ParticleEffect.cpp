@@ -741,6 +741,32 @@ namespace
 }
 
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+PS::DistortionParticle PS::CaptureNativeDistortionParticle(IRenderVisual& visual,
+    gameparticle12::Snapshot& output, const char* selectedTexture, gameparticle12::Cull& cull)
+{
+    auto* effect = FindCaptureEffect(&visual, output);
+    if (!effect)
+        return DistortionParticle::Unsupported;
+    if (effect->GetHudMode())
+        return DistortionParticle::Hud;
+    const auto first = output.emitters.size();
+    const auto quadStart = output.quads.size();
+    const auto empty = output.counts.empty;
+    std::vector<FVF::LIT> scratch;
+    CaptureEffect(*effect, output, scratch, selectedTexture);
+    if (output.emitters.size() == first)
+        return output.counts.empty != empty ? DistortionParticle::Empty : DistortionParticle::Unsupported;
+    const auto emitted = std::span<const gameparticle12::Quad>(output.quads).subspan(quadStart);
+    if (!std::ranges::all_of(emitted, gameparticle12::ValidQuad))
+    {
+        output.emitters.pop_back();
+        output.quads.resize(quadStart);
+        return DistortionParticle::Unsupported;
+    }
+    cull = output.emitters.back().cull;
+    return DistortionParticle::Ready;
+}
+
 void PS::CaptureNativeParticleDraws(std::span<const OwnerParticleDraw> draws,
     gameparticle12::Snapshot& snapshot, gameparticle12::WorldSubmissions& source, gameparticle12::HudCapture* hud)
 {

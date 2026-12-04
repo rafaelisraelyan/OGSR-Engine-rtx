@@ -8,6 +8,7 @@
 #include "../../xr_3da/GameDx12ParticleCapture.h"
 #include "../../xr_3da/GameDx12ParticleRenderer.h"
 #include "../../xr_3da/GameDx12WorldEmissive.h"
+#include "../../xr_3da/GameDx12Distortion.h"
 #include "../../xr_3da/xr_object.h"
 #include "../xrRender/FSkinned.h"
 #include "../xrRender/FVisual.h"
@@ -468,6 +469,7 @@ std::optional<gameorder12::SelectedDynamicSurface> CaptureDynamicSurface(
 }
 
 #include "GameDx12WorldEmissiveCapture.inl"
+#include "GameDx12DistortionCapture.inl"
 
 bool MatchesSurfaceVertexProgram(std::string_view name, std::string_view program, bool dynamic) noexcept
 {
@@ -599,6 +601,9 @@ gameparticle12::Admission CRender::CaptureParticleSubmissions(gameparticle12::Sn
         {
             return rimp_select_sh_dynamic(visual, distance, false, PHASE_NORMAL);
         });
+    if (auto* distortion = gamedistortion12::Capture::Current(); distortion && o.distortion_enabled)
+        CaptureWorldDistortion(*distortion, source.frame, graph.mapDistort, drawParticles,
+            [&](float ssa) { return calcLOD(ssa); });
     if (!captureParticles)
         return disabled ? Admission::Disabled : Admission::Ready;
     if (drawParticles && graph.malformedParticleGroup)
@@ -734,11 +739,17 @@ gameparticle12::Admission CRender::CaptureParticleSubmissions(gameparticle12::Sn
             gamestockforward12::Pass stockPass;
             if (stock)
             {
-                if ((stockFamily == gamestockforward12::Family::DynamicLightplanes) != (owner != nullptr) ||
+                if (gamestockforward12::IsDynamic(stockFamily) != (owner != nullptr) ||
                     (!owner && visual->getType() != MT_NORMAL && visual->getType() != MT_PROGRESSIVE) ||
                     !gamestockforward12::ReadPipelineKey(stockFamily, state, stockPass.pipeline))
                 {
                     reject("stock_program_geometry_or_state");
+                    return;
+                }
+                if (gamestockforward12::IsDistortionColor(stockFamily) &&
+                    !gamedistortion12::ClassifyVertex(vs, stockPass.distortionVertex))
+                {
+                    reject("stock_distortion_color_vertex");
                     return;
                 }
                 if (!owner)

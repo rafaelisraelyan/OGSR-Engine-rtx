@@ -15,6 +15,8 @@ inline constexpr uint32_t SceneEnvironmentTable = 18;
 inline constexpr uint32_t SceneEnvironmentConstants = SceneEnvironmentTable + 2;
 inline constexpr uint32_t EnvironmentTextureRegister = 18;
 inline constexpr uint32_t EnvironmentConstantRegister = 9;
+inline constexpr uint32_t SceneRainTable = SceneEnvironmentConstants + 1;
+inline constexpr uint32_t RainTextureRegister = 20;
 
 struct EnvironmentConstants
 {
@@ -38,6 +40,14 @@ inline void DescribeEnvironmentRoot(D3D12_ROOT_PARAMETER* parameters,
     constants.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     constants.Constants = {EnvironmentConstantRegister, 0, sizeof(EnvironmentConstants) / sizeof(uint32_t)};
     constants.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+}
+
+inline void DescribeRainRoot(D3D12_ROOT_PARAMETER& parameter, D3D12_DESCRIPTOR_RANGE& range)
+{
+    range = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, RainTextureRegister, 0, 0};
+    parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    parameter.DescriptorTable = {1, &range};
+    parameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 }
 
 // Cubemap SRV опубликованы после завершения загрузки и живут в общем heap сцены.

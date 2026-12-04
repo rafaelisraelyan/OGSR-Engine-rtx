@@ -22,6 +22,7 @@ enum class SurfaceMode : uint8_t
     HudSelflightOnly,
     WorldEmissiveOnly,
     WorldForwardOnly,
+    WorldDistortionOnly,
 };
 
 inline constexpr bool IsOverlay(SurfaceMode surface)
@@ -85,7 +86,8 @@ inline constexpr SurfacePassPolicy DescribeSurfacePasses(SurfaceMode surface)
     // Допуск материала при загрузке и маршрут уже зарегистрированной сетки — разные проверки.
     return {IsOverlay(surface) || IsBlended(surface) ? ColorPacketRoute::Deferred : ColorPacketRoute::Immediate,
         shadowDepth, cutout, surface != SurfaceMode::Unsupported && surface != SurfaceMode::HudSelflightOnly &&
-            surface != SurfaceMode::WorldEmissiveOnly && surface != SurfaceMode::WorldForwardOnly};
+            surface != SurfaceMode::WorldEmissiveOnly && surface != SurfaceMode::WorldForwardOnly &&
+            surface != SurfaceMode::WorldDistortionOnly};
 }
 
 inline constexpr char MaterialLowerAscii(char value)
@@ -161,6 +163,14 @@ inline bool UsesWallmarkClamp(std::string_view shader)
            name == "effects_wallmarkblend" || name == "effects_wallmarkset";
 }
 
+inline bool HasStockDistortionWriter(std::string_view canonical)
+{
+    return canonical == "models_pautina" || canonical == "models_xdistort" || canonical == "models_xdistortcolor" ||
+        canonical == "models_xdistortinv" || canonical == "models_xdistortcolorl" ||
+        canonical == "models_xdistortcolorlinv" || canonical == "models_xanomaly" ||
+        canonical == "models_xmonolith" || canonical == "models_transparent" || canonical == "models_xwindows";
+}
+
 inline SurfaceMode ClassifySurface(std::string_view shader)
 {
     const auto name = CanonicalShaderName(shader);
@@ -212,6 +222,7 @@ inline constexpr const char* SurfaceModeName(SurfaceMode mode)
     case SurfaceMode::HudSelflightOnly: return "hud_selflight_only";
     case SurfaceMode::WorldEmissiveOnly: return "world_emissive_only";
     case SurfaceMode::WorldForwardOnly: return "world_forward_only";
+    case SurfaceMode::WorldDistortionOnly: return "world_distortion_only";
     }
     return "unsupported";
 }

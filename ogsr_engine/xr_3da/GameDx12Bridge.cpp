@@ -249,6 +249,7 @@ struct BridgeStateData
         gamesky12::Frame sky{};
         std::optional<gameparticle12::RenderInput> particles;
         gameworldemissive12::Frame worldEmissive;
+        gamedistortion12::Frame distortion;
         GameDx12StaticScene12::SunFrame sun;
         double prepareMs = 0.0;
         double lightCaptureMs = 0.0;
@@ -2395,6 +2396,7 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
                 const bool captureWorld = !menu && Device.dwPrecacheFrame == 0;
                 gameaux12::WorldDrawCapture capture(worldDraws, captureWorld);
                 gameworldemissive12::Capture emissiveCapture(pending.worldEmissive, captureWorld);
+                gamedistortion12::Capture distortionCapture(pending.distortion, captureWorld);
                 pending.particles = CaptureNativeParticles(pending.session, pending.epoch, pending.gameFrame,
                     state.staticScene.Generation(), drawParticles, sample, captureWorld, viewport);
             }
@@ -2678,7 +2680,7 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
                     recording, owner, state.nativeMemoryAdapter.Get(),
                     {pending.viewProjection, pending.position, state.gameVisuals.Snapshot(), pending.sun,
                         lighting, pending.water, pending.particles ? &*pending.particles : nullptr,
-                        &state.gameVisuals.HudEmissiveSnapshot(), &pending.sky, &pending.worldEmissive}, sceneStats, auxDraws, reason))
+                        &state.gameVisuals.HudEmissiveSnapshot(), &pending.sky, &pending.worldEmissive, &pending.distortion}, sceneStats, auxDraws, reason))
                 hr = E_FAIL;
             else
             {
@@ -3772,9 +3774,10 @@ void LoadFullStaticScene(BridgeStateData& state)
     std::vector<GameDx12StaticMaterial12> materials;
     GameDx12StaticScene12_ResolveMaterials(snapshot.levelBytes, pools,
                                            textureNames, materials);
-    if ((gamewater12::WaterEnabled() || gamewater12::PuddlesEnabled()) &&
-        std::find(textureNames.begin(), textureNames.end(), gamewater12::WaterNormal) == textureNames.end())
-        textureNames.emplace_back(gamewater12::WaterNormal);
+    if (gamewater12::WaterEnabled() || gamewater12::PuddlesEnabled())
+        for (const auto* name : {gamewater12::WaterNormal, gamewater12::WaterRainRipple})
+            if (std::find(textureNames.begin(), textureNames.end(), name) == textureNames.end())
+                textureNames.emplace_back(name);
     std::vector<GameDx12SceneTexture12> textures;
     GameDx12TextureReadStats12 textureStats;
     GameDx12J2ABatch_ReadTextureNames(textureNames, textures, textureStats,

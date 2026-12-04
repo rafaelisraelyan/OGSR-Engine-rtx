@@ -1,12 +1,16 @@
 #pragma once
 
+#include "GameDx12WaterSurfaceHlsl.h"
+
+#include <string>
+
 // Модуль HLSL-шейдера воды и луж для нативного DX12 (R04).
 // Вставляется после FrameCB, общих биндингов (t0..t5, b1, s0..s3), PSInput,
 // функций солнечных теней (SafeDirection..SunVisibility) и SampleBaseColor/ApplyAlphaTest/ToDisplay.
 // Cubemap и параметры отражения привязывает GameDx12WaterRecording к общей сигнатуре сцены.
 namespace gamewater12
 {
-inline constexpr const char* kWaterPixelShaderHlsl = R"hlsl(
+inline const std::string kWaterPixelShaderHlsl = std::string(kWaterSurfacePixelHlsl) + R"hlsl(
 TextureCube WaterEnvironmentA : register(t18);
 TextureCube WaterEnvironmentB : register(t19);
 cbuffer WaterEnvironmentCB : register(b9)
@@ -15,7 +19,7 @@ cbuffer WaterEnvironmentCB : register(b9)
     float WaterEnvironmentBlend;
     uint WaterEnvironmentResident;
 };
-float2 WaterUv(float2 uv, float2 position, float amplitude)
+float2 PuddleWaveUv(float2 uv, float2 position, float amplitude)
 {
     // timers.z у R4/IX-Ray соответствует Device.fTimeGlobal / 10.
     const float angle = WaterWeather.x * 0.1f +
@@ -192,7 +196,7 @@ float3 WaterReflection(float3 position, float3 normal, float3 direction, float2 
     return reflected;
 }
 
-float4 ShadeWater(PSInput input, float4 baseColor)
+float4 ShadeWater(PSInput input)
 {
     uint width, height;
     OpaqueDepth.GetDimensions(width, height);
@@ -207,21 +211,30 @@ float4 ShadeWater(PSInput input, float4 baseColor)
     if (ViewMode == 47)
         return float4(safeGround * 0.5f + 0.5f, 1.0f);
 
+    const bool puddle = (TextureMode & 256u) != 0u;
     const float2 position = input.world.xz;
-    const float2 base = position * 0.3f;
-    const float2 drift = WaterWeather.yz * WaterWeather.x;
-    const float3 first = WaterNormal.Sample(BaseSampler, WaterUv(base, position, 0.15f) + drift).xyz;
-    const float3 second = WaterNormal.Sample(BaseSampler, WaterUv(base * 1.1f, position, 0.55f) - drift * 0.4f).xyz;
-    // Масштабирование 0.5 устраняет удвоение амплитуды при сложении двух карт нормалей.
-    float3 wave = (first + second - 1.0f) * 0.5f;
-    wave.z = max(abs(wave.z), 0.35f);
-    const float2 drop = sin(position * float2(17.0f, 21.0f) - WaterWeather.x * 5.0f);
-    const float rainAtten = 1.0f - smoothstep(12.0f, 45.0f, length(input.world - CameraPosition.xyz));
-    wave.xy += drop * (0.045f * WaterWeather.w * rainAtten);
-
-    const float3 axis = abs(safeGround.x) < 0.99f ? float3(-1.0f, 0.0f, 0.0f) : float3(0.0f, 0.0f, 1.0f);
-    const float3 tangent = SafeDirection(axis - safeGround * dot(axis, safeGround));
-    const float3 normal = SafeDirection(tangent * wave.x + cross(safeGround, tangent) * wave.y + safeGround * wave.z);
+    float4 waveUv = input.waterWaveUv;
+    if (puddle)
+    {
+        const float2 base = position * 0.3f;
+        const float2 drift = WaterWeather.yz * WaterWeather.x;
+        waveUv = float4(PuddleWaveUv(base, position, 0.15f) + drift,
+            PuddleWaveUv(base * 1.1f, position, 0.55f) - drift * 0.4f);
+    }
+    const float3 first = WaterNormal.Sample(BaseSampler, waveUv.xy).xyz;
+    const float3 second = WaterNormal.Sample(BaseSampler, waveUv.zw).xyz;
+    const OpaqueDepthSample opaque = ReadOpaqueDepth(screenUv, dimensions);
+    const float3 opaqueWorld = opaque.depth >= 1.0f ? input.world : ReconstructOpaqueWorld(opaque.uv, opaque.depth);
+    // Для перспективной матрицы clip.w совпадает с линейной глубиной R4.
+    const float weatherDepth = mul(float4(opaqueWorld, 1.0f), ViewProjection).w;
+    const float2 rain = WaterRainNormal(position, weatherDepth);
+    // Вода R4 складывает два linear RGB с центрирующей поправкой. Лужи
+    // сохраняют отдельную амплитуду и мировые UV до отдельной приёмки.
+    float3 wave = puddle ? (first + second - 1.0f) * 0.5f : first + second - 0.9f;
+    if (puddle)
+        wave.z = max(abs(wave.z), 0.35f);
+    wave.xy += rain;
+    const float3 normal = WaterNormalInWorld(input, safeGround, SafeDirection(wave));
     if (ViewMode == 11)
         return float4(normal * 0.5f + 0.5f, 1.0f);
 
@@ -244,7 +257,6 @@ float4 ShadeWater(PSInput input, float4 baseColor)
     float3 envSky = 0.0f;
     uint ssrState = 0u;
     float ssrConfidence = 0.0f;
-    const bool puddle = (TextureMode & 256u) != 0u;
     const float3 reflected = WaterReflection(input.world, normal, reflection, dimensions, fresnel, puddle,
         envSky, ssrState, ssrConfidence);
     if (ViewMode == 12)
@@ -255,11 +267,10 @@ float4 ShadeWater(PSInput input, float4 baseColor)
     if (ViewMode == 50)
         return float4(ToDisplay(envSky), 1.0f);
 
-    const OpaqueDepthSample opaque = ReadOpaqueDepth(screenUv, dimensions);
-    const float thickness = opaque.depth >= 1.0f ? 12.0f :
-        distance(ReconstructOpaqueWorld(opaque.uv, opaque.depth), input.world);
+    const float thickness = opaque.depth >= 1.0f ? 12.0f : distance(opaqueWorld, input.world);
     const float shore = saturate(thickness * (puddle ? 100.0f : 3.0f));
-    const float2 distortedUv = screenUv + wave.xy * (shore * (puddle ? 0.004f : 0.02f));
+    const float2 refractionNormal = SafeDirection(float3(wave.xy * 0.05f, wave.z)).xy;
+    const float2 distortedUv = screenUv + shore * (puddle ? wave.xy * 0.004f : refractionNormal);
     float refractionWeight = 0.0f;
     if (all(distortedUv > 0.0f) && all(distortedUv < 1.0f))
     {
@@ -277,6 +288,13 @@ float4 ShadeWater(PSInput input, float4 baseColor)
     if (ViewMode == 46)
         return float4(ToDisplay(transmitted), 1.0f);
 
+    float4 baseColor = float4(0.72f, 0.72f, 0.76f, 1.0f);
+    if ((TextureMode & 1u) != 0u)
+    {
+        const float2 colorBump = SafeDirection(float3(wave.xy * 0.2f, wave.z)).xy;
+        baseColor = SampleBaseColor(puddle ? input.uv : position * 0.1f + colorBump);
+    }
+    ApplyAlphaTest(baseColor.a);
     const float turbidity = puddle ? 0.005f : 1.0f - exp(-0.55f * thickness);
     const float3 baseWaterColor = lerp(float3(0.025f, 0.055f, 0.043f), baseColor.rgb,
                                        saturate(baseColor.a) * 0.35f);
@@ -323,11 +341,7 @@ float4 ShadeWater(PSInput input, float4 baseColor)
 
 float4 waterMain(PSInput input) : SV_Target
 {
-    float4 baseColor = float4(0.72f, 0.72f, 0.76f, 1.0f);
-    if ((TextureMode & 1u) != 0u)
-        baseColor = SampleBaseColor(input.uv);
-    ApplyAlphaTest(baseColor.a);
-    return ShadeWater(input, baseColor);
+    return ShadeWater(input);
 }
 )hlsl";
 }

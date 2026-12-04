@@ -223,11 +223,14 @@ bool ReadMaterial(Bytes bytes, uint16_t levelShaderId, SkeletalPartSource& part,
         mesh.surface = SurfaceMode::WorldEmissiveOnly;
     else if (shaderName == "models_lightplanes")
         mesh.surface = SurfaceMode::WorldForwardOnly;
+    else if (mesh.surface != SurfaceMode::Translucent && HasStockDistortionWriter(shaderName))
+        mesh.surface = SurfaceMode::WorldDistortionOnly;
     mesh.texture = SurfaceBaseTextureName(shader, textures);
     const auto passes = DescribeSurfacePasses(mesh.surface);
     mesh.cutout = passes.colorCutout;
     if ((!passes.colorMaterialSupported && mesh.surface != SurfaceMode::HudSelflightOnly &&
-            mesh.surface != SurfaceMode::WorldEmissiveOnly && mesh.surface != SurfaceMode::WorldForwardOnly) ||
+            mesh.surface != SurfaceMode::WorldEmissiveOnly && mesh.surface != SurfaceMode::WorldForwardOnly &&
+            mesh.surface != SurfaceMode::WorldDistortionOnly) ||
         (mesh.skinned && mesh.surface == SurfaceMode::Auto))
         part.materialRejection = "ogf_unsupported_material: " + mesh.shader;
     else if (mesh.texture.empty() || mesh.texture.size() > 180)

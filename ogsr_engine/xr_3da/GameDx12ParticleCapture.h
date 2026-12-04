@@ -78,6 +78,10 @@ void CaptureNativeParticleDraws(std::span<const OwnerParticleDraw> draws, gamepa
 // Активный путь защищает от цикла группы. Повторные дочерние submission
 // передаются в граф, где применяется исходная политика конкретного pass.
 bool VisitNativeParticleGroup(IRenderVisual* group, void* context, void (*leaf)(void*, IRenderVisual*));
+
+enum class DistortionParticle { Ready, Hud, Empty, Unsupported };
+DistortionParticle CaptureNativeDistortionParticle(IRenderVisual& visual, gameparticle12::Snapshot& output,
+    const char* selectedTexture, gameparticle12::Cull& cull);
 }
 
 bool GameDx12ReadR4ClassicParticleSource(const char* name, uint32_t& blendId,

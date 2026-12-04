@@ -91,7 +91,15 @@ Varyings dynamicPlanesVS(float3 position : POSITION, float3 normal : NORMAL, flo
     const float3 eyeDirection = worldPosition - camera.xyz;
     // Жёсткая view-матрица сохраняет угол, используемый model_def_lplanes.
     const float extents = dot(eyeDirection, eyeDirection) * dot(worldNormal, worldNormal);
-    o.visibility = extents > 0.0 ? abs(dot(eyeDirection, worldNormal)) * rsqrt(extents) : 0.0;
+    o.visibility = extents > 0.0 ? saturate(abs(dot(eyeDirection, worldNormal)) * rsqrt(extents)) : 0.0;
+    if (options.z != 0)
+    {
+        const float facing = o.visibility;
+        const float fade = options.z == 1 ? 1 - facing : options.z == 2 ? facing :
+            options.z == 3 ? 0.9 * facing : 1.3 * (1 - facing);
+        o.light = fade;
+        o.visibility = saturate(dot(float4(worldPosition, 1), fogPlane));
+    }
     return o;
 }
 
@@ -125,6 +133,20 @@ float4 planesPS(Varyings i) : SV_Target
 {
     const float4 b = baseImage.Sample(baseSampler, i.uv);
     return float4(b.rgb, b.a * i.visibility);
+}
+
+float4 distortionColorPS(Varyings i) : SV_Target
+{
+    float4 result = i.light.x * baseImage.Sample(baseSampler, i.uv);
+    clip(result.a - (0.01 / 255.0));
+    result.a *= i.visibility * i.visibility;
+    return result;
+}
+
+float4 distortionAlphaPS(Varyings i) : SV_Target
+{
+    const float alpha = i.light.x * baseImage.Sample(baseSampler, i.uv).a * i.visibility * i.visibility;
+    return alpha;
 }
 
 float4 vertPS(Varyings i) : SV_Target
@@ -163,7 +185,7 @@ public:
     HRESULT Resolve(ID3D12Device& device, const PipelineKey& key,
         D3D12_INPUT_LAYOUT_DESC layout, Binding& binding)
     {
-        const bool dynamic = key.family == Family::DynamicLightplanes;
+        const bool dynamic = IsDynamic(key.family);
         for (const auto& entry : entries_)
             if (entry.key == key)
             {
@@ -175,8 +197,8 @@ public:
         if (family == 0 || family > shaders_.size())
             return E_INVALIDARG;
         auto& bytecode = shaders_[family - 1];
-        constexpr const char* vs[] = {"lightmapVS", "planesVS", "vertVS", "dynamicPlanesVS"};
-        constexpr const char* ps[] = {"lightmapPS", "planesPS", "vertPS", "planesPS"};
+        constexpr const char* vs[] = {"lightmapVS", "planesVS", "vertVS", "dynamicPlanesVS", "dynamicPlanesVS", "dynamicPlanesVS"};
+        constexpr const char* ps[] = {"lightmapPS", "planesPS", "vertPS", "planesPS", "distortionColorPS", "distortionAlphaPS"};
         if (!bytecode[0] || !bytecode[1])
         {
             Blob vertex, pixel;
@@ -232,11 +254,11 @@ public:
         desc.RasterizerState.FrontCounterClockwise = key.frontCounterClockwise;
         desc.RasterizerState.DepthClipEnable = TRUE;
         desc.DepthStencilState.DepthEnable = TRUE;
-        desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+        desc.DepthStencilState.DepthWriteMask = key.depthWrite ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
         desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
         auto& color = desc.BlendState.RenderTarget[0];
         color.BlendEnable = TRUE;
-        color.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+        color.SrcBlend = key.sourceColor ? D3D12_BLEND_SRC_COLOR : D3D12_BLEND_SRC_ALPHA;
         color.DestBlend = IsLightplanes(key.family) ? D3D12_BLEND_ONE : D3D12_BLEND_INV_SRC_ALPHA;
         color.BlendOp = color.BlendOpAlpha = D3D12_BLEND_OP_ADD;
         color.SrcBlendAlpha = key.srcAlpha;
@@ -272,7 +294,7 @@ public:
 
 private:
     struct Entry { PipelineKey key; Root root; Pso pso; };
-    std::array<std::array<Blob, 2>, static_cast<unsigned>(Family::DynamicLightplanes)> shaders_;
+    std::array<std::array<Blob, 2>, static_cast<unsigned>(Family::DistortionAlpha)> shaders_;
     std::vector<Entry> entries_;
 };
 
@@ -287,6 +309,7 @@ struct Draw
     uint32_t firstIndex = 0;
     // Начало pose palette объекта в upload текущего слота NativeFrame.
     D3D12_GPU_VIRTUAL_ADDRESS poseBuffer = 0;
+    gamedistortion12::Program distortionVertex = gamedistortion12::Program::Particle;
 };
 
 // Borrowed registry descriptors and geometry remain live until the recorded frame fence.
@@ -300,6 +323,11 @@ inline bool Record(ID3D12GraphicsCommandList& list, const Draw& draw, const Cons
     list.SetGraphicsRootSignature(draw.binding.root);
     list.SetPipelineState(draw.binding.pipeline);
     list.SetGraphicsRoot32BitConstants(0, sizeof(Constants) / sizeof(uint32_t), &constants, 0);
+    if (draw.distortionVertex != gamedistortion12::Program::Particle)
+    {
+        const auto program = static_cast<uint32_t>(draw.distortionVertex);
+        list.SetGraphicsRoot32BitConstant(0, program, offsetof(Constants, options) / 4 + 2);
+    }
     for (uint32_t slot = 0; slot < draw.textureCount; ++slot)
         list.SetGraphicsRootDescriptorTable(slot + 1, {heap.ptr + uint64_t{draw.textures[slot]} * increment});
     if (draw.binding.needsPose)

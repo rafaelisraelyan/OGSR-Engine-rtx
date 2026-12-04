@@ -48,7 +48,8 @@ gameparticle12::LiveTextureBindings GameDx12StaticScene12::LiveParticleTextures(
 
 HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Recording& recording,
     IDXGIAdapter3* adapter, const gameparticle12::RenderInput& input, uint32_t capacity,
-    uint64_t uploadBudget, gameparticle12::RenderFrame& frame, gameparticle12::RenderFrame* hudFrame)
+    uint64_t uploadBudget, gameparticle12::RenderFrame& frame, gameparticle12::RenderFrame* hudFrame,
+    std::span<const gamedistortion12::Draw> distortion)
 {
     using namespace gameparticle12;
     static_assert(Renderer::SlotCount == GameDx12NativeFrame12::kFrameCount);
@@ -78,7 +79,7 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
     const size_t worldCount = inventory.names.size();
     const size_t hudCount = hud ? hud->inventory.names.size() : 0;
     std::vector<const std::string*> stockNames;
-    if (input.submitted && !input.submitted->stockPasses.empty())
+    if ((input.submitted && !input.submitted->stockPasses.empty()) || !distortion.empty())
     {
         std::unordered_set<std::string_view> seen;
         const auto add = [&](const std::string& name)
@@ -87,17 +88,20 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
                 stockNames.push_back(&name);
         };
         // Не менять порядок заявок: поверхности идут в порядке обхода R4.
-        for (const auto& surface : input.submitted->surfaces)
-        {
-            if (surface.surface != gameorder12::Surface::StockForward)
-                continue;
-            const auto pass = input.submitted->stockPasses.find(surface.draw.ordinal);
-            if (pass == input.submitted->stockPasses.end())
-                return E_INVALIDARG;
-            add(surface.image);
-            for (const auto& name : pass->second.lightmapHemiEnv)
-                add(name);
-        }
+        if (input.submitted)
+            for (const auto& surface : input.submitted->surfaces)
+            {
+                if (surface.surface != gameorder12::Surface::StockForward)
+                    continue;
+                const auto pass = input.submitted->stockPasses.find(surface.draw.ordinal);
+                if (pass == input.submitted->stockPasses.end())
+                    return E_INVALIDARG;
+                add(surface.image);
+                for (const auto& name : pass->second.lightmapHemiEnv)
+                    add(name);
+            }
+        for (const auto& writer : distortion)
+            add(writer.texture);
     }
 
     std::vector<TextureBinding> bindings(worldCount + hudCount + stockNames.size());
