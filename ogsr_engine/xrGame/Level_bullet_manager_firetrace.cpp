@@ -213,7 +213,7 @@ void CBulletManager::FireShotmark(SBullet* bullet, const Fvector& vDir, const Fv
         if (ps_name && ShowMark)
         {
             // отыграть партиклы попадания в материал
-            CParticlesObject* ps = CParticlesObject::Create(ps_name, TRUE);
+            CParticlesObject* ps = CParticlesObject::CreateMaterialContact(ps_name, *tgt_mtl);
 
             ps->UpdateParent(pos, {});
             GamePersistent().ps_needtoplay.push_back(ps);

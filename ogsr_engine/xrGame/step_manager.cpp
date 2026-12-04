@@ -181,6 +181,7 @@ void CStepManager::update(bool b_hud_view)
 
     // пройти по всем ногам и проверить время
     SGameMtlPair* mtl_pair = 0;
+    u16 contact_material = GAMEMTL_NONE_IDX;
     bool material_picked = false;
 
     for (u32 i = 0; i < m_legs_count; i++)
@@ -196,6 +197,7 @@ void CStepManager::update(bool b_hud_view)
             if (!material_picked)
             {
                 mtl_pair = m_object->material().get_current_pair();
+                contact_material = m_object->material().last_material_idx();
 
                 material_picked = true;
             }
@@ -218,7 +220,7 @@ void CStepManager::update(bool b_hud_view)
                 LPCSTR ps_name = *mtl_pair->CollideParticles[::Random.randI(0, mtl_pair->CollideParticles.size())];
 
                 // отыграть партиклы столкновения материалов
-                CParticlesObject* ps = CParticlesObject::Create(ps_name, TRUE);
+                CParticlesObject* ps = CParticlesObject::CreateMaterialContact(ps_name, *GMLib.GetMaterialByIdx(contact_material));
 
                 // вычислить позицию и направленность партикла
                 Fmatrix pos;

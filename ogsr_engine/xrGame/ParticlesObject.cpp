@@ -9,10 +9,18 @@
 #include "../xr_3da/Render.h"
 #include "../xr_3da/IGame_Persistent.h"
 #include "../xr_3da/Environment.h"
+#include "../xr_3da/GameMtlLib.h"
 
-CParticlesObject::CParticlesObject(LPCSTR p_name, BOOL bAutoRemove, bool destroy_on_game_load) : inherited(destroy_on_game_load)
+CParticlesObject::CParticlesObject(LPCSTR p_name, BOOL bAutoRemove, bool destroy_on_game_load, bool updateOutsideView)
+    : inherited(destroy_on_game_load), m_updateOutsideView(updateOutsideView), m_waitingForPlay(updateOutsideView)
 {
     Init(p_name, IRender_Sector::INVALID_SECTOR_ID, bAutoRemove);
+}
+
+CParticlesObject* CParticlesObject::CreateMaterialContact(LPCSTR name, const SGameMtl& material)
+{
+    const bool updateOutsideView = Device.bNativeDx12Viewport && material.Flags.test(SGameMtl::flLiquid);
+    return xr_new<CParticlesObject>(name, TRUE, true, updateOutsideView);
 }
 
 void CParticlesObject::Init(LPCSTR p_name, IRender_Sector::sector_id_t sector_id, BOOL bAutoRemove)
@@ -51,7 +59,8 @@ void CParticlesObject::Init(LPCSTR p_name, IRender_Sector::sector_id_t sector_id
     // sheduled
     shedule.t_min = 20;
     shedule.t_max = 50;
-    shedule_register();
+    // Короткие эффекты контакта с жидкостью обновляются до отбора по камере.
+    Engine.Sheduler.Register(this, m_updateOutsideView);
 
     dwLastTime = Device.dwTimeGlobal;
 }
@@ -112,6 +121,7 @@ void CParticlesObject::Play(bool bHudMode)
     VERIFY(V);
     V->SetHudMode(bHudMode);
     V->Play();
+    m_waitingForPlay = false;
 
     DoWork();
 }
@@ -128,6 +138,7 @@ void CParticlesObject::play_at_pos(const Fvector& pos, BOOL xform)
     VERIFY(V);
     V->UpdateParent(m, {}, xform);
     V->Play();
+    m_waitingForPlay = false;
 
     DoWork();
 }
@@ -143,7 +154,7 @@ void CParticlesObject::shedule_Update(u32 _dt)
 {
     inherited::shedule_Update(_dt);
 
-    if (market < Device.dwFrame - (30 + Random.randI(60))) // если не рендерили на прошлом кадре - ГГ не видит
+    if (m_updateOutsideView || market < Device.dwFrame - (30 + Random.randI(60))) // если не рендерили на прошлом кадре - ГГ не видит
     {
         DoWork();
     }
@@ -175,7 +186,11 @@ void CParticlesObject::DoWork()
     }
 }
 
-void CParticlesObject::PerformFrame() { DoWork(); }
+void CParticlesObject::PerformFrame()
+{
+    if (!m_updateOutsideView)
+        DoWork();
+}
 
 void CParticlesObject::SetXFORM(const Fmatrix& m)
 {

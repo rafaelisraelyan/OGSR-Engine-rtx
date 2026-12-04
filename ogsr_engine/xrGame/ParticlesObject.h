@@ -2,6 +2,8 @@
 
 #include "../xr_3da/PS_instance.h"
 
+struct SGameMtl;
+
 class CParticlesObject : public CPS_Instance
 {
     typedef CPS_Instance inherited;
@@ -10,14 +12,17 @@ class CParticlesObject : public CPS_Instance
     std::atomic<u32> market{};
     std::atomic_bool m_bLooped{}; // флаг, что система зациклена
 
+    const bool m_updateOutsideView;
+    bool m_waitingForPlay;
+
     void Init(LPCSTR p_name, IRender_Sector::sector_id_t sector_id, BOOL bAutoRemove);
     void UpdateSpatial();
 
 public:
-    CParticlesObject(LPCSTR p_name, BOOL bAutoRemove, bool destroy_on_game_load);
+    CParticlesObject(LPCSTR p_name, BOOL bAutoRemove, bool destroy_on_game_load, bool updateOutsideView = false);
     virtual ~CParticlesObject();
 
-    virtual bool shedule_Needed() { return true; };
+    virtual bool shedule_Needed() { return !m_waitingForPlay; };
     virtual float shedule_Scale();
     virtual void shedule_Update(u32 dt);
     virtual void renderable_Render(u32 context_id, IRenderable* root) override;
@@ -46,6 +51,7 @@ public:
     {
         return xr_new<CParticlesObject>(p_name, bAutoRemove, remove_on_game_load);
     }
+    static CParticlesObject* CreateMaterialContact(LPCSTR name, const SGameMtl& material);
     static void Destroy(CParticlesObject*& p)
     {
         if (p)
