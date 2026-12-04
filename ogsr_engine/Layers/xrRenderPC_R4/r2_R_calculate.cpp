@@ -11,6 +11,7 @@
 #include "../../xr_3da/xr_object.h"
 #include "../xrRender/FSkinned.h"
 #include "../xrRender/FVisual.h"
+#include "../xrRender/FProgressive.h"
 #include "../../xr_3da/x_ray.h"
 #include "../xrRender/SkeletonCustom.h"
 #include <cstdlib>
@@ -700,7 +701,8 @@ gameparticle12::Admission CRender::CaptureParticleSubmissions(gameparticle12::Sn
             gamepass12::State state;
             // У штатного dumb/dumb с ZERO/ONE нет зависимости порядка ни в одной очереди.
             // Проверяем фактические color/depth/stencil и UAV до проверки фазы.
-            if (vs == "dumb" && ps == "dumb" &&
+            if (ps == "dumb" && MatchesSurfaceVertexProgram(vs, ps, owner != nullptr) &&
+                (!pass->gs || !pass->gs->sh) && (!pass->hs || !pass->hs->sh) && (!pass->ds || !pass->ds->sh) &&
                 (!pass->constants || std::ranges::none_of(pass->constants->table,
                     [](const auto& binding) { return binding->type == RC_dx11UAV; })) &&
                 pass->state->state->ReadNativePassState(state) && gamepass12::PreservesForwardTargets(state))
@@ -732,20 +734,37 @@ gameparticle12::Admission CRender::CaptureParticleSubmissions(gameparticle12::Sn
             gamestockforward12::Pass stockPass;
             if (stock)
             {
-                if (owner || visual->getType() != MT_NORMAL ||
+                if ((stockFamily == gamestockforward12::Family::DynamicLightplanes) != (owner != nullptr) ||
+                    (!owner && visual->getType() != MT_NORMAL && visual->getType() != MT_PROGRESSIVE) ||
                     !gamestockforward12::ReadPipelineKey(stockFamily, state, stockPass.pipeline))
                 {
                     reject("stock_program_geometry_or_state");
                     return;
                 }
-                const auto* mesh = smart_cast<Fvisual*>(visual);
-                if (!mesh || !mesh->rm_geom._get() || mesh->dwPrimitives > UINT32_MAX / 3)
+                if (!owner)
                 {
-                    reject("stock_static_index_window");
-                    return;
+                    const auto* mesh = smart_cast<Fvisual*>(visual);
+                    if (!mesh || !mesh->rm_geom._get() || mesh->dwPrimitives > UINT32_MAX / 3)
+                    {
+                        reject("stock_static_index_window");
+                        return;
+                    }
+                    stockPass.window = {mesh->vBase, mesh->vCount, mesh->iBase, mesh->dwPrimitives * 3,
+                        mesh->rm_geom->vb_stride};
+                    if (visual->getType() == MT_PROGRESSIVE)
+                    {
+                        const auto* progressive = smart_cast<FProgressive*>(visual);
+                        uint32_t ordinal = 0;
+                        const auto* window = progressive ? progressive->SelectWindow(calcLOD(lodSsa), ordinal) : nullptr;
+                        if (!window || window->offset > UINT32_MAX - mesh->iBase)
+                        {
+                            reject("stock_progressive_index_window");
+                            return;
+                        }
+                        stockPass.window = {mesh->vBase, window->num_verts, mesh->iBase + window->offset,
+                            uint32_t{window->num_tris} * 3, mesh->rm_geom->vb_stride, ordinal};
+                    }
                 }
-                stockPass.window = {mesh->vBase, mesh->vCount, mesh->iBase, mesh->dwPrimitives * 3,
-                    mesh->rm_geom->vb_stride};
                 if (stockFamily == gamestockforward12::Family::LightmapEnvironment)
                 {
                     constexpr const char* bindings[]{"s_lmap", "s_hemi", "s_env"};
@@ -797,6 +816,8 @@ gameparticle12::Admission CRender::CaptureParticleSubmissions(gameparticle12::Sn
                     reject("dynamic_part_or_index_window");
                     return;
                 }
+                if (stock)
+                    source.stockPasses.emplace(order.ordinal, std::move(stockPass));
                 source.surfaces.push_back({order, surface, std::move(image), dynamic});
                 return;
             }
@@ -878,7 +899,7 @@ gameparticle12::Admission CRender::CaptureParticleSubmissions(gameparticle12::Sn
                 std::ranges::sort(items, [](const auto& a, const auto& b) { return a.ssa > b.ssa; });
                 for (const auto& item : items)
                     admit(nullptr, item.pVisual, Fidentity, entry->first,
-                        group ? gameorder12::Phase::ForwardStatic : gameorder12::Phase::Opaque, group, passIndex, 0);
+                        group ? gameorder12::Phase::ForwardStatic : gameorder12::Phase::Opaque, group, passIndex, 0, item.ssa);
             }
         }
         for (uint8_t passIndex = 0; passIndex < SHADER_PASSES_MAX; ++passIndex)

@@ -43,6 +43,7 @@ gamelight12::LocalRejection gamelight12::ReadWorldLight(const IRender_Light& sou
     output.castsShadow = output.sourceShadow && std::isfinite(output.shadowNear) &&
         std::isfinite(output.shadowFar) && output.shadowNear > 0.0f &&
         output.shadowNear < output.shadowFar;
+    output.shadowRight = {};
     if (type == IRender_Light::SPOT)
     {
         const auto& direction = lightSource->direction;
@@ -50,6 +51,8 @@ gamelight12::LocalRejection gamelight12::ReadWorldLight(const IRender_Light& sou
         if (!std::isfinite(cone) || cone <= EPS_L || cone > deg2rad(121.f) ||
             !NormalizeDirection(direction.x, direction.y, direction.z, output.direction))
             return LocalRejection::InvalidData;
+        const auto& right = lightSource->right;
+        (void)NormalizeDirection(right.x, right.y, right.z, output.shadowRight);
         output.type = LocalType::Spot;
         output.outerCos = std::cos(cone * 0.5f);
         // Плавный край аппроксимирует штатную проекционную текстуру R4.

@@ -16,6 +16,14 @@ enum class Program : uint8_t
 inline constexpr uint32_t kLampMaterial = 524288u;
 inline constexpr uint32_t kSelflightMaterial = 1048576u;
 
+// CResourceManager::_CreateGS/HS/DS/CS("null") возвращает живую ссылку
+// на запись без D3D shader. Состояние ресурса и имя проверяются вместе.
+template <class ShaderRef>
+bool IsEmptyAuxiliaryStage(const ShaderRef& shader) noexcept
+{
+    return !shader || (!shader->sh && std::string_view(shader->cName.c_str()) == "null");
+}
+
 inline constexpr Program SelectedProgram(std::string_view normalVs, std::string_view normalPs,
     std::string_view emissiveVs, std::string_view emissivePs) noexcept
 {

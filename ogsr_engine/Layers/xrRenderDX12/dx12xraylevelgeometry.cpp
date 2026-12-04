@@ -975,9 +975,8 @@ bool ReadPoolVisual(std::span<const uint8_t> level, const Chunk& chunk,
     bool has_tree = false;
     float tree_world[16] = {};
     float tree_color[10] = {};
-    uint32_t swi_offset = 0;
-    uint16_t swi_num_tris = 0;
-    uint16_t swi_num_verts = 0;
+    uint64_t swi_data = 0;
+    uint32_t swi_count = 0;
     uint32_t vb_id = 0;
     uint32_t vbase = 0;
     uint32_t vcount = 0;
@@ -1074,20 +1073,10 @@ bool ReadPoolVisual(std::span<const uint8_t> level, const Chunk& chunk,
             // 4 reserved u32, count, затем count записей FSlideWindow.
             if (has_swi || size < kSwiHeaderBytes)
                 return false;
-            uint32_t swiCount = 0;
-            if (!ReadU32(level, data + 16, swiCount) || swiCount == 0 ||
-                swiCount > 4096)
+            if (!ReadU32(level, data + 16, swi_count) || !swi_count || swi_count > 4096 ||
+                size < kSwiHeaderBytes + uint64_t{swi_count} * kSlideWindowBytes)
                 return false;
-            if (size < kSwiHeaderBytes +
-                           static_cast<uint64_t>(swiCount) * kSlideWindowBytes)
-                return false;
-            // R4 при максимальном LOD берёт окно 0 — это самая подробная
-            // геометрия. Для статической сцены этого достаточно; выбор LOD по
-            // расстоянию относится к следующим этапам.
-            if (!ReadU32(level, data + kSwiHeaderBytes, swi_offset) ||
-                !ReadU16(level, data + kSwiHeaderBytes + 4, swi_num_tris) ||
-                !ReadU16(level, data + kSwiHeaderBytes + 6, swi_num_verts))
-                return false;
+            swi_data = data + kSwiHeaderBytes;
             has_swi = true;
         }
         else if (type == kOgfSwiContainer)
@@ -1158,11 +1147,35 @@ bool ReadPoolVisual(std::span<const uint8_t> level, const Chunk& chunk,
     }
     else if (visual.type == kMtProgressive || (isTree && has_swi))
     {
-        if (!has_swi || swi_num_tris == 0 || swi_num_verts == 0)
+        if (!has_swi)
             return false;
-        visual.ibase = ibase + swi_offset;
-        visual.icount = static_cast<uint32_t>(swi_num_tris) * 3u;
-        visual.vcount = swi_num_verts;
+        const auto readWindow = [&](uint32_t ordinal, SwiWindow& window)
+        {
+            const uint64_t offset = swi_data + uint64_t{ordinal} * kSlideWindowBytes;
+            return ReadU32(level, offset, window.offset) &&
+                ReadU16(level, offset + 4, window.num_tris) &&
+                ReadU16(level, offset + 6, window.num_verts) &&
+                window.num_verts && window.num_tris && window.offset <= UINT32_MAX - ibase;
+        };
+        SwiWindow first{};
+        if (!readWindow(0, first))
+            return false;
+        if (visual.type == kMtProgressive)
+        {
+            visual.progressive_ibase = ibase;
+            visual.progressive_windows.reserve(swi_count);
+            for (uint32_t ordinal = 0; ordinal < swi_count; ++ordinal)
+            {
+                SwiWindow window{};
+                if (!readWindow(ordinal, window) || window.num_verts > vcount ||
+                    window.offset > icount || uint32_t{window.num_tris} * 3 > icount - window.offset)
+                    return false;
+                visual.progressive_windows.push_back(window);
+            }
+        }
+        visual.ibase = ibase + first.offset;
+        visual.icount = uint32_t{first.num_tris} * 3;
+        visual.vcount = first.num_verts;
     }
     if (isTree)
     {
@@ -1380,6 +1393,16 @@ ReadError ReadLevelPools(std::span<const uint8_t> level_bytes,
                          visual.vcount > vb.count - visual.vbase ||
                          visual.ibase > ib.count ||
                          visual.icount > ib.count - visual.ibase)
+                {
+                    visual.drawable = false;
+                    visual.reject = ReadError::VertexRangeOutsideVb;
+                }
+                else if (std::ranges::any_of(visual.progressive_windows, [&](const SwiWindow& window)
+                {
+                    const uint32_t start = visual.progressive_ibase + window.offset;
+                    return window.num_verts > vb.count - visual.vbase ||
+                        start > ib.count || uint32_t{window.num_tris} * 3 > ib.count - start;
+                }))
                 {
                     visual.drawable = false;
                     visual.reject = ReadError::VertexRangeOutsideVb;

@@ -174,6 +174,47 @@ public:
     std::atomic<ULONG> refs{1};
 };
 
+void VerifyLevelPrewarm(ID3D12Device& device, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& blueprint,
+    ID3DBlob& serialized, ID3DBlob& vertex, ID3DBlob& pixel, ID3DBlob& coverage,
+    const gamehud12::SelflightPipelineKey& normal)
+{
+    using Cache = gamehud12::SelflightPipelineCache;
+    using Access = gamehud12::SelflightPipelineCacheTestAccess;
+    Cache cache;
+    cache.Configure(blueprint, serialized, vertex, pixel, &pixel, &coverage);
+    auto prepass = normal;
+    prepass.coverage = true;
+    auto shaded = normal;
+    shaded.contact = true;
+    unsigned blockedCreations = 0;
+    const auto drawLookup = [&](const auto& requested)
+    {
+        return Access::Find(cache, device, requested, [&](Access::Stage, auto&&)
+        {
+            ++blockedCreations;
+            return E_OUTOFMEMORY;
+        });
+    };
+    Require(!drawLookup(normal).pipeline && blockedCreations == 1,
+        "first equip without prewarm must reach the creation-stage oracle");
+    Require(cache.Prewarm(device, normal, true), "level prewarm must prepare selected PSOs");
+    blockedCreations = 0;
+    const auto warm = drawLookup(normal);
+    const auto warmPrepass = drawLookup(prepass);
+    const auto warmShaded = drawLookup(shaded);
+    Require(warm.pipeline && warmPrepass.pipeline && warmShaded.pipeline && blockedCreations == 0 &&
+            warm.root == warmPrepass.root && warm.root == warmShaded.root,
+        "warm equip must bind all selected variants without creation");
+    auto otherSampler = normal;
+    otherSampler.sampler.address[0] = normal.sampler.address[0] == D3D12_TEXTURE_ADDRESS_MODE_WRAP
+        ? D3D12_TEXTURE_ADDRESS_MODE_CLAMP : D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+    Require(!drawLookup(otherSampler).pipeline && blockedCreations != 0,
+        "different sampler must miss the level-prewarmed entry");
+    cache.Reset();
+    Require(!drawLookup(normal).pipeline, "level reset must drop prewarmed entries");
+    std::puts("level_prewarm cold_create_oracle=PASS equip_without_creation=PASS contact_variants=3 distinct_sampler=PASS reset=PASS");
+}
+
 void VerifyCache(ID3D12Device& device, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& blueprint,
     ID3DBlob& serialized, ID3DBlob& vertex, ID3DBlob& pixel, const gamehud12::SelflightPipelineKey& key)
 {
@@ -375,6 +416,8 @@ float4 ps() : SV_Target
     blueprint.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
     blueprint.DSVFormat = DXGI_FORMAT_D32_FLOAT;
     blueprint.SampleDesc.Count = 1;
+    auto coverage = Compile("void main() {}", "main", "ps_5_0");
+    VerifyLevelPrewarm(*device.Get(), blueprint, *serialized.Get(), *vs.Get(), *ps.Get(), *coverage.Get(), key);
     VerifyCache(*device.Get(), blueprint, *serialized.Get(), *vs.Get(), *ps.Get(), key);
     gamehud12::SelflightPipelineCache cache;
     cache.Configure(blueprint, *serialized.Get(), *vs.Get(), *ps.Get());

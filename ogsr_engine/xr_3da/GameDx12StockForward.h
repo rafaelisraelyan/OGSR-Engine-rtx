@@ -7,14 +7,26 @@
 
 namespace gamestockforward12
 {
-enum class Family : uint8_t { None, LightmapEnvironment, Lightplanes, VertexColor };
+enum class Family : uint8_t { None, LightmapEnvironment, Lightplanes, VertexColor, DynamicLightplanes };
+
+inline constexpr bool IsLightplanes(Family family) noexcept
+{
+    return family == Family::Lightplanes || family == Family::DynamicLightplanes;
+}
 
 inline Family Classify(std::string_view vs, std::string_view ps) noexcept
 {
     if (vs == "lmapE" && ps == "lmapE")
         return Family::LightmapEnvironment;
-    if (vs == "base_lplanes" && ps == "base_lplanes")
-        return Family::Lightplanes;
+    if (ps == "base_lplanes")
+    {
+        if (vs == "base_lplanes")
+            return Family::Lightplanes;
+        constexpr std::string_view model = "model_def_lplanes";
+        if (vs == model || (vs.size() == model.size() + 2 && vs.starts_with(model) &&
+            vs[model.size()] == '_' && vs.back() >= '0' && vs.back() <= '4'))
+            return Family::DynamicLightplanes;
+    }
     if (vs == "vert" && ps == "vert")
         return Family::VertexColor;
     return Family::None;
@@ -50,12 +62,13 @@ inline bool ReadPipelineKey(Family family, const gamepass12::State& state, Pipel
             factor == D3D11_BLEND_SRC_ALPHA || factor == D3D11_BLEND_INV_SRC_ALPHA ||
             factor == D3D11_BLEND_DEST_ALPHA || factor == D3D11_BLEND_INV_DEST_ALPHA;
     };
-    const auto dst = family == Family::Lightplanes ? D3D11_BLEND_ONE : D3D11_BLEND_INV_SRC_ALPHA;
+    const auto dst = IsLightplanes(family) ? D3D11_BLEND_ONE : D3D11_BLEND_INV_SRC_ALPHA;
     if (!d.DepthEnable || d.DepthWriteMask != D3D11_DEPTH_WRITE_MASK_ZERO ||
         d.DepthFunc != D3D11_COMPARISON_LESS_EQUAL ||
         (d.StencilEnable && (!keep(d.FrontFace) || !keep(d.BackFace))) ||
         r.FillMode != D3D11_FILL_SOLID || !r.DepthClipEnable || r.DepthBias || r.DepthBiasClamp != 0 ||
         r.SlopeScaledDepthBias != 0 || r.CullMode < D3D11_CULL_NONE || r.CullMode > D3D11_CULL_BACK ||
+        (family == Family::DynamicLightplanes && (r.ScissorEnable || r.MultisampleEnable || r.AntialiasedLineEnable)) ||
         state.blend.AlphaToCoverageEnable || state.blend.IndependentBlendEnable ||
         !b.BlendEnable || b.RenderTargetWriteMask != D3D11_COLOR_WRITE_ENABLE_ALL ||
         b.SrcBlend != D3D11_BLEND_SRC_ALPHA || b.DestBlend != dst ||
@@ -74,6 +87,7 @@ inline bool ReadPipelineKey(Family family, const gamepass12::State& state, Pipel
 struct StaticWindow
 {
     uint32_t firstVertex, vertexCount, firstIndex, indexCount, stride;
+    uint32_t ordinal = 0;
     bool operator==(const StaticWindow&) const = default;
 };
 

@@ -153,6 +153,22 @@ public:
         return Find(device, key, [](CreateStage, auto&& create) { return create(); });
     }
 
+    bool Prewarm(ID3D12Device& device, const SelflightPipelineKey& key, bool contact)
+    {
+        const auto ready = [](Binding binding) { return binding.root && binding.pipeline; };
+        if (key.contact || key.coverage || !ready(Find(device, key)))
+            return false;
+        if (!contact)
+            return true;
+
+        auto coverage = key;
+        coverage.coverage = true;
+        auto shaded = key;
+        shaded.contact = true;
+        const bool coverageReady = ready(Find(device, coverage));
+        return ready(Find(device, shaded)) && coverageReady;
+    }
+
     void Reset() noexcept
     {
         m_entries.clear();

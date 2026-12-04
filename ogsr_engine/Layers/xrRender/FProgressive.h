@@ -6,6 +6,7 @@
 
 #include "FVisual.h"
 struct FSlideWindowItem;
+struct FSlideWindow;
 
 class FProgressive : public Fvisual
 {
@@ -18,6 +19,8 @@ public:
     virtual ~FProgressive();
 
     void Render(CBackend& cmd_list, float lod, bool use_fast_geo) override; // LOD - Level Of Detail  [0.0f - min, 1.0f - max], -1 = Ignored
+
+    const FSlideWindow* SelectWindow(float lod, u32& ordinal) const noexcept;
 
     virtual void Load(const char* N, IReader* data, u32 dwFlags);
     virtual void Copy(dxRender_Visual* pFrom);

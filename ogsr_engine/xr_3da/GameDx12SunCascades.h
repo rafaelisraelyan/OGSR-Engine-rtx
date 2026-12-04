@@ -1,5 +1,6 @@
 #pragma once
 
+#include "GameDx12ShadowBasis.h"
 #include "GameDx12ShadowViews.h"
 
 #include <DirectXMath.h>
@@ -88,8 +89,7 @@ inline bool MakeSunPlan(const DirectX::XMFLOAT4X4& cameraViewProjection, const f
     if (farDistance <= nearDistance + 0.01f || !std::isfinite(maxRadialSq))
         return false;
 
-    const XMVECTOR up = std::abs(XMVectorGetY(direction)) < 0.95f
-        ? XMVectorSet(0, 1, 0, 0) : XMVectorSet(0, 0, 1, 0);
+    const XMVECTOR up = SunShadowUp(direction);
     const auto right = XMVector3Normalize(XMVector3Cross(up, direction));
     const auto vertical = XMVector3Cross(direction, right);
     // Доли соответствуют 25/100, 15/40/160, 15/40/100/160 при штатной дальности.

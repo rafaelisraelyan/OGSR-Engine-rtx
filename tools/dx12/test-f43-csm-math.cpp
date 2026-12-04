@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 
@@ -200,18 +201,53 @@ int main()
         }
         // Камера и frustum те же, меняется только направление солнца.
         const auto nearPole = [](float y) { return XMFLOAT3{std::sqrt(1.0f - y*y), -y, 0.0f}; };
+        const auto nearPoleBefore = nearPole(.9499f);
+        const auto nearPoleAfter = nearPole(.9501f);
         SunPlan poleBefore, poleAfter;
-        Require(MakeSunPlan(camera, origin, nearPole(.9499f), 3, 2048, 160, poleBefore, true) &&
-            MakeSunPlan(camera, origin, nearPole(.9501f), 3, 2048, 160, poleAfter, true), "sun-only threshold fixture");
+        Require(MakeSunPlan(camera, origin, nearPoleBefore, 3, 2048, 160, poleBefore, true) &&
+            MakeSunPlan(camera, origin, nearPoleAfter, 3, 2048, 160, poleAfter, true), "sun-only threshold fixture");
         const auto right = [](const SunPlan& plan)
         {
             const auto& m = plan.cascades[0].viewProjection;
             return XMVector3Normalize(XMVectorSet(m._11, m._21, m._31, 0));
         };
+        const auto beforeDir = XMLoadFloat3(&nearPoleBefore);
+        const auto afterDir = XMLoadFloat3(&nearPoleAfter);
+        const auto legacyRight = [](FXMVECTOR direction)
+        {
+            return XMVector3Normalize(XMVector3Cross(AutomaticShadowUp(direction), direction));
+        };
+        const float legacyDot = XMVectorGetX(XMVector3Dot(legacyRight(beforeDir), legacyRight(afterDir)));
         const float basisDot = XMVectorGetX(XMVector3Dot(right(poleBefore), right(poleAfter)));
-        Require(std::isfinite(basisDot) &&
-            poleBefore.cascades[0].texelWorld == poleAfter.cascades[0].texelWorld, "sun-only texel scale");
-        std::printf("sun-only basis y=.9499/.9501 right_dot=%.8f\n", basisDot);
+        Require(std::abs(legacyDot) < 0.01f && basisDot > 0.99999f &&
+            poleBefore.cascades[0].texelWorld == poleAfter.cascades[0].texelWorld,
+            "sun-only basis continuity across the old cutoff");
+        SunPlan repeated;
+        Require(MakeSunPlan(camera, origin, nearPoleBefore, 3, 2048, 160, repeated, true),
+            "fixed camera and sun repeated");
+        for (uint32_t index = 0; index < repeated.count; ++index)
+            Require(std::memcmp(&poleBefore.cascades[index].viewProjection, &repeated.cascades[index].viewProjection,
+                sizeof(XMFLOAT4X4)) == 0, "fixed camera and sun matrices must be bit-stable");
+        const auto zenith = XMVectorSet(0, -1, 0, 0);
+        Require(XMVectorGetX(XMVector3Dot(SunShadowUp(zenith), SunShadowUp(afterDir))) > 0.9f,
+            "sun basis is finite through zenith");
+
+        const auto spotRight = [](FXMVECTOR direction, FXMVECTOR sourceRight)
+        {
+            const auto up = SpotShadowUp(direction, sourceRight);
+            return XMVector3Normalize(XMVector3Cross(up, direction));
+        };
+        const auto sourceRight = XMVectorSet(0, 0, -1, 0);
+        const float spotDot = XMVectorGetX(XMVector3Dot(spotRight(beforeDir, sourceRight), spotRight(afterDir, sourceRight)));
+        Require(spotDot > 0.99999f, "authored spot basis continuity across the old cutoff");
+        const auto facing = XMVectorSet(0, 0, 1, 0);
+        const auto rolled = XMVectorSet(0, 1, 0, 0);
+        Require(XMVectorGetX(XMVector3Dot(spotRight(facing, rolled), rolled)) > 0.99999f,
+            "authored spot roll reached the projection");
+        Require(XMVectorGetX(XMVector3Dot(spotRight(beforeDir, beforeDir), legacyRight(beforeDir))) > 0.99999f,
+            "collinear spot axis retains a valid fallback");
+        std::printf("shadow basis y=.9499/.9501 legacy_right_dot=%.8f corrected_sun_dot=%.8f source_spot_dot=%.8f\n",
+            legacyDot, basisDot, spotDot);
         const float nan = std::numeric_limits<float>::quiet_NaN();
         Require(!MakeSunPlan(camera, origin, {nan, 0, 0}, 3, 2048, 160, limited) && limited.count == 0, "invalid sun");
         Require(!MakeSunPlan(camera, origin, {}, 3, 2048, 160, limited), "zero sun direction");

@@ -3,6 +3,7 @@
 #include "../../xr_3da/GameDx12ParticleCapture.h"
 #include "../../xr_3da/GameDx12Hud.h"
 #include "../../xr_3da/GameDx12HudEmissive.h"
+#include "../xrRenderDX12/dx12scopeguard.h"
 #include "../../xr_3da/xr_object.h"
 #endif
 #include "r4.h"
@@ -374,7 +375,7 @@ bool GameDx12CaptureHudSubmissions(std::vector<gamehud12::OwnerDraw>& out)
 }
 
 void GameDx12CaptureHudEmissiveSources(IRenderVisual& visual, uint64_t visible,
-    std::vector<gamehud12::EmissiveSource>& sources)
+    std::vector<gamehud12::EmissiveSource>& sources, bool logSource)
 {
     sources.clear();
     extern bool Is3dssZoomed;
@@ -429,7 +430,7 @@ void GameDx12CaptureHudEmissiveSources(IRenderVisual& visual, uint64_t visible,
         source.childOrdinal = ordinal;
         source.normal.texture = normalTexture;
         source.special.texture = specialTexture;
-        if (Device.dwFrame % 120 == 0)
+        if (logSource && Device.dwFrame % 120 == 0)
             Msg("ph_dx12_hud_emissive_source: frame=%u child=%u normal='%s/%s' special='%s/%s' "
                 "base='%s' special_base='%s' special_stencil=%u compare=%u pass_op=%u",
                 Device.dwFrame, ordinal, normalPass->vs->cName.c_str(), normalPass->ps->cName.c_str(),
@@ -439,6 +440,46 @@ void GameDx12CaptureHudEmissiveSources(IRenderVisual& visual, uint64_t visible,
                 static_cast<unsigned>(source.special.state.depth.FrontFace.StencilPassOp));
         sources.push_back(std::move(source));
     }
+}
+
+void GameDx12CollectStockDetectorSelflight(std::vector<gamehud12::EmissiveSource>& sources)
+{
+    extern BOOL ENGINE_API g_bRendering;
+    if (!Device.OnMainThread() || g_bRendering || !pSettings || !g_pGamePersistent || !RImplementation.Models)
+        return;
+
+    // Ограниченный prefetch только штатного Detector 1 из действующего VFS.
+    constexpr char section[] = "detector_simple";
+    constexpr char model[] = "dynamics\\devices\\dev_detector_1\\dev_detector_1_hud";
+    constexpr char modelFile[] = "dynamics\\devices\\dev_detector_1\\dev_detector_1_hud.ogf";
+    if (!pSettings->line_exist(section, "hud"))
+        return;
+    const auto hudSection = pSettings->r_string(section, "hud");
+    if (!hudSection || !pSettings->section_exist(hudSection))
+        return;
+    const auto field = pSettings->line_exist(hudSection, "visual") ? "visual" : "item_visual";
+    if (!pSettings->line_exist(hudSection, field))
+        return;
+    const auto configured = pSettings->r_string(hudSection, field);
+    if (!configured || (_stricmp(configured, model) != 0 && _stricmp(configured, modelFile) != 0) ||
+        (!FS.exist(fsgame::level, modelFile) && !FS.exist(fsgame::game_meshes, modelFile)))
+        return;
+
+    IRenderVisual* visual = nullptr;
+    {
+        const bool priorHud = RImplementation.shader_option_hud_loading();
+        const auto restoreHud = dx12scope::MakeScopeGuard([&]() noexcept
+        {
+            RImplementation.shader_option_hud_loading(priorHud);
+        });
+        RImplementation.shader_option_hud_loading(true);
+        visual = RImplementation.model_Create(model);
+    }
+    if (!visual)
+        return;
+    // Штатное возвращение экземпляра в ModelPool без discard.
+    const auto releaseModel = dx12scope::MakeScopeGuard([&]() noexcept { RImplementation.model_Delete(visual); });
+    GameDx12CaptureHudEmissiveSources(*visual, UINT64_MAX, sources, false);
 }
 
 bool CRender::CaptureHudSubmissions(std::vector<gamehud12::OwnerDraw>& out)

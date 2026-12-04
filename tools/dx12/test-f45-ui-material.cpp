@@ -27,6 +27,15 @@ int CheckForwardTargetPreservation()
     mutation.depth.StencilWriteMask = 0xff;
     if (gamepass12::PreservesForwardTargets(mutation))
         return 44;
+    // ResetDescription в R4 оставляет ненулевую маску с KEEP на обоих faces.
+    mutation.depth.FrontFace = {D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP,
+        D3D11_STENCIL_OP_KEEP, D3D11_COMPARISON_ALWAYS};
+    mutation.depth.BackFace = mutation.depth.FrontFace;
+    if (!gamepass12::PreservesForwardTargets(mutation))
+        return 45;
+    mutation.depth.BackFace.StencilDepthFailOp = D3D11_STENCIL_OP_REPLACE;
+    if (gamepass12::PreservesForwardTargets(mutation))
+        return 46;
     return 0;
 }
 

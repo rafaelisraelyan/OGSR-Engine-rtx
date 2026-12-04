@@ -91,4 +91,5 @@ struct EmissiveFrame
 
 // Функция R4. Заимствованные SPass и текстуры остаются внутри вызова на потоке владельца.
 void GameDx12CaptureHudEmissiveSources(IRenderVisual& visual, uint64_t visible,
-    std::vector<gamehud12::EmissiveSource>& sources);
+    std::vector<gamehud12::EmissiveSource>& sources, bool logSource = true);
+void GameDx12CollectStockDetectorSelflight(std::vector<gamehud12::EmissiveSource>& sources);

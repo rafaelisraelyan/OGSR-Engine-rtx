@@ -46,6 +46,7 @@ struct LocalLight
     bool sourceShadow = false;
     bool castsShadow = false;
     bool active = false;
+    Vec3 shadowRight; // Ориентация spot-проектора из R4 на момент capture.
 };
 
 // Та же степень, которую SRGBToLinear использует в R4 при накоплении света.

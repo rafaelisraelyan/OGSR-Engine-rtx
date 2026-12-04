@@ -29,8 +29,15 @@ struct State
 inline bool PreservesForwardTargets(const State& state) noexcept
 {
     const auto& depth = state.depth;
+    const auto keepsStencil = [](const D3D11_DEPTH_STENCILOP_DESC& face)
+    {
+        return face.StencilFailOp == D3D11_STENCIL_OP_KEEP &&
+            face.StencilDepthFailOp == D3D11_STENCIL_OP_KEEP && face.StencilPassOp == D3D11_STENCIL_OP_KEEP;
+    };
     if ((depth.DepthEnable && depth.DepthWriteMask != D3D11_DEPTH_WRITE_MASK_ZERO) ||
-        (depth.StencilEnable && depth.StencilWriteMask != 0) || state.blend.IndependentBlendEnable)
+        (depth.StencilEnable && depth.StencilWriteMask != 0 &&
+            (!keepsStencil(depth.FrontFace) || !keepsStencil(depth.BackFace))) ||
+        state.blend.IndependentBlendEnable)
         return false;
     const auto& color = state.blend.RenderTarget[0];
     const auto rgbMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN |

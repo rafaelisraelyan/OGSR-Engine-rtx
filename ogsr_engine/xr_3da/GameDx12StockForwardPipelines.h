@@ -24,6 +24,12 @@ TextureCube envImage : register(t3);
 SamplerState baseSampler : register(s0);
 SamplerState lightingSampler : register(s1);
 
+struct SkinTransform
+{
+    float4 row0, row1, row2, row3;
+};
+StructuredBuffer<SkinTransform> poses : register(t4);
+
 struct Input
 {
     float3 position : POSITION;
@@ -59,6 +65,33 @@ Varyings planesVS(Input i)
     // Переход в view space сохраняет угол для жёсткой матрицы камеры.
     const float3 n = 2 * i.nh.zyx - 1;
     o.visibility = abs(dot(normalize(i.position - camera.xyz), normalize(n)));
+    return o;
+}
+
+Varyings dynamicPlanesVS(float3 position : POSITION, float3 normal : NORMAL, float2 uv : TEXCOORD0,
+    uint4 bones : BLENDINDICES, float4 weights : BLENDWEIGHT)
+{
+    // Поза Native уже включает placement объекта. UV из OGF хранится в float.
+    float3 worldPosition = 0.0;
+    float3 worldNormal = 0.0;
+    [unroll]
+    for (uint index = 0; index < 4; ++index)
+    {
+        if (weights[index] > 0.0)
+        {
+            const SkinTransform t = poses[bones[index]];
+            const float4x4 world = float4x4(t.row0, t.row1, t.row2, t.row3);
+            worldPosition += weights[index] * mul(float4(position, 1.0), world).xyz;
+            worldNormal += weights[index] * mul(normal, (float3x3)world);
+        }
+    }
+    Varyings o = (Varyings)0;
+    o.position = mul(float4(worldPosition, 1.0), vp);
+    o.uv = uv;
+    const float3 eyeDirection = worldPosition - camera.xyz;
+    // Жёсткая view-матрица сохраняет угол, используемый model_def_lplanes.
+    const float extents = dot(eyeDirection, eyeDirection) * dot(worldNormal, worldNormal);
+    o.visibility = extents > 0.0 ? abs(dot(eyeDirection, worldNormal)) * rsqrt(extents) : 0.0;
     return o;
 }
 
@@ -124,15 +157,17 @@ public:
     {
         ID3D12RootSignature* root = nullptr;
         ID3D12PipelineState* pipeline = nullptr;
+        bool needsPose = false;
     };
 
     HRESULT Resolve(ID3D12Device& device, const PipelineKey& key,
         D3D12_INPUT_LAYOUT_DESC layout, Binding& binding)
     {
+        const bool dynamic = key.family == Family::DynamicLightplanes;
         for (const auto& entry : entries_)
             if (entry.key == key)
             {
-                binding = {entry.root.Get(), entry.pso.Get()};
+                binding = {entry.root.Get(), entry.pso.Get(), dynamic};
                 return S_OK;
             }
 
@@ -140,8 +175,8 @@ public:
         if (family == 0 || family > shaders_.size())
             return E_INVALIDARG;
         auto& bytecode = shaders_[family - 1];
-        constexpr const char* vs[] = {"lightmapVS", "planesVS", "vertVS"};
-        constexpr const char* ps[] = {"lightmapPS", "planesPS", "vertPS"};
+        constexpr const char* vs[] = {"lightmapVS", "planesVS", "vertVS", "dynamicPlanesVS"};
+        constexpr const char* ps[] = {"lightmapPS", "planesPS", "vertPS", "planesPS"};
         if (!bytecode[0] || !bytecode[1])
         {
             Blob vertex, pixel;
@@ -166,10 +201,16 @@ public:
             parameters[i + 1].DescriptorTable = {1, &ranges[i]};
             parameters[i + 1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
         }
+        if (dynamic)
+        {
+            parameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+            parameters[2].Descriptor.ShaderRegister = 4;
+            parameters[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+        }
         auto lightingSampler = key.lightmap.Static();
         lightingSampler.ShaderRegister = 1;
         const D3D12_STATIC_SAMPLER_DESC samplers[]{key.base.Static(), lightingSampler};
-        const D3D12_ROOT_SIGNATURE_DESC signature{lightmap ? 5u : 2u, parameters, lightmap ? 2u : 1u,
+        const D3D12_ROOT_SIGNATURE_DESC signature{lightmap ? 5u : dynamic ? 3u : 2u, parameters, lightmap ? 2u : 1u,
             samplers, D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
         Blob encoded;
         auto hr = D3D12SerializeRootSignature(&signature, D3D_ROOT_SIGNATURE_VERSION_1,
@@ -196,7 +237,7 @@ public:
         auto& color = desc.BlendState.RenderTarget[0];
         color.BlendEnable = TRUE;
         color.SrcBlend = D3D12_BLEND_SRC_ALPHA;
-        color.DestBlend = key.family == Family::Lightplanes ? D3D12_BLEND_ONE : D3D12_BLEND_INV_SRC_ALPHA;
+        color.DestBlend = IsLightplanes(key.family) ? D3D12_BLEND_ONE : D3D12_BLEND_INV_SRC_ALPHA;
         color.BlendOp = color.BlendOpAlpha = D3D12_BLEND_OP_ADD;
         color.SrcBlendAlpha = key.srcAlpha;
         color.DestBlendAlpha = key.dstAlpha;
@@ -208,7 +249,7 @@ public:
         desc.SampleDesc.Count = 1;
         hr = device.CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(entry.pso.GetAddressOf()));
         if (FAILED(hr)) return hr;
-        binding = {entry.root.Get(), entry.pso.Get()};
+        binding = {entry.root.Get(), entry.pso.Get(), dynamic};
         entries_.push_back(std::move(entry));
         return S_OK;
     }
@@ -231,7 +272,7 @@ public:
 
 private:
     struct Entry { PipelineKey key; Root root; Pso pso; };
-    std::array<std::array<Blob, 2>, 3> shaders_;
+    std::array<std::array<Blob, 2>, static_cast<unsigned>(Family::DynamicLightplanes)> shaders_;
     std::vector<Entry> entries_;
 };
 
@@ -243,20 +284,30 @@ struct Draw
     std::array<uint32_t, 4> textures;
     uint32_t textureCount;
     uint32_t indexCount;
+    uint32_t firstIndex = 0;
+    // Начало pose palette объекта в upload текущего слота NativeFrame.
+    D3D12_GPU_VIRTUAL_ADDRESS poseBuffer = 0;
 };
 
 // Borrowed registry descriptors and geometry remain live until the recorded frame fence.
-inline void Record(ID3D12GraphicsCommandList& list, const Draw& draw, const Constants& constants,
+inline bool Record(ID3D12GraphicsCommandList& list, const Draw& draw, const Constants& constants,
     D3D12_GPU_DESCRIPTOR_HANDLE heap, uint32_t increment)
 {
+    if (!draw.binding.root || !draw.binding.pipeline || (draw.poseBuffer != 0) != draw.binding.needsPose ||
+        (draw.binding.needsPose && draw.textureCount != 1u) ||
+        !draw.textureCount || draw.textureCount > draw.textures.size() || !draw.indexCount)
+        return false;
     list.SetGraphicsRootSignature(draw.binding.root);
     list.SetPipelineState(draw.binding.pipeline);
     list.SetGraphicsRoot32BitConstants(0, sizeof(Constants) / sizeof(uint32_t), &constants, 0);
     for (uint32_t slot = 0; slot < draw.textureCount; ++slot)
         list.SetGraphicsRootDescriptorTable(slot + 1, {heap.ptr + uint64_t{draw.textures[slot]} * increment});
+    if (draw.binding.needsPose)
+        list.SetGraphicsRootShaderResourceView(2, draw.poseBuffer);
     list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     list.IASetVertexBuffers(0, 1, &draw.vb);
     list.IASetIndexBuffer(&draw.ib);
-    list.DrawIndexedInstanced(draw.indexCount, 1, 0, 0, 0);
+    list.DrawIndexedInstanced(draw.indexCount, 1, draw.firstIndex, 0, 0);
+    return true;
 }
 }

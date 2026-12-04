@@ -327,12 +327,18 @@ dxRender_Visual* CModelPool::Create(const char* name, IReader* data)
             const bool prefetch = Device.dwPrecacheFrame > 0;
 
             // 2. If not found
-            bAllowChildrenDuplicate = FALSE;
-            if (data)
-                Base = Instance_Load(low_name, data, TRUE);
-            else
-                Base = Instance_Load(low_name, TRUE);
-            bAllowChildrenDuplicate = TRUE;
+            {
+                struct RestoreChildDuplication
+                {
+                    BOOL& allowed;
+                    ~RestoreChildDuplication() { allowed = TRUE; }
+                } restore{bAllowChildrenDuplicate};
+                bAllowChildrenDuplicate = FALSE;
+                if (data)
+                    Base = Instance_Load(low_name, data, TRUE);
+                else
+                    Base = Instance_Load(low_name, TRUE);
+            }
 
             if (!prefetch)
                 MsgDbg("~ %s name=%s", __FUNCTION__, low_name);

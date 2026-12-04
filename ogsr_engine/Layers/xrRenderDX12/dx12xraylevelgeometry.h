@@ -281,6 +281,9 @@ struct PoolVisual
     // Коэффициенты hemi после однократного преобразования R4.
     float tree_hemi_scale = 0.0f;
     float tree_hemi_bias = 0.0f;
+    // Полный набор R4 MT_PROGRESSIVE. Обычный Native draw сохраняет окно 0.
+    uint32_t progressive_ibase = 0;
+    std::vector<SwiWindow> progressive_windows;
     // F4.1-E: id записи в таблице SWI уровня (для MT_TREE_PM).
     uint32_t swi_id = 0;
     bool has_swi = false;

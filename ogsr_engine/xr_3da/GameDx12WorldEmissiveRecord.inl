@@ -47,16 +47,35 @@ HRESULT GameDx12StaticScene12::RecordWorldEmissive(
     ID3D12RootSignature* boundRoot = nullptr;
     ID3D12PipelineState* boundPipeline = nullptr;
     size_t recorded = 0;
+    const bool sample = identity.frame % 120 == 0;
+    enum class Reject : size_t { Object, Parts, Mesh, Window, Texture, Pipeline, Count };
+    std::array<size_t, static_cast<size_t>(Reject::Count)> rejected{};
     for (const auto& draw : frame->compatible)
     {
+        const auto reject = [&](Reject category, const char* reason)
+        {
+            if (!sample || ++rejected[static_cast<size_t>(category)] != 1)
+                return;
+            Msg("ph_dx12_world_emissive_reject: stage=record frame=%llu reason=%s object=%u generation=%llu "
+                "child=%u lod=%u first_index=%u indices=%u texture='%s'",
+                static_cast<unsigned long long>(identity.frame), reason, draw.identity.objectId,
+                static_cast<unsigned long long>(draw.identity.objectGeneration), draw.identity.part,
+                draw.window.ordinal, draw.window.geometry.firstIndex, draw.window.geometry.indexCount, draw.texture.c_str());
+        };
         const auto& candidate = objects.find(draw.identity.objectId)->second;
         if (candidate.duplicate || !candidate.object || candidate.object->generation != draw.identity.objectGeneration ||
             std::memcmp(&candidate.object->world, draw.placement.data(), sizeof(candidate.object->world)) != 0)
+        {
+            reject(Reject::Object, "object_generation_or_placement");
             continue;
+        }
         const auto& object = *candidate.object;
         const auto parts = geometry.Parts(object);
         if (!parts)
+        {
+            reject(Reject::Parts, "pose_or_mesh_range");
             continue;
+        }
         const AuxMesh* mesh = nullptr;
         for (const uint32_t handle : *parts)
         {
@@ -74,16 +93,25 @@ HRESULT GameDx12StaticScene12::RecordWorldEmissive(
         if (!mesh || (lamp ? mesh->surface != SurfaceMode::WorldEmissiveOnly :
             mesh->surface != SurfaceMode::HudSelflightOnly) ||
             !mesh->vb.StrideInBytes || !mesh->descriptor || mesh->descriptor > m_textures.size())
+        {
+            reject(Reject::Mesh, "child_mesh_material_or_descriptor");
             continue;
+        }
         const gameorder12::NativeDynamicSurface native{
             draw.identity, mesh->indexWindows, mesh->ib.SizeInBytes / uint32_t(sizeof(uint16_t)),
             mesh->vb.SizeInBytes / mesh->vb.StrideInBytes};
         if (!native.Matches(draw.window))
+        {
+            reject(Reject::Window, "native_index_window");
             continue;
+        }
         const auto& texture = m_textures[mesh->descriptor - 1];
         if (!texture.image || texture.sceneKey != draw.texture || texture.hudRawFormat == DXGI_FORMAT_UNKNOWN ||
             texture.hudRawDescriptor < HudSelflightRawFirst() || texture.hudRawDescriptor >= m_screenDescriptorFirst)
+        {
+            reject(Reject::Texture, "raw_texture_residency_or_binding");
             continue;
+        }
 
         const auto pipeline = m_hudSelflight.Find(*recording.device, draw.key);
         if (!pipeline.root || !pipeline.pipeline)
@@ -91,6 +119,7 @@ HRESULT GameDx12StaticScene12::RecordWorldEmissive(
             const auto deviceStatus = recording.device->GetDeviceRemovedReason();
             if (FAILED(deviceStatus))
                 return deviceStatus;
+            reject(Reject::Pipeline, "pipeline_pending_or_unavailable");
             continue;
         }
         if (pipeline.root != boundRoot)
@@ -128,8 +157,10 @@ HRESULT GameDx12StaticScene12::RecordWorldEmissive(
 
     if (boundRoot)
         bindColor(nullptr);
-    if (identity.frame % 120 == 0)
-        Msg("ph_dx12_world_emissive: frame=%llu selected=%zu compatible=%zu recorded=%zu",
-            static_cast<unsigned long long>(identity.frame), frame->selected, frame->compatible.size(), recorded);
+    if (sample)
+        Msg("ph_dx12_world_emissive: frame=%llu selected=%zu compatible=%zu recorded=%zu "
+            "object=%zu parts=%zu mesh=%zu window=%zu texture=%zu pipeline=%zu",
+            static_cast<unsigned long long>(identity.frame), frame->selected, frame->compatible.size(), recorded,
+            rejected[0], rejected[1], rejected[2], rejected[3], rejected[4], rejected[5]);
     return recorded ? S_OK : S_FALSE;
 }

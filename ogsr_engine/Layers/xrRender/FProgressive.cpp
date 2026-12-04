@@ -62,6 +62,17 @@ void FProgressive::Load(const char* N, IReader* data, u32 dwFlags)
     }
 }
 
+const FSlideWindow* FProgressive::SelectWindow(float lod, u32& ordinal) const noexcept
+{
+    if (!nSWI.count || !nSWI.sw || !std::isfinite(lod))
+        return nullptr;
+    const int lodId = iFloor((1.f - clampr(lod, 0.f, 1.f)) * float(nSWI.count - 1) + 0.5f);
+    if (lodId < 0 || lodId >= int(nSWI.count))
+        return nullptr;
+    ordinal = static_cast<u32>(lodId);
+    return &nSWI.sw[ordinal];
+}
+
 void FProgressive::Render(CBackend& cmd_list, float lod, bool use_fast_geo)
 {
     if (m_fast && use_fast_geo)
@@ -76,10 +87,12 @@ void FProgressive::Render(CBackend& cmd_list, float lod, bool use_fast_geo)
     }
     else
     {
-        const int lod_id = iFloor((1.f - clampr(lod, 0.f, 1.f)) * float(nSWI.count - 1) + 0.5f);
-
-        VERIFY(lod_id >= 0 && lod_id < int(nSWI.count));
-        const FSlideWindow& SW = nSWI.sw[lod_id];
+        u32 ordinal = 0;
+        const auto* window = SelectWindow(lod, ordinal);
+        VERIFY(window);
+        if (!window)
+            return;
+        const FSlideWindow& SW = *window;
 
         cmd_list.set_Geometry(rm_geom);
         cmd_list.Render(D3DPT_TRIANGLELIST, vBase, 0, SW.num_verts, iBase + SW.offset, SW.num_tris);

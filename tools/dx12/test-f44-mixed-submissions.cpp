@@ -122,5 +122,20 @@ int main()
     if (Build(selected, nativeWithExtraDynamic, particles, result, nullptr, r4Visibility) || !result.empty())
         return 17;
 
-    std::puts("PASS selected static/dynamic identity, forward phases, squared-distance/ties, exact ST and nonzero PM index windows, R4 static visibility, fail-closed mutations");
+    const char* why = nullptr;
+    RejectedSurface missing;
+    if (Build(selected, std::span(nativeCandidates).subspan(1), particles, result, &why, r4Visibility, &missing) ||
+        std::string_view(why) != "selected_to_native_identity" || missing.selected != 1 ||
+        missing.native != SIZE_MAX || missing.key != SurfaceKey{UINT32_MAX, 0, 401} || !result.empty())
+        return 18;
+    if (Build(progressiveSelected, std::span(progressiveNative).subspan(1), particles,
+            result, &why, r4Visibility, &missing) ||
+        std::string_view(why) != "selected_to_native_identity" || missing.selected != 0 ||
+        missing.key != SurfaceKey{421, 51, 2} || !result.empty())
+        return 19;
+    if (Build(selected, nativeWithExtraDynamic, particles, result, &why, r4Visibility, &missing) ||
+        std::string_view(why) != "native_to_selected_identity" || missing.native != 11 ||
+        missing.key != SurfaceKey{421, 51, 2})
+        return 20;
+    std::puts("PASS selected static/dynamic identity, forward phases, squared-distance/ties, exact ST and nonzero PM index windows, R4 static visibility, exact missing keys and atomic failure");
 }
