@@ -19,7 +19,7 @@ CParticlesObject::CParticlesObject(LPCSTR p_name, BOOL bAutoRemove, bool destroy
 
 CParticlesObject* CParticlesObject::CreateMaterialContact(LPCSTR name, const SGameMtl& material)
 {
-    const bool updateOutsideView = Device.bNativeDx12Viewport && material.Flags.test(SGameMtl::flLiquid);
+    const bool updateOutsideView = Device.bNativeDx12Viewport && material.Flags.is(SGameMtl::flLiquid | SGameMtl::flPassable);
     return xr_new<CParticlesObject>(name, TRUE, true, updateOutsideView);
 }
 
