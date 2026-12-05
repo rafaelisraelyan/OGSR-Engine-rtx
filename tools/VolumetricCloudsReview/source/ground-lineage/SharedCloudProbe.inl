@@ -1,0 +1,1270 @@
+enum GroundShadowMode : UINT
+{
+    GroundOff, GroundQuality, GroundTiming, GroundGbv, GroundCalibration,
+};
+
+struct GroundShadowRun
+{
+    UINT mode = GroundOff;
+    UINT steps = 96;
+    UINT mapWidth = 64;
+    bool fix01 = false;
+};
+
+struct SharedCloudVariant
+{
+    ComPtr<ID3D12PipelineState> view, sun, moon, stars, evaluate, endpointVisibility;
+    ComPtr<ID3D12PipelineState> groundProbe, groundMap;
+};
+
+struct SharedCloudPipelines
+{
+    SharedCloudVariant fixed, transition;
+    ComPtr<ID3D12PipelineState> compose;
+    bool audit, diskOnly;
+    ViewFrontend frontend;
+    ComPtr<ID3D12PipelineState> measuredHistory;
+    ComPtr<ID3D12PipelineState> frozenFixed, frozenTransition;
+    UINT projection = 0;
+    GroundShadowRun ground;
+};
+
+SharedCloudPipelines MakeSharedCloudPipelines(ID3D12Device* device, ID3D12RootSignature* layout, bool diskCandidate,
+    ViewFrontend frontend, UINT projection, GroundShadowRun ground = {})
+{
+    if (projection)
+    {
+        SharedCloudPipelines result{};
+        result.frontend = frontend;
+        result.projection = projection;
+        result.ground = ground;
+        const auto init = [&](SharedCloudVariant& variant, const char* shader) {
+            if (ground.mode != GroundCalibration)
+                variant.view = Pipeline(device,layout,shader,"RenderSharedCloud",true,
+                    ground.mode ? "-v07" : "-perspective");
+            if (ground.mode)
+            {
+                if (ground.mode != GroundTiming)
+                    variant.groundProbe = Pipeline(device,layout,shader,"ProbeGroundShadow",true,"-v07");
+                variant.groundMap = Pipeline(device,layout,shader,"BuildGroundShadow",true,"-v07");
+            }
+        };
+        init(result.fixed,"SharedAtmosphereCloud.hlsl");
+        if (ground.mode != GroundGbv)
+            init(result.transition,"SharedAtmosphereCloudTransition.hlsl");
+        return result;
+    }
+    const bool reference = !diskCandidate;
+    const bool audit = GetEnvironmentVariableW(L"OGSR_DISK_AUDIT",nullptr,0) > 0;
+    wchar_t gbv[16]{};
+    const DWORD modeLength = GetEnvironmentVariableW(L"OGSR_DISK_GBV",gbv,std::size(gbv));
+    const bool diskOnly = modeLength < std::size(gbv) && std::wstring_view(gbv,modeLength) == L"disk";
+    if (diskOnly && reference)
+        Fail("Targeted disk GBV requires sample evaluation");
+    const char* sun = reference ? (audit ? "AuditDrawSolarDisk" : "DrawSolarDisk") :
+        (audit ? "AuditGatherSolarDisk" : "GatherSolarDisk");
+    const char* moon = reference ? (audit ? "AuditDrawLunarDisk" : "DrawLunarDisk") :
+        (audit ? "AuditGatherLunarDisk" : "GatherLunarDisk");
+    const auto variant = [&](const char* shader) {
+        return SharedCloudVariant{diskOnly ? nullptr : Pipeline(device, layout, shader, "RenderSharedCloud", true,
+            frontend.enabled ? "-view-frontend" : ""),
+            Pipeline(device, layout, shader, sun, true), Pipeline(device, layout, shader, moon, true),
+            diskOnly ? nullptr : Pipeline(device, layout, shader, "DrawStars", true),
+            reference ? nullptr : Pipeline(device, layout, shader,
+                audit ? "AuditEvaluateDiskSamples" : "EvaluateDiskSamples", true),
+            audit && !diskOnly ? Pipeline(device, layout, shader, "SampleEndpointVisibility", true) : nullptr};
+    };
+    return {diskOnly ? SharedCloudVariant{} : variant("SharedAtmosphereCloud.hlsl"),
+        frontend.fixtures==5 ? SharedCloudVariant{} : variant("SharedAtmosphereCloudTransition.hlsl"),
+        diskOnly ? nullptr : Pipeline(device, layout, "SharedAtmosphereCloud.hlsl", "ComposeSharedCloud", true),
+        audit, diskOnly, frontend, frontend.history ? Pipeline(device,layout,"SharedCloudMeasuredHistory.hlsl",
+            "ResolveMeasuredHistory",true,"-history") : nullptr,
+        frontend.fixtures==4 ? Pipeline(device,layout,"SharedAtmosphereCloud.hlsl","RenderSharedCloud",true) : nullptr,
+        frontend.fixtures==4 ? Pipeline(device,layout,"SharedAtmosphereCloudTransition.hlsl","RenderSharedCloud",true) : nullptr};
+}
+
+constexpr UINT DiskSamplesPerFrame = 2 * 16 * 32;
+constexpr UINT DiskSampleStride = 64; // Layout DiskSample в CelestialSky.hlsl.
+constexpr UINT64 DiskSampleBytes = UINT64(DiskSamplesPerFrame) * DiskSampleStride;
+static_assert(DiskSamplesPerFrame == 1024 && DiskSampleBytes == 65536);
+
+struct SharedCloudCase
+{
+    std::string name;
+    clouds::StaticWeatherMode weather;
+    double sunElevation, heightKm;
+    UINT timeMinute, sources;
+    bool enabled = true, mixed = false;
+    int lunarFixture = 0;
+    std::optional<clouds::WeatherTimelineVisual> timeline;
+    double aerosol = 1;
+    uint64_t epoch = 1;
+    UINT extraMs = 0;
+    bool paused = false;
+    UINT width = 0, height = 0, auditLane = UINT_MAX;
+    double sunAzimuth = 90;
+    bool replayDynamic = false;
+    double windSecondsOffset=0;
+    UINT ordinalSkip=0;
+    bool resizeProbe=false, publishFenceProbe=false;
+    char benchmarkArm=0;
+    UINT benchmarkBlock=0, benchmarkStep=0;
+    bool benchmarkMoving=false;
+    UINT groundMode=0, groundValidation=0, groundStepOverride=0;
+    double groundYaw=0, groundWindSeconds=0;
+    int groundBlock=-1, groundRepeat=-1;
+    UINT groundFixMapWidth=0;
+    std::string groundFixScene;
+};
+
+std::vector<SharedCloudCase> DynamicSharedCases(const std::filesystem::path& directory)
+{
+    using Weather = clouds::StaticWeatherMode;
+    clouds::WeatherTimelinePlan plan;
+    plan.modes = {Weather::Clear,Weather::Overcast,Weather::RainSF,Weather::Clear};
+    plan.segmentDuration = 24*480.0f;
+    constexpr UINT startMinute = 840;
+    std::vector<SharedCloudCase> cases;
+    for (UINT frame = 1; frame <= 100; ++frame)
+    {
+        const bool pause = frame == 6;
+        const UINT offset = (frame-(pause ? 2 : 1))*8;
+        SharedCloudCase scene{"weather_"+std::to_string(frame),Weather::Clear,0,.5,startMinute+offset,3};
+        scene.enabled = frame != 78;
+        scene.paused = pause;
+        scene.heightKm += frame > 67 && frame < 73 ? .03*(frame-67) : 0;
+        scene.timeline = clouds::EvaluateWeatherTimeline(plan,float(offset)*60);
+        scene.aerosol = frame < 9 ? 1.0 : frame < 13 ? 1.5 : frame < 49 ? 2.0 : frame < 57 ? 1.0 :
+            frame < 90 ? 2.5 : 1.0;
+        cases.push_back(std::move(scene));
+    }
+    const auto saved = cases.at(91);
+    const auto savePath = directory/"standalone-weather-snapshot.txt";
+    {
+        std::ofstream snapshot(savePath);
+        snapshot << 1 << ' ' << saved.timeMinute << ' ' << saved.extraMs << ' ' << std::setprecision(17)
+                 << saved.heightKm << ' ' << saved.aerosol << ' ' << saved.enabled << '\n';
+        if (!snapshot) Fail("Save standalone weather snapshot");
+    }
+    SharedCloudCase restored{"restored_92",Weather::Clear,0,.5,0,3};
+    UINT signature = 0;
+    std::ifstream snapshot(savePath);
+    if (!(snapshot >> signature >> restored.timeMinute >> restored.extraMs >> restored.heightKm >>
+          restored.aerosol >> restored.enabled) || signature != 1 || restored.timeMinute < startMinute)
+        Fail("Load standalone weather snapshot");
+    restored.timeline = clouds::EvaluateWeatherTimeline(plan,
+        float(restored.timeMinute-startMinute)*60 + float(restored.extraMs)*.001f);
+    restored.epoch = 2;
+    cases.push_back(std::move(restored));
+
+    SharedCloudCase same{"same_weather_static",Weather::Overcast,0,.5,1110,3};
+    same.epoch = 3;
+    cases.push_back(same);
+    clouds::WeatherTimelinePlan samePlan;
+    samePlan.modes = {Weather::Overcast,Weather::Overcast};
+    samePlan.segmentDuration = 32400;
+    same.name = "same_weather_mixed";
+    same.timeline = clouds::EvaluateWeatherTimeline(samePlan,float(same.timeMinute-startMinute)*60);
+    cases.push_back(std::move(same));
+
+    plan.hasInterrupt = true;
+    plan.interruptSegment = 1;
+    plan.interruptPhase = .5f;
+    plan.interruptTarget = Weather::Clear;
+    plan.interruptDuration = 12*480.0f;
+    const float interrupt = clouds::WeatherTimelineInterruptStart(plan);
+    const std::array<float,6> deltas{-1.0f,0.0f,1.0f,.25f*plan.interruptDuration,
+        .75f*plan.interruptDuration,plan.interruptDuration};
+    for (UINT index = 0; index < deltas.size(); ++index)
+    {
+        const float offset = interrupt+deltas[index];
+        SharedCloudCase scene{"interrupt_"+std::to_string(index),Weather::Clear,0,.5,
+            startMinute+UINT(offset/60),3};
+        scene.extraMs = UINT(offset*1000) % 60000u;
+        scene.timeline = clouds::EvaluateWeatherTimeline(plan,offset);
+        scene.epoch = 4;
+        cases.push_back(std::move(scene));
+    }
+    auto exactZero = cases.at(cases.size()-5);
+    exactZero.name = "interrupt_zero_reference";
+    exactZero.timeline->kind = clouds::WeatherTimelineKind::TwoState;
+    cases.push_back(std::move(exactZero));
+    auto exactOne = cases.at(cases.size()-2);
+    exactOne.name = "interrupt_one_reference";
+    exactOne.timeline.reset();
+    exactOne.weather = Weather::Clear;
+    cases.push_back(std::move(exactOne));
+    return cases;
+}
+
+clouds::CloudFrameConstants SharedTimelineConstants(const clouds::WeatherTimelineVisual& visual,
+    const clouds::Camera& camera, UINT width, UINT height, const clouds::CloudAdvectionSample& wind)
+{
+    using namespace clouds;
+    const auto preset = [](StaticWeatherMode mode) {
+        CloudParams params;
+        ApplyStaticWeatherMode(mode,params);
+        return params;
+    };
+    const auto fixed = [&](const CloudParams& params) {
+        return BuildCloudConstants(camera,params,width,height,wind,CloudDebugMode::Final);
+    };
+    const auto transition = [&](const CloudParams& a, const CloudParams& b, float t) {
+        if (t <= 0) return fixed(a);
+        if (t >= 1) return fixed(b);
+        return BuildTransitionCloudConstants(camera,LerpCloudParams(a,b,t),a,b,t,width,height,wind,CloudDebugMode::Final);
+    };
+    const auto a = preset(visual.source), b = preset(visual.target), c = preset(visual.outer);
+    switch (visual.kind)
+    {
+    case WeatherTimelineKind::Legacy:
+        if (visual.sourceMix <= 0) return fixed(a);
+        if (visual.sourceMix >= 1) return fixed(b);
+        return fixed(LerpCloudParams(a,b,visual.sourceMix));
+    case WeatherTimelineKind::LegacyInterrupted:
+    {
+        const auto blend = ResolveLegacyInterrupt(visual,a,b,c);
+        if (!blend.blendDensity) return fixed(blend.common);
+        return BuildTransitionCloudConstants(camera,blend.common,blend.current,c,visual.outerMix,
+            width,height,wind,CloudDebugMode::Final);
+    }
+    case WeatherTimelineKind::TwoState:
+        return transition(a,b,visual.sourceMix);
+    case WeatherTimelineKind::ThreeState:
+        if (visual.outerMix <= 0) return transition(a,b,visual.sourceMix);
+        if (visual.outerMix >= 1) return fixed(c);
+        return BuildThreeStateCloudConstants(camera,LerpCloudParams(LerpCloudParams(a,b,visual.sourceMix),c,visual.outerMix),
+            a,b,c,visual.sourceMix,visual.outerMix,width,height,wind,CloudDebugMode::Final);
+    default:
+        Fail("Invalid dynamic weather timeline state");
+    }
+}
+
+std::vector<SharedCloudCase> DiskGateCases(const std::filesystem::path& directory)
+{
+    using Weather = clouds::StaticWeatherMode;
+    std::vector<SharedCloudCase> scenes{
+        {"disk_day_clear", Weather::Clear, 40, .5, 1327, 3},
+        {"disk_overcast", Weather::Overcast, 70, .5, 620, 3},
+        {"disk_original_rainsf", Weather::RainSF, 31, .5, 620, 3},
+        {"disk_cloud_off", Weather::Overcast, 70, .5, 620, 3, false},
+        {"disk_half_horizon", Weather::Clear, 0, 0, 1327, 3},
+        {"disk_hidden", Weather::Clear, -1, 0, 1327, 3},
+        {"disk_dusk", Weather::Partly, -6, .5, 1327, 3},
+        {"disk_full_moon", Weather::Partly, -24, .5, 0, 2, true, false, 1},
+        {"disk_new_moon", Weather::Partly, -24, .5, 0, 2, true, false, -1},
+        {"disk_seam", Weather::Clear, 23, .5, 620, 3},
+        {"disk_pole", Weather::Clear, 90, .5, 620, 3},
+        {"disk_cloud_edge", Weather::Overcast, 0, 1.20, 620, 3},
+        {"disk_cloud_edge_upper", Weather::Overcast, 0, 1.40, 620, 3},
+    };
+    scenes[9].sunAzimuth = 180;
+    constexpr float beforeOne = 0x1.fffffep-1f;
+    constexpr std::array<float,4> weights{0,1-beforeOne,beforeOne,1};
+    constexpr std::array names{"zero","after_zero","before_one","one"};
+    for (const bool three : {false,true})
+    {
+        for (UINT i = 0; i < weights.size(); ++i)
+        {
+            const auto weight = weights[i];
+            auto& scene = scenes.emplace_back(SharedCloudCase{
+                std::string(three ? "three_" : "two_")+names[i]+"_96",Weather::Clear,0,.5,1128,3});
+            scene.timeline = clouds::WeatherTimelineVisual{
+                three ? clouds::WeatherTimelineKind::ThreeState : clouds::WeatherTimelineKind::TwoState,
+                Weather::Overcast,Weather::RainSF,Weather::Clear,three ? .5f : weight,three ? weight : 0};
+            if (!three && weight < .01f)
+                scene.auditLane = 64u*13u+16u;
+            else if (three && weight > .99f)
+                scene.auditLane = 64u*13u+20u;
+        }
+    }
+    for (auto& scene : scenes)
+    {
+        scene.width = 64;
+        scene.height = 28;
+    }
+    const auto historical = DynamicSharedCases(directory);
+    for (auto scene : historical)
+    {
+        if (scene.name != "interrupt_2")
+            continue;
+        scene.width = 128;
+        scene.height = 57;
+        scene.replayDynamic = true;
+        scenes.push_back(std::move(scene));
+    }
+    return scenes;
+}
+
+std::vector<SharedCloudCase> ViewQualificationCases(std::vector<SharedCloudCase> fixtures)
+{
+    using Weather = clouds::StaticWeatherMode;
+    std::erase_if(fixtures,[](const SharedCloudCase& scene) {
+        return !scene.name.starts_with("two_") && !scene.name.starts_with("three_") &&
+            scene.name != "disk_overcast" && scene.name != "disk_cloud_off" && scene.name != "interrupt_2";
+    });
+    SharedCloudCase day{"day_both",Weather::Partly,40,.5,1327,3};
+    day.width=64;
+    day.height=28;
+    auto zero=day;
+    zero.name="zero_sources";
+    zero.sources=0;
+    auto rain=day;
+    rain.name="thin_rainsf";
+    rain.weather=Weather::RainSF;
+    rain.timeMinute=620;
+    rain.sunElevation=31;
+    auto high=day;
+    high.name="high_cloud_after_sunset";
+    high.sources=1;
+    high.sunElevation=-.1;
+    high.heightKm=.002;
+    high.weather=Weather::Overcast;
+    fixtures.insert(fixtures.end(),{day,zero,rain,high});
+    for (const auto& shape : std::array<std::array<UINT,2>,3>{{{7,5},{1,5},{5,1}}})
+    {
+        auto synthetic=day;
+        synthetic.name="index_"+std::to_string(shape[0])+"x"+std::to_string(shape[1]);
+        synthetic.width=shape[0];
+        synthetic.height=shape[1];
+        fixtures.push_back(synthetic);
+    }
+    return fixtures;
+}
+
+std::vector<SharedCloudCase> StationaryHistoryCases(const std::vector<SharedCloudCase>& fixtures)
+{
+    std::vector<SharedCloudCase> sequence;
+    for (const std::string_view name : {"day_both","three_before_one_96","index_7x5"})
+    {
+        const auto found = std::find_if(fixtures.begin(),fixtures.end(),[&](const auto& scene){return scene.name==name;});
+        if (found==fixtures.end()) Fail("Missing stationary history fixture");
+        for (UINT i=0;i<8;++i)
+        {
+            auto scene=*found;
+            scene.name+="_h"+std::to_string(i);
+            scene.paused=i>0;
+            sequence.push_back(std::move(scene));
+        }
+    }
+    return sequence;
+}
+
+std::vector<SharedCloudCase> InvalidationHistoryCases()
+{
+    using Weather=clouds::StaticWeatherMode;
+    using Kind=clouds::WeatherTimelineKind;
+    SharedCloudCase scene{"initial",Weather::Overcast,0,.525,1131,3};
+    scene.width=64;
+    scene.height=28;
+    std::vector<SharedCloudCase> sequence;
+    const auto push=[&](const char* name) {
+        scene.name=name;
+        sequence.push_back(scene);
+    };
+    push("initial");
+    scene.paused=true;
+    push("pause");
+    scene.paused=false;
+    push("resume_still");
+    scene.heightKm=.61;
+    push("observer_move");
+    push("observer_still");
+    scene.windSecondsOffset=123.456789125;
+    push("fp64_wind");
+    ++scene.timeMinute;
+    push("time_change");
+    scene.sources=1;
+    push("lighting_change");
+    scene.timeline=clouds::WeatherTimelineVisual{Kind::TwoState,Weather::Overcast,Weather::RainSF,Weather::Clear,.25f,0};
+    push("weather_two");
+    scene.timeline=clouds::WeatherTimelineVisual{Kind::ThreeState,Weather::Overcast,Weather::RainSF,Weather::Clear,.25f,.375f};
+    push("weather_three");
+    push("weather_still");
+    ++scene.epoch;
+    push("seek_epoch");
+    scene.ordinalSkip=1;
+    push("ordinal_gap");
+    scene.ordinalSkip=0;
+    scene.width=65;
+    scene.height=29;
+    scene.resizeProbe=true;
+    push("resize");
+    scene.resizeProbe=false;
+    push("resize_still");
+
+    scene.heightKm=.525;
+    scene.width=64;
+    scene.height=28;
+    scene.windSecondsOffset=0;
+    scene.timeMinute=1131;
+    scene.sources=3;
+    scene.timeline.reset();
+    // Изолируем воспроизводимость публикации от темпа CPU. Publisher сам проверяет ready fence.
+    scene.publishFenceProbe=true;
+    push("lut_baseline");
+    scene.aerosol=2;
+    for (UINT i=0;i<32;++i)
+    {
+        scene.name="lut_wait_"+std::to_string(i);
+        sequence.push_back(scene);
+    }
+    return sequence;
+}
+
+std::vector<SharedCloudCase> HistoryBenchmarkCases()
+{
+    using Weather=clouds::StaticWeatherMode;
+    std::vector<SharedCloudCase> sequence;
+    for (bool moving : {false,true}) for (UINT block=0;block<6;++block)
+    {
+        const std::string_view order=block%2==0 ? "ABC" : "CBA";
+        for (char arm : order) for (UINT i=0;i<32;++i)
+        {
+            SharedCloudCase scene{"",Weather::Partly,40,moving ? .45+.005*i : .5,1327,3};
+            scene.width=128;
+            scene.height=56;
+            scene.benchmarkArm=arm;
+            scene.benchmarkBlock=block;
+            scene.benchmarkStep=i;
+            scene.benchmarkMoving=moving;
+            scene.name=std::string(moving ? "moving_" : "steady_")+arm+"_"+std::to_string(block)+"_"+std::to_string(i);
+            sequence.push_back(std::move(scene));
+        }
+    }
+    return sequence;
+}
+
+std::vector<SharedCloudCase> HistoryValidationCases()
+{
+    using Weather=clouds::StaticWeatherMode;
+    std::vector<SharedCloudCase> sequence;
+    for (UINT i=0;i<5;i++)
+    {
+        SharedCloudCase scene{"gbv_history_"+std::to_string(i),Weather::Partly,40,.5,1327,3};
+        scene.width=7;
+        scene.height=5;
+        sequence.push_back(std::move(scene));
+    }
+    return sequence;
+}
+
+constexpr UINT64 HistoryPixelBytes=160;
+
+#include "GroundShadowProbe.h"
+
+void ProbeSharedCloud(Renderer& renderer, ID3D12RootSignature* layout, const SharedCloudPipelines& pipelines,
+    const TransportFixture& fixture, Grid grid, ID3D12Resource* tau, ID3D12Resource* multiple,
+    const std::filesystem::path& directory, bool dynamic)
+{
+    using Weather = clouds::StaticWeatherMode;
+    const bool gate = GetEnvironmentVariableW(L"OGSR_DISK_GATE",nullptr,0) > 0;
+    const bool gbv = renderer.GpuValidationEnabled();
+    const GroundShadowRun ground = pipelines.ground;
+    const bool groundTiming=ground.mode==GroundTiming, groundCalibration=ground.mode==GroundCalibration;
+    const bool benchmark=pipelines.frontend.fixtures==4;
+    const bool timingsOnly = benchmark || groundTiming || (!ground.mode &&
+        GetEnvironmentVariableW(L"OGSR_DISK_TIMES_ONLY",nullptr,0) > 0);
+    const bool timestampsOnly = benchmark || groundTiming;
+    auto scenes = ground.mode ? GroundShadowCases(ground) : benchmark ? HistoryBenchmarkCases() :
+        pipelines.frontend.fixtures==5 ? HistoryValidationCases() :
+        pipelines.frontend.fixtures==3 ? InvalidationHistoryCases() :
+        dynamic ? DynamicSharedCases(directory) :
+        gate ? DiskGateCases(directory) : std::vector<SharedCloudCase>{
+        {"day_no_clouds", Weather::Partly, 40, .5, 1327, 3, false},
+        {"day_clouds", Weather::Partly, 40, .5, 1327, 3},
+        {"day_sun_only", Weather::Partly, 40, .5, 1327, 1},
+        {"day_moon_only", Weather::Partly, 40, .5, 1327, 2},
+        {"low_sun", Weather::Partly, 6, .5, 330, 3},
+        {"sunset", Weather::Partly, -.1, .002, 1327, 3},
+        {"after_sunset", Weather::Partly, -1, .002, 1327, 1},
+        {"rain_sf", Weather::RainSF, 31, .5, 620, 3},
+        {"overcast", Weather::Overcast, 31, .5, 620, 3},
+        {"transition", Weather::Overcast, 31, .5, 620, 3, true, true},
+        {"twilight", Weather::Partly, -12, .5, 1380, 3},
+        {"moon_full", Weather::Partly, -24, .5, 0, 2, true, false, 1},
+        {"moon_full_no_clouds", Weather::Partly, -24, .5, 0, 2, false, false, 1},
+        {"moon_new", Weather::Partly, -24, .5, 0, 2, true, false, -1},
+        {"zero_sources", Weather::Partly, 40, .5, 1327, 0},
+    };
+    if (!ground.mode && (pipelines.frontend.fixtures==1 || pipelines.frontend.fixtures==2))
+        scenes=ViewQualificationCases(std::move(scenes));
+    if (pipelines.frontend.fixtures==2)
+        scenes=StationaryHistoryCases(scenes);
+    if (!ground.mode && gate && !dynamic && !gbv)
+    {
+        wchar_t fixture[80]{};
+        const DWORD length = GetEnvironmentVariableW(L"OGSR_DISK_FIXTURE",fixture,std::size(fixture));
+        if (length >= std::size(fixture))
+            Fail("OGSR_DISK_FIXTURE value is too long");
+        if (length)
+        {
+            const std::wstring_view selected(fixture,length);
+            std::erase_if(scenes,[&](const auto& scene) {
+                return std::wstring(scene.name.begin(),scene.name.end()) != selected;
+            });
+        }
+        else if (GetEnvironmentVariableW(L"OGSR_DISK_FOCUS",nullptr,0) > 0)
+        {
+            constexpr std::array<std::string_view,10> focus{"disk_half_horizon","disk_hidden",
+                "two_zero_96","two_after_zero_96","three_zero_96","three_after_zero_96",
+                "three_before_one_96","interrupt_2","disk_cloud_off","disk_pole"};
+            std::erase_if(scenes,[&](const auto& scene) {
+                return std::find(focus.begin(),focus.end(),scene.name) == focus.end();
+            });
+        }
+        if (scenes.empty())
+            Fail("OGSR_DISK_FIXTURE does not name a disk gate fixture");
+    }
+    if (!ground.mode && gbv && pipelines.frontend.fixtures!=5)
+    {
+        if (!gate) Fail("Disk GBV requires OGSR_DISK_GATE");
+        std::erase_if(scenes,[](const auto& scene) { return scene.name != "three_before_one_96"; });
+    }
+    const bool vacuum = std::string_view(fixture.name) == "vacuum";
+    constexpr UINT cloudSteps = 96, airSteps = 96;
+    const UINT mainTicks = dynamic ? 14 : 10;
+    const bool gather = pipelines.transition.evaluate != nullptr || pipelines.fixed.evaluate != nullptr;
+    const bool sampleReadback = gather && pipelines.audit;
+    const UINT historyTicks = mainTicks + (gather ? 2 : 0);
+    const bool historyAvailable = pipelines.measuredHistory != nullptr;
+    const bool queued = dynamic || (historyAvailable && !benchmark);
+    const UINT wholeFrameTicks = historyTicks + (historyAvailable ? 2 : 0);
+    const UINT groundTick = wholeFrameTicks;
+    const UINT ticksCount = wholeFrameTicks + (benchmark ? 2 : 0) + (ground.mode ? 6 : 0);
+    auto* device = renderer.Device();
+    NoiseVolume noise;
+    WeatherMap weather;
+    const NoiseParams noiseSettings;
+    noise.Initialize(renderer, noiseSettings);
+    noise.Generate(noiseSettings);
+    weather.Initialize(renderer, 7331);
+    const auto upload = [&](const void* data, size_t size, size_t allocation) {
+        auto resource = Buffer(device, allocation, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
+        void* map = nullptr;
+        const D3D12_RANGE noRead{0,0};
+        ThrowIfFailed(resource->Map(0, &noRead, &map), "Map cloud transport input");
+        std::memcpy(map, data, size);
+        resource->Unmap(0, nullptr);
+        return resource;
+    };
+    D3D12_DESCRIPTOR_HEAP_DESC heap{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, dynamic ? 7u : 4u,
+                                    D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0};
+    const auto stride = device->GetDescriptorHandleIncrementSize(heap.Type);
+    const auto makeDescriptors = [&](ID3D12Resource* frameTau, ID3D12Resource* framePsi) {
+        ComPtr<ID3D12DescriptorHeap> descriptors;
+        ThrowIfFailed(device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&descriptors)), "Create cloud transport descriptors");
+        const auto cpu = descriptors->GetCPUDescriptorHandleForHeapStart().ptr;
+        device->CreateShaderResourceView(frameTau, nullptr, {cpu});
+        device->CreateShaderResourceView(framePsi, nullptr, {cpu+stride});
+        device->CreateShaderResourceView(noise.ShaderResource(), nullptr, {cpu+2*stride});
+        device->CreateShaderResourceView(weather.ShaderResource(), nullptr, {cpu+3*stride});
+        return descriptors;
+    };
+    const auto fixedDescriptors = makeDescriptors(tau,multiple);
+    UINT64 frequency = 0;
+    ThrowIfFailed(renderer.Queue()->GetTimestampFrequency(&frequency), "Cloud transport timestamps");
+    if (frequency == 0)
+        Fail("Cloud transport timestamp frequency is zero");
+    std::ofstream csv(directory / (std::string(fixture.name)+".shared.csv"));
+    csv << "name,width,height,enabled,transition,source_mask,time_ms,session,epoch,frame,medium_generation,"
+           "sun_elevation,observer_height,moon_fraction,solar_shadow_cap_m,shadow_steps,cloud_steps,air_steps,"
+           "default_resource_bytes,view_start,view_end,solar_start,solar_end,lunar_start,lunar_end,star_start,star_end,"
+           "compose_start,compose_end,frequency,prepare_ms,readback_wall_ms" << std::setprecision(10);
+    std::ofstream groundCsv;
+    if (ground.mode)
+    {
+        groundCsv.open(directory/(std::string(fixture.name)+".ground.csv"));
+        if (!groundCsv) Fail("Open ground shadow evidence CSV");
+        groundCsv << "name,width,height,map_width,map_height,min_x,min_z,extent_m,receiver_y,shadow_mode,"
+            "ground_steps,ref_steps,cap_m,validation_kind,wind_x_m,wind_z_m,yaw_deg,pitch_deg,time_ms,"
+            "sun_elevation_deg,sun_azimuth_deg,transition_mode,cloud_enabled,block,repeat,warmup,frequency,"
+            "whole_start,probe_start,probe_end,map_start,map_end,view_start,view_end,whole_end,submitted_fence\n"
+            << std::setprecision(17);
+    }
+    std::ofstream groundFixParityCsv;
+    GroundFixParity groundFixParity;
+    if (ground.fix01 && !groundTiming)
+    {
+        groundFixParityCsv.open(directory/(std::string(fixture.name)+".fix-parity.csv"));
+        if (!groundFixParityCsv) Fail("Open FIX-01 ground shadow parity CSV");
+        groundFixParityCsv << "name,view_exact_mismatches,diagnostic_exact_mismatches,sky_exact_mismatches,"
+            "baseline_neutral_mismatches,cloud_off_mismatches,solar_only_max_relative,solar_scale_max_relative\n"
+            << std::setprecision(17);
+    }
+    std::ofstream generations;
+    std::unique_ptr<DynamicAtmosphereLut> publisher;
+    ComPtr<ID3D12PipelineState> apPso;
+    if (dynamic)
+    {
+        generations.open(directory/"lut-generations.csv");
+        generations << "frame,requested_mie,published_mie,published_id,pending_id,work,rejected_id,published_now,cache_hit,"
+                       "ready_fence,consumer_fence,published_request_frame,retired_count\n" << std::setprecision(12);
+        publisher = std::make_unique<DynamicAtmosphereLut>(renderer,layout,fixture,grid,tau,multiple);
+        apPso = Pipeline(device,layout,"AtmosphereTransportAP.hlsl","TwilightAp",true);
+        csv << ",update_start,update_end,ap_start,ap_end,weather_kind,source_weather,target_weather,outer_weather,source_mix,outer_mix,"
+               "wind_x_m,wind_z_m,paused,resized,actual_mie";
+    }
+    csv << ",evaluate_start,evaluate_end,disk_allocation_bytes,record_ms,submit_ms\n";
+    std::ofstream viewCsv;
+    if (pipelines.frontend.fixtures || pipelines.frontend.enabled)
+    {
+        viewCsv.open(directory/"view-dispatch.csv");
+        viewCsv << "name,width,height,phase_code,trace_samples,view_groups,audit_measured\n";
+    }
+    std::ofstream historyCsv;
+    if (historyAvailable)
+    {
+        historyCsv.open(directory/"history.csv");
+        historyCsv << "name,ordinal,generation,reset,phase_code,samples,dense,history_start,history_end,frequency,"
+                      "bytes,allocated_bytes,history_address,last_use,previous_complete,frame_slot,inflight_before,"
+                      "consumer_fence,read_role,write_role,invalid\n";
+    }
+    std::ofstream benchmarkCsv;
+    if (benchmark)
+    {
+        benchmarkCsv.open(directory/"benchmark.csv");
+        benchmarkCsv << "name,arm,block,step,moving,samples,phase,history_start,history_end,gpu_start,gpu_end,readback_bytes,"
+                        "cpu_fence_wait_ms,poison_upload,history_allocation\n";
+    }
+    using Readback = std::pair<uint64_t,std::function<void()>>;
+    std::deque<Readback> outstanding;
+    struct FrameLifetime
+    {
+        Renderer& renderer;
+        bool needsDrain;
+        ~FrameLifetime()
+        {
+            if (needsDrain && !renderer.TryWaitForGpu())
+                TerminalFailClosed("Shared cloud frame sequence ownership");
+        }
+    } lifetime{renderer,queued};
+    ComPtr<ID3D12Resource> history;
+    std::vector<char> historyKey;
+    uint64_t historyLastUse=0, lastHistoryOrdinal=0;
+    UINT generation=0, nextPhase=pipelines.frontend.startPhase;
+    UINT64 historyBytes=0;
+    constexpr uint64_t base = uint64_t((std::chrono::sys_days(std::chrono::year{2012}/8/3)-celestial::Epoch).count())*
+                                envsun::DayMilliseconds;
+    uint64_t frame = 0;
+    uint64_t lastEpoch = 0;
+    for (const auto& scene : scenes)
+    {
+        const bool useHistory=historyAvailable && (!benchmark || scene.benchmarkArm=='C');
+        if (vacuum && std::string_view(scene.name) != "zero_sources" && std::string_view(scene.name) != "moon_full")
+            continue;
+        using Clock = std::chrono::steady_clock;
+        const auto start = Clock::now();
+        const uint64_t ms = base+uint64_t(scene.timeMinute)*60000+scene.extraMs;
+        frame+=1+scene.ordinalSkip;
+        const bool resized = scene.resizeProbe || (dynamic && !pipelines.frontend.fixtures && frame == 88);
+        if (resized) renderer.Resize(384,216);
+        if (scene.publishFenceProbe && !renderer.TryWaitForGpu())
+            TerminalFailClosed("Publication fixture previous fence");
+        auto gpuFrame = queued ? renderer.BeginFrame() : Renderer::Frame{};
+        if (queued && !gpuFrame.valid) Fail("Queued cloud frame unavailable");
+        const UINT slot=gpuFrame.backBufferIndex;
+        const auto inflight=renderer.InflightSubmissionCount();
+        if (publisher) publisher->Request(scene.aerosol,frame);
+        const Model& medium = publisher ? publisher->Active().medium : fixture.medium;
+        auto* frameTau = publisher ? publisher->Active().tau.Get() : tau;
+        auto* framePsi = publisher ? publisher->Active().psi.Get() : multiple;
+        const uint64_t mediumGeneration = publisher ? publisher->Active().id : vacuum ? 2 : 1;
+        const double physicalMie = publisher ? publisher->Active().aerosol : 1;
+        const auto descriptors = publisher ? makeDescriptors(frameTau,framePsi) : fixedDescriptors;
+        const auto gpu = descriptors->GetGPUDescriptorHandleForHeapStart().ptr;
+        const UINT width = scene.width ? scene.width : dynamic && frame >= 88 ? 128 : 160;
+        const UINT height = scene.height ? scene.height : width*9/20;
+        static_assert(sizeof(Diagnostic) == 64);
+        const auto regions = MakeSharedCloudAuditLayout(width,height,airSteps,cloudSteps,dynamic ? 2 : 0,ticksCount);
+        const UINT count = regions.pixels;
+        const UINT mapWidth = ground.fix01 ? scene.groundFixMapWidth :
+            !ground.mode ? 0u : ground.mode==GroundGbv ? 16u : ground.mapWidth;
+        const UINT64 mapRecords = UINT64(mapWidth)*mapWidth;
+        const UINT64 planeBytes = UINT64(count)*sizeof(Diagnostic);
+        if (ground.mode && (!mapWidth || mapRecords>count || GroundProbeCount>count ||
+            5*planeBytes>regions.imageBytes || queued || benchmark))
+            Fail("Ground shadow output planes and serialized frame ownership");
+        if (ground.fix01 && (width!=256 || height!=144 || (mapWidth!=96 && mapWidth!=192)))
+            Fail("FIX-01 resolution exceeds scoped snapshot layout");
+        const UINT mapCount = static_cast<UINT>(mapRecords);
+        const UINT groundSteps=scene.groundStepOverride ? scene.groundStepOverride : ground.steps;
+        const UINT refSteps=(ground.mode==GroundQuality || groundCalibration) && scene.groundMode==2 ?
+            GroundReferenceSteps : 0;
+        const UINT auditLane = benchmark || pipelines.projection ? UINT_MAX :
+            scene.auditLane < count ? scene.auditLane : width*(height*42/72)+width/2;
+        const UINT64 imageBytes = regions.imageBytes;
+        const UINT64 auditBytes = regions.auditBytes;
+        const UINT64 apBytes = dynamic ? 2*sizeof(Diagnostic) : 0;
+        const UINT64 metadataSize = useHistory ? UINT64(count)*sizeof(Diagnostic) : 0;
+        const UINT64 size = regions.frameBytes+metadataSize;
+        const auto discontinuity = !dynamic || frame == 1 ? celestial::Discontinuity::FirstSample :
+            lastEpoch != scene.epoch ? celestial::Discontinuity::Seek : celestial::Discontinuity::None;
+        const celestial::TimeSample time{ms,ms,frame,queued || benchmark ? 1u : frame,scene.epoch,1,scene.paused,discontinuity};
+        lastEpoch = scene.epoch;
+        const auto sun = dynamic || scene.replayDynamic ? celestial::CaptureSun01(time) :
+            celestial::Capture(time,celestial::SolarSource::DirectionFixture,Direction(scene.sunElevation,scene.sunAzimuth));
+        if (!sun) Fail("Cloud lighting sun fixture");
+        const auto realMoon = celestial::CaptureMoon(*sun);
+        if (!realMoon) Fail("Cloud lighting moon fixture");
+        const Vec3 moonPosition = Direction(35,200)*380000.0;
+        const auto moon = scene.lunarFixture == 0 ? *realMoon : celestial::MoonGeometry(moonPosition,
+            moonPosition*(scene.lunarFixture > 0 ? -100.0 : 100.0));
+        const celestial::UnifiedState state{*sun, moon, celestial::SiderealAngle(time.sampledMs)};
+        const auto stars = BinStars(state, medium, scene.heightKm, width, height, false);
+        if (stars.samples.empty()) Fail("Cloud lighting star fixture has no samples");
+        const auto ranges = upload(stars.ranges.data(), stars.ranges.size()*sizeof(StarRange),
+            stars.ranges.size()*sizeof(StarRange));
+        const auto samples = upload(stars.samples.data(), stars.samples.size()*sizeof(Float4),
+            stars.samples.size()*sizeof(Float4));
+
+        clouds::Camera camera;
+        camera.position = {0,float(scene.heightKm*1000.0),0};
+        clouds::CloudParams a{}, b{};
+        clouds::ApplyStaticWeatherMode(scene.weather, a);
+        clouds::ApplyStaticWeatherMode(Weather::RainSF, b);
+        // RainSF снимается в момент входа в сцену. Абсолютное время Солнца
+        // остаётся прежним, а время ветра идёт от начала этой же сессии.
+        const uint64_t sessionStart = scene.weather == Weather::RainSF || scene.mixed ? ms : base;
+        auto wind = clouds::FixedCloudAdvection(double(time.sampledMs-sessionStart)/1000.0+
+            scene.groundWindSeconds, {6.0,3.0});
+        if (dynamic || scene.replayDynamic)
+        {
+            constexpr uint64_t timelineOrigin = base + 840ull*60000;
+            const double elapsed = double(time.sampledMs-timelineOrigin)/1000.0+scene.windSecondsOffset;
+            clouds::CloudAdvection advection;
+            advection.Advance(1,std::min(elapsed,7200.0),{.24,.12},false);
+            advection.Advance(2,std::max(elapsed-7200.0,0.0),{-.08,.25},false);
+            wind = advection.Snapshot();
+        }
+        const auto cloud = scene.timeline ? SharedTimelineConstants(*scene.timeline,camera,width,height,wind) :
+            scene.mixed ? clouds::BuildTransitionCloudConstants(camera,clouds::LerpCloudParams(a,b,.5f),
+            a,b,.5f,width,height,wind,clouds::CloudDebugMode::Final) :
+            clouds::BuildCloudConstants(camera,a,width,height,wind,clouds::CloudDebugMode::Final);
+        const bool mixed = cloud.transitionParams.x > 1.5f;
+        const auto cb = upload(&cloud, sizeof(cloud), (sizeof(cloud)+255)&~size_t(255));
+        Input light = PackMedium(medium);
+        light.planet.z = float(scene.heightKm);
+        light.sun = Pack(state.sun.toSun, medium.g);
+        light.irradiance = Pack(scene.sources & 1 ? medium.irradiance : Vec3{});
+        auto lunar = light;
+        lunar.sun = Pack(state.moon.toMoon, medium.g);
+        lunar.irradiance = Pack(scene.sources & 2 ? celestial::LunarIrradiance(medium.irradiance, state.moon) : Vec3{});
+        auto moonDisk = light;
+        moonDisk.irradiance = Pack(scene.sources & 2 ? medium.irradiance : Vec3{});
+        const std::array<Input,3> inputs{light,lunar,moonDisk};
+        const auto input = upload(inputs.data(),sizeof(inputs),sizeof(inputs));
+        PerspectiveProjection projection{};
+        ComPtr<ID3D12Resource> projectionCb;
+        if (pipelines.projection)
+        {
+            projection = ground.mode ? GroundShadowProjection(width,height,scene.groundYaw) :
+                FixedPerspective(width,height,pipelines.projection);
+            projectionCb = upload(&projection,sizeof(projection),256);
+        }
+        ComPtr<ID3D12Resource> apInput;
+        if (dynamic)
+        {
+            std::array<Input,2> rays{light,lunar};
+            for (auto& ray : rays)
+            {
+                ray.view = Pack(Direction(17,25),medium.homogeneous);
+                ray.planet.w = .75f;
+            }
+            apInput = upload(rays.data(),sizeof(rays),sizeof(rays));
+        }
+        std::array<Float4,3> celestialOptions{{
+            {float(std::sin(celestial::SolarAngularRadius)),
+                float(celestial::DiskProjectedSolidAngle(celestial::SolarAngularRadius)), 1, scene.sources ? 1.0f : 0.0f},
+            Pack(state.moon.toMoon, std::sin(state.moon.angularRadius)),
+            Pack(state.moon.moonToSun, scene.sources & 2 ? celestial::LunarDiffuseAlbedo : 0),
+        }};
+        if (ground.mode)
+            celestialOptions={GroundSquare,
+                Float4{float(mapWidth),float(mapWidth),float(scene.groundMode),float(groundSteps)},
+                Float4{GroundSunCapM,float(refSteps),float(scene.groundValidation),1}};
+        UINT phaseCode=pipelines.frontend.phase;
+        bool historyReset=false;
+        ComPtr<ID3D12Resource> historyPoison;
+        uint64_t previousUse=0;
+        if (useHistory)
+        {
+            if (frame > (1u<<24) || generation >= (1u<<24))
+                Fail("History evidence ordinal/generation exceeds exact FP32 integer range");
+            std::vector<char> key;
+            const auto append=[&](const auto& field) {
+                const auto* bytes=reinterpret_cast<const char*>(&field);
+                key.insert(key.end(),bytes,bytes+sizeof(field));
+            };
+            append(width); append(height); append(time.sampledMs); append(time.session); append(time.timeEpoch);
+            append(mediumGeneration); append(scene.sources); append(scene.enabled); append(mixed);
+            append(wind.displacement.x); append(wind.displacement.z);
+            append(inputs); append(cloud); append(celestialOptions);
+            historyReset=historyKey!=key || (lastHistoryOrdinal && frame!=lastHistoryOrdinal+1) ||
+                (benchmark && scene.benchmarkStep==0);
+            if (historyReset)
+            {
+                historyKey=std::move(key);
+                ++generation;
+                nextPhase=pipelines.frontend.startPhase;
+            }
+            else
+            {
+                phaseCode=1+nextPhase;
+                nextPhase=(nextPhase+1)&3;
+            }
+            const UINT64 bytes=UINT64(count)*HistoryPixelBytes;
+            if (bytes!=historyBytes)
+            {
+                history=Buffer(device,bytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_COMMON,
+                    D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+                const std::vector<UINT> pattern(bytes/sizeof(UINT),0x7fc01234u);
+                historyPoison=upload(pattern.data(),bytes,bytes);
+                historyBytes=bytes;
+                historyLastUse=0;
+            }
+            previousUse=historyLastUse;
+        }
+        const auto frameHistory=useHistory ? history : ComPtr<ID3D12Resource>{};
+        const auto historyAddress=frameHistory ? frameHistory->GetGPUVirtualAddress() : 0;
+        const bool previousComplete=!previousUse || renderer.IsFenceComplete(previousUse);
+        UINT64 historyAllocation=0;
+        if (frameHistory)
+        {
+            const auto desc=frameHistory->GetDesc();
+            historyAllocation=device->GetResourceAllocationInfo(0,1,&desc).SizeInBytes;
+        }
+        const bool sparse=phaseCode!=0, diagnosticSparse=sparse && !useHistory;
+        const UINT phase=sparse ? phaseCode-1 : 0;
+        const UINT phaseX=phase&1, phaseY=phase>>1;
+        const UINT traceSamples=sparse ? ((width+1-phaseX)/2)*((height+1-phaseY)/2) : count;
+        const bool auditMeasured=auditLane<count && (!sparse ||
+            (((auditLane%width)&1)==phaseX && (((auditLane/width)&1)==phaseY)));
+        const UINT historyGeneration=generation;
+        const auto output = Buffer(device, size, D3D12_HEAP_TYPE_DEFAULT,
+            D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        ComPtr<ID3D12Resource> poison;
+        if (diagnosticSparse)
+        {
+            const std::vector<UINT> pattern(size/sizeof(UINT),0x7fc01234u);
+            poison=upload(pattern.data(),size,size);
+        }
+        ComPtr<ID3D12Resource> disk;
+        UINT64 diskAllocation = 0;
+        if (gather)
+        {
+            disk = Buffer(device, DiskSampleBytes, D3D12_HEAP_TYPE_DEFAULT,
+                D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+            const auto desc = disk->GetDesc();
+            diskAllocation = device->GetResourceAllocationInfo(0,1,&desc).SizeInBytes;
+        }
+        const auto readbackBytes = timestampsOnly ? 8ull*ticksCount :
+            regions.readbackBytes + metadataSize + (sampleReadback ? DiskSampleBytes : 0);
+        const auto readback = Buffer(device, readbackBytes, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
+        D3D12_QUERY_HEAP_DESC timer{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, ticksCount, 0};
+        ComPtr<ID3D12QueryHeap> queries;
+        ThrowIfFailed(device->CreateQueryHeap(&timer,IID_PPV_ARGS(&queries)), "Create cloud timers");
+        const auto prepared = Clock::now();
+        const UINT options[]{scene.enabled ? 1u : 0u, cloudSteps, auditLane, regions.capacity};
+        const SharedCloudVariant& variant = mixed ? pipelines.transition : pipelines.fixed;
+        auto* viewPso=variant.view.Get();
+        const bool updateGround=ground.mode && scene.groundMode==2;
+        const bool probeGround=updateGround && !groundTiming && (!ground.fix01 || scene.groundFixScene=="partly");
+        const bool writeGroundDiagnostics=ground.mode && !groundCalibration && !groundTiming;
+        if (ground.mode && ((!groundCalibration && !viewPso) ||
+            (updateGround && !variant.groundMap) || (probeGround && !variant.groundProbe)))
+            Fail("Incomplete ground shadow PSO set");
+        if (benchmark && scene.benchmarkArm=='A')
+            viewPso=mixed ? pipelines.frozenTransition.Get() : pipelines.frozenFixed.Get();
+        double recordMs = 0;
+        Renderer::ImmediateTrace submission;
+        const auto record = [&](ID3D12GraphicsCommandList* list)
+        {
+            const auto recordStart = Clock::now();
+            if (benchmark)
+                list->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,wholeFrameTicks);
+            if (ground.mode)
+                list->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,groundTick);
+            if (publisher)
+            {
+                list->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,10);
+                publisher->Record(list,descriptors.Get());
+                list->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,11);
+            }
+            if (diagnosticSparse)
+            {
+                TransitionResource(list,output.Get(),D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_COPY_DEST);
+                list->CopyBufferRegion(output.Get(),0,poison.Get(),0,size);
+            }
+            TransitionResource(list,output.Get(),diagnosticSparse ? D3D12_RESOURCE_STATE_COPY_DEST : D3D12_RESOURCE_STATE_COMMON,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            if (historyPoison)
+            {
+                TransitionResource(list,frameHistory.Get(),D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_COPY_DEST);
+                list->CopyBufferRegion(frameHistory.Get(),0,historyPoison.Get(),0,historyBytes);
+                TransitionResource(list,frameHistory.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            }
+            ID3D12DescriptorHeap* heaps[]{descriptors.Get()};
+            list->SetDescriptorHeaps(1,heaps);
+            list->SetComputeRootSignature(layout);
+            list->SetComputeRootShaderResourceView(0,input->GetGPUVirtualAddress());
+            list->SetComputeRootUnorderedAccessView(1,output->GetGPUVirtualAddress());
+            const UINT tauOptions[]{TauWidth,TauHeight,0,0};
+            const Options multipleOptions{grid.width,grid.height,0,0,0,0,float(fixture.groundAlbedo),MinSeriesDenominator};
+            const UINT dimensions[]{0,0,width,height};
+            list->SetComputeRoot32BitConstants(3,4,tauOptions,0);
+            list->SetComputeRoot32BitConstants(4,8,&multipleOptions,0);
+            list->SetComputeRoot32BitConstants(11,4,dimensions,0);
+            list->SetComputeRoot32BitConstants(12,12,celestialOptions.data(),0);
+            list->SetComputeRootDescriptorTable(5,{gpu});
+            list->SetComputeRootDescriptorTable(8,{gpu+stride});
+            list->SetComputeRootShaderResourceView(13,samples->GetGPUVirtualAddress());
+            list->SetComputeRootShaderResourceView(14,ranges->GetGPUVirtualAddress());
+            list->SetComputeRootConstantBufferView(15,cb->GetGPUVirtualAddress());
+            list->SetComputeRootDescriptorTable(16,{gpu+2*stride});
+            list->SetComputeRoot32BitConstants(17,4,options,0);
+            if (projectionCb)
+                list->SetComputeRootConstantBufferView(20,projectionCb->GetGPUVirtualAddress());
+            if (ground.mode)
+            {
+                const UINT batch[]{0,count,airSteps,0};
+                list->SetComputeRoot32BitConstants(2,4,batch,0);
+                list->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,groundTick+1);
+                if (probeGround)
+                {
+                    if (ground.fix01)
+                    {
+                        auto probeOptions=celestialOptions;
+                        probeOptions[0]=GroundFixWitnessDisk;
+                        list->SetComputeRoot32BitConstants(12,12,probeOptions.data(),0);
+                    }
+                    list->SetPipelineState(variant.groundProbe.Get());
+                    list->Dispatch(1,1,1);
+                    InsertUavBarrier(list,output.Get());
+                    if (ground.fix01)
+                        list->SetComputeRoot32BitConstants(12,12,celestialOptions.data(),0);
+                }
+                list->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,groundTick+2);
+                list->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,groundTick+3);
+                if (updateGround)
+                {
+                    list->SetPipelineState(variant.groundMap.Get());
+                    list->Dispatch(DispatchGroupCount(mapCount,32),1,1);
+                    // Дорасчёт земли стартует после полной записи поля из того же снимка.
+                    InsertUavBarrier(list,output.Get());
+                }
+                list->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,groundTick+4);
+            }
+            ID3D12PipelineState* passes[]{viewPso,variant.sun.Get(),variant.moon.Get(),variant.stars.Get(),pipelines.compose.Get()};
+            for (UINT pass = 0; pass < std::size(passes); ++pass)
+            {
+                const UINT batch[]{count*pass,count,airSteps,pass==0 ? phaseCode : 0u};
+                list->SetComputeRoot32BitConstants(2,4,batch,0);
+                if (gather && pass == 1 && !diagnosticSparse)
+                {
+                    list->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,mainTicks);
+                    TransitionResource(list,disk.Get(),D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    list->SetComputeRootUnorderedAccessView(18,disk->GetGPUVirtualAddress());
+                    list->SetPipelineState(variant.evaluate.Get());
+                    list->Dispatch(DispatchGroupCount(DiskSamplesPerFrame,32),1,1);
+                    TransitionResource(list,disk.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                    list->SetComputeRootShaderResourceView(19,disk->GetGPUVirtualAddress());
+                    list->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,mainTicks+1);
+                }
+                else if (gather && pass == 1)
+                {
+                    list->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,mainTicks);
+                    list->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,mainTicks+1);
+                }
+                list->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,2*pass);
+                if (passes[pass] && (pass==0 ? traceSamples!=0 : !diagnosticSparse))
+                {
+                    list->SetPipelineState(passes[pass]);
+                    list->Dispatch(DispatchGroupCount(pass==0 ? traceSamples : count,32),1,1);
+                    InsertUavBarrier(list,output.Get());
+                }
+                list->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,2*pass+1);
+                if (pass==0 && useHistory)
+                {
+                    list->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,historyTicks);
+                    const UINT historyBatch[]{static_cast<UINT>(regions.frameBytes/sizeof(Diagnostic)),count,width,phaseCode};
+                    const UINT historyOptions[]{historyGeneration,static_cast<UINT>(frame),0,0};
+                    list->SetComputeRoot32BitConstants(2,4,historyBatch,0);
+                    list->SetComputeRoot32BitConstants(17,4,historyOptions,0);
+                    list->SetComputeRootUnorderedAccessView(18,historyAddress);
+                    list->SetPipelineState(pipelines.measuredHistory.Get());
+                    list->Dispatch(DispatchGroupCount(count,32),1,1);
+                    InsertUavBarrier(list,frameHistory.Get());
+                    InsertUavBarrier(list,output.Get());
+                    list->SetComputeRoot32BitConstants(17,4,options,0);
+                    list->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,historyTicks+1);
+                }
+                else if (pass==0 && historyAvailable)
+                {
+                    list->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,historyTicks);
+                    list->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,historyTicks+1);
+                }
+            }
+            if (variant.endpointVisibility && !diagnosticSparse)
+            {
+                list->SetPipelineState(variant.endpointVisibility.Get());
+                list->Dispatch(DispatchGroupCount(count,32),1,1);
+                InsertUavBarrier(list,output.Get());
+            }
+            if (dynamic)
+            {
+                const UINT batch[]{regions.apOffset,2,airSteps,0};
+                const std::array<UINT,12> localMedium{};
+                list->SetComputeRoot32BitConstants(2,4,batch,0);
+                list->SetComputeRoot32BitConstants(12,12,localMedium.data(),0);
+                list->SetComputeRootShaderResourceView(0,apInput->GetGPUVirtualAddress());
+                list->SetPipelineState(apPso.Get());
+                list->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,12);
+                list->Dispatch(1,1,1);
+                InsertUavBarrier(list,output.Get());
+                list->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,13);
+            }
+            if (benchmark)
+                list->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,wholeFrameTicks+1);
+            if (ground.mode)
+                list->EndQuery(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,groundTick+5);
+            TransitionResource(list,output.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE);
+            if (pipelines.diskOnly)
+            {
+                const UINT64 diskOffset = UINT64(count)*sizeof(Diagnostic);
+                list->CopyBufferRegion(readback.Get(),diskOffset,output.Get(),diskOffset,2*diskOffset);
+            }
+            else if (!timestampsOnly)
+                list->CopyBufferRegion(readback.Get(),0,output.Get(),0,size);
+            list->ResolveQueryData(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0,ticksCount,readback.Get(),timestampsOnly ? 0 : size);
+            if (sampleReadback && !diagnosticSparse)
+            {
+                TransitionResource(list,disk.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_SOURCE);
+                list->CopyBufferRegion(readback.Get(),regions.readbackBytes+metadataSize,disk.Get(),0,DiskSampleBytes);
+            }
+            recordMs = std::chrono::duration<double,std::milli>(Clock::now()-recordStart).count();
+        };
+        FrameLifetime frameLifetime{renderer,false};
+        uint64_t submittedFence = 0;
+        if (queued)
+        {
+            record(gpuFrame.list);
+            frameLifetime.needsDrain = true;
+            renderer.Present(gpuFrame,nullptr);
+            submittedFence = renderer.LastSubmittedFenceValue();
+            if (useHistory)
+            {
+                historyLastUse=submittedFence;
+                lastHistoryOrdinal=frame;
+            }
+            if (publisher)
+            {
+                publisher->Submitted(submittedFence);
+                publisher->WriteEvent(generations,frame,scene.aerosol,submittedFence);
+            }
+        }
+        else
+        {
+            std::jthread watcher;
+            if (gbv)
+            {
+                Log("GBV recording begins: %s",scene.name.c_str());
+                watcher = std::jthread([&](std::stop_token stop) {
+                    const char* names[]{"pre-record","record","close","execute","signal","fence wait","fence complete",
+                        "debug message drain","complete"};
+                    for (unsigned i = 0; i < 16 && !stop.stop_requested(); ++i)
+                    {
+                        for (unsigned tick = 0; tick < 20 && !stop.stop_requested(); ++tick)
+                            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                        if (!stop.stop_requested())
+                            Log("GBV progress: %s",names[submission.stage.load(std::memory_order_acquire)]);
+                    }
+                });
+            }
+            renderer.ExecuteImmediate(record,"shared atmosphere/cloud readback",&submission);
+            if (ground.mode)
+            {
+                submittedFence = renderer.LastSubmittedFenceValue();
+                if (!submittedFence || !renderer.IsFenceComplete(submittedFence))
+                    TerminalFailClosed("Ground shadow frame fence completion");
+            }
+            if (useHistory)
+            {
+                submittedFence=renderer.LastSubmittedFenceValue();
+                historyLastUse=submittedFence;
+                lastHistoryOrdinal=frame;
+            }
+            if (gbv)
+            {
+                for (size_t stage = Renderer::ImmediateTrace::Record; stage < Renderer::ImmediateTrace::Complete; ++stage)
+                    Log("GBV stage %zu: %.3f ms",stage,std::chrono::duration<double,std::milli>(
+                        submission.times[stage+1]-submission.times[stage]).count());
+            }
+        }
+        const auto submitMs = queued ? 0.0 : std::chrono::duration<double,std::milli>(
+            submission.times[Renderer::ImmediateTrace::Wait]-submission.times[Renderer::ImmediateTrace::Close]).count();
+        const auto completed = Clock::now();
+        UINT64 memory = 0;
+        for (auto* resource : {output.Get(), frameTau, framePsi, noise.ShaderResource(), weather.ShaderResource()})
+        {
+            const auto desc = resource->GetDesc();
+            memory += device->GetResourceAllocationInfo(0,1,&desc).SizeInBytes;
+        }
+        const auto waitMs=queued ? 0.0 : std::chrono::duration<double,std::milli>(
+            submission.times[Renderer::ImmediateTrace::Fence]-submission.times[Renderer::ImmediateTrace::Wait]).count();
+        const auto consume = [=,&csv,&viewCsv,&historyCsv,&benchmarkCsv,&groundCsv,&groundFixParityCsv,&groundFixParity]
+        {
+        // Буферы, heap и query принадлежат владельцу до подтверждения fence.
+        (void)descriptors; (void)cb; (void)input; (void)output; (void)queries; (void)samples; (void)ranges;
+        (void)apInput; (void)disk;
+        (void)frameHistory; (void)historyPoison; (void)projectionCb;
+        void* map = nullptr;
+        const D3D12_RANGE range{0,readbackBytes}, noRead{0,0};
+        ThrowIfFailed(readback->Map(0,&range,&map), "Map cloud transport readback");
+        if (gbv) Log("GBV readback mapped: %s",scene.name.c_str());
+        const auto* read = static_cast<const char*>(map);
+        const size_t rangeStart = pipelines.diskOnly ? size_t(count)*sizeof(Diagnostic) : 0;
+        const size_t rangeEnd = timestampsOnly ? 0 : pipelines.diskOnly ? 3*rangeStart : size;
+        std::vector<char> data(read+rangeStart,read+rangeEnd);
+        std::array<UINT64,20> ticks{};
+        std::memcpy(ticks.data(),read+(timestampsOnly ? 0 : size),ticksCount*sizeof(UINT64));
+        const auto name = std::string(fixture.name)+"_"+scene.name;
+        if (sampleReadback && !diagnosticSparse)
+            Write(directory/(name+".disk-samples.f32"),read+regions.readbackBytes+metadataSize,DiskSampleBytes);
+        readback->Unmap(0,&noRead);
+        if (!benchmark && !pipelines.diskOnly && auditMeasured)
+        {
+            Diagnostic audit{};
+            std::memcpy(&audit,data.data()+imageBytes,sizeof(audit));
+            const UINT cells = ValidateSharedCloudAudit(audit.air.x,audit.air.y,audit.air.w,auditLane,regions.capacity);
+            if (!timingsOnly)
+                Write(directory/(name+".cells.f32"),data.data()+imageBytes,(1+2*UINT64(cells))*sizeof(Diagnostic));
+        }
+        if (!timingsOnly && pipelines.projection)
+        {
+            const auto plane = size_t(count)*sizeof(Diagnostic);
+            if (ground.fix01)
+            {
+                groundFixParity.Record(groundFixParityCsv,scene,name,data,count);
+                const bool keepComparisons = scene.groundFixScene=="partly" || scene.groundFixScene=="overcast" ||
+                    scene.groundFixScene=="cloud_off";
+                const bool keepWind = scene.groundFixScene.starts_with("wind_") && mapWidth==192;
+                if (keepComparisons || keepWind || gbv)
+                    Write(directory/(name+".view.f32"),data.data(),plane);
+                if (scene.groundFixScene=="partly" || gbv)
+                    Write(directory/(name+".diagnostic.f32"),data.data()+4*plane,plane);
+                if (scene.groundMode!=0 || keepComparisons || gbv)
+                    Write(directory/(name+".ground-view.f32"),data.data()+2*plane,plane);
+            }
+            else if (!groundCalibration && scene.groundMode!=1)
+            {
+                Write(directory/(name+".view.f32"),data.data(),plane);
+                const bool corePair = !scene.name.starts_with("wind_") && !scene.name.starts_with("sun_") &&
+                    !scene.name.starts_with("rotate_") && !scene.name.starts_with("horizon_");
+                if (!ground.mode || corePair)
+                    Write(directory/(name+".diagnostic.f32"),data.data()+4*plane,plane);
+            }
+            Write(directory/(name+".projection"),&projection,sizeof(projection));
+            Write(directory/(name+".input.f32"),inputs.data(),sizeof(inputs));
+            Write(directory/(name+".cloud-cbv"),&cloud,sizeof(cloud));
+            if (writeGroundDiagnostics && !ground.fix01)
+                Write(directory/(name+".ground-view.f32"),data.data()+2*plane,plane);
+            if (updateGround)
+                Write(directory/(name+".ground-map.f32"),data.data()+plane,mapCount*sizeof(Diagnostic));
+            if (probeGround)
+                Write(directory/(name+".ground-probes.f32"),data.data()+3*plane,GroundProbeCount*sizeof(Diagnostic));
+        }
+        else if (!timingsOnly)
+        {
+            Write(directory/(name+(pipelines.diskOnly ? ".disks.f32" : ".shared.f32")),data.data(),
+                pipelines.diskOnly ? data.size() : imageBytes);
+            if (dynamic) Write(directory/(name+".ap.f32"),data.data()+imageBytes+auditBytes,apBytes);
+            Write(directory/(name+".input.f32"),inputs.data(),sizeof(inputs));
+            Write(directory/(name+".cloud-cbv"),&cloud,sizeof(cloud));
+            if (pipelines.audit)
+                Write(directory/(name+".disk-cbv"),celestialOptions.data(),sizeof(celestialOptions));
+            if (useHistory)
+                Write(directory/(name+".history.f32"),data.data()+regions.frameBytes,metadataSize);
+        }
+        if (useHistory && !benchmark)
+        {
+            UINT invalid=0;
+            for (UINT i=0;i<count;++i)
+            {
+                float valid=0;
+                std::memcpy(&valid,data.data()+regions.frameBytes+sizeof(Diagnostic)*i+36,sizeof(valid));
+                invalid+=valid!=1;
+            }
+            historyCsv << name << ',' << frame << ',' << historyGeneration << ',' << historyReset << ','
+                << phaseCode << ',' << traceSamples << ',' << !sparse << ',' << ticks[historyTicks] << ','
+                << ticks[historyTicks+1] << ',' << frequency << ',' << historyBytes << ',' << historyAllocation << ','
+                << historyAddress << ',' << previousUse << ',' << previousComplete << ',' << slot << ',' << inflight
+                << ',' << submittedFence << ',' << (sparse ? "history-uav" : "none") << ",history-uav," << invalid << '\n';
+            if (invalid) Fail("Invalid measured history output");
+        }
+        if (benchmarkCsv.is_open())
+            benchmarkCsv << name << ',' << scene.benchmarkArm << ',' << scene.benchmarkBlock << ','
+                << scene.benchmarkStep << ',' << scene.benchmarkMoving << ',' << traceSamples << ',' << phaseCode
+                << ',' << ticks[historyTicks] << ',' << ticks[historyTicks+1] << ',' << ticks[wholeFrameTicks] << ','
+                << ticks[wholeFrameTicks+1] << ',' << readbackBytes << ','
+                << waitMs << ',' << bool(historyPoison) << ',' << historyAllocation << '\n';
+        csv << name << ',' << width << ',' << height << ',' << scene.enabled << ',' << mixed << ','
+            << scene.sources << ',' << time.sampledMs << ',' << time.session << ',' << time.timeEpoch << ',' << time.frame
+            << ',' << mediumGeneration << ',' << state.sun.sunElevation*180/std::numbers::pi << ',' << scene.heightKm << ','
+            << state.moon.illuminatedFraction << ','
+            << cloud.lighting.x << ',' << cloud.lighting.y << ',' << cloudSteps << ',' << airSteps << ',' << memory;
+        for (UINT index = 0; index < 10; ++index) csv << ',' << ticks[index];
+        csv << ',' << frequency << ',' << std::chrono::duration<double,std::milli>(prepared-start).count()
+            << ',' << std::chrono::duration<double,std::milli>(completed-prepared).count();
+        if (dynamic)
+        {
+            const auto visual = scene.timeline.value_or(clouds::WeatherTimelineVisual{});
+            csv << ',' << ticks[10] << ',' << ticks[11] << ',' << ticks[12] << ',' << ticks[13]
+                << ',' << int(visual.kind) << ',' << int(visual.source) << ','
+                << int(visual.target) << ',' << int(visual.outer) << ',' << visual.sourceMix << ',' << visual.outerMix
+                << ',' << wind.displacement.x << ',' << wind.displacement.z << ',' << scene.paused << ',' << resized
+                << ',' << physicalMie;
+        }
+        csv << ',' << ticks[mainTicks] << ',' << ticks[mainTicks+1] << ',' << diskAllocation
+            << ',' << recordMs << ',' << submitMs << '\n';
+        if (viewCsv.is_open())
+        {
+            const UINT renderedSamples = groundCalibration ? 0u : traceSamples;
+            viewCsv << name << ',' << width << ',' << height << ',' << phaseCode << ',' << renderedSamples
+                << ',' << (renderedSamples ? DispatchGroupCount(renderedSamples,32) : 0) << ',' << auditMeasured << '\n';
+        }
+        if (groundCsv.is_open())
+            groundCsv << name << ',' << width << ',' << height << ',' << mapWidth << ',' << mapWidth
+                << ',' << GroundSquare.x << ',' << GroundSquare.y << ',' << GroundSquare.z << ',' << GroundSquare.w
+                << ',' << scene.groundMode << ',' << groundSteps << ',' << refSteps << ',' << GroundSunCapM
+                << ',' << scene.groundValidation << ',' << wind.displacement.x << ',' << wind.displacement.z
+                << ',' << scene.groundYaw << ',' << GroundPitch << ',' << time.sampledMs
+                << ',' << scene.sunElevation << ',' << scene.sunAzimuth << ',' << cloud.transitionParams.x
+                << ',' << scene.enabled << ',' << scene.groundBlock << ',' << scene.groundRepeat
+                << ',' << (scene.groundRepeat>=0 && scene.groundRepeat<2) << ',' << frequency
+                << ',' << ticks[groundTick] << ',' << ticks[groundTick+1] << ',' << ticks[groundTick+2]
+                << ',' << ticks[groundTick+3] << ',' << ticks[groundTick+4] << ',' << ticks[0] << ',' << ticks[1]
+                << ',' << ticks[groundTick+5] << ',' << submittedFence << '\n';
+        };
+        if (queued)
+        {
+            outstanding.emplace_back(submittedFence,consume);
+            frameLifetime.needsDrain = false;
+            while (!outstanding.empty() && renderer.IsFenceComplete(outstanding.front().first))
+            {
+                outstanding.front().second();
+                outstanding.pop_front();
+            }
+        }
+        else
+            consume();
+    }
+    if (queued)
+    {
+        if (!renderer.TryWaitForGpu())
+            TerminalFailClosed("Dynamic cloud final readback ownership");
+        lifetime.needsDrain = false;
+        for (auto& ready : outstanding) ready.second();
+    }
+    if (!csv) Fail("Write cloud transport metadata");
+}

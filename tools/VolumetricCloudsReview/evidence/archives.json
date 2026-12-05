@@ -1,0 +1,42 @@
+[
+  {
+    "name": "V-DENOISE-02-review.zip",
+    "sha256": "4d58e4ee5873ab76a8f682b28764b40cf3f0dde176f2ee1bf429a8c779b8976d",
+    "source": "artifacts/V-DENOISE-02/V-DENOISE-02-review.zip"
+  },
+  {
+    "name": "V-DENOISE-01-review.zip",
+    "sha256": "238d4bb8ab2c0b51b25d2f0f90b16ed10a45ba31319113908d9844a7cd69d2b8",
+    "source": "artifacts/V-DENOISE-01/V-DENOISE-01-review.zip"
+  },
+  {
+    "name": "V-CLOUD-DIVERSITY-01-FIX-01-review.zip",
+    "sha256": "e0a53c30c9a31d4d9b587890f95028d4142700cc0e35e17517dfb8ff127a20a6",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-01/V-CLOUD-DIVERSITY-01-FIX-01-review.zip"
+  },
+  {
+    "name": "V-CLOUD-DIVERSITY-01-HYBRID-review.zip",
+    "sha256": "47b8edb59f45775e5f7bae9b4d25da0d0bb02284821ad6a765ab8344233ef9cf",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-HYBRID/V-CLOUD-DIVERSITY-01-HYBRID-review.zip"
+  },
+  {
+    "name": "V-CLOUD-DIVERSITY-01-FIX-02-review-compact.zip",
+    "sha256": "18a171d0f2e68842ebffb69bffa71f7d60659fdf1015dc5ddccff17d37118434",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-02/V-CLOUD-DIVERSITY-01-FIX-02-review-compact.zip"
+  },
+  {
+    "name": "V-ENV-07-FIX-01-review.zip",
+    "sha256": "e9f6c723d5459c20da4ee7055dada1865636e7e184e91c900258b036c315ce07",
+    "source": "artifacts/V-ENV-07-FIX-01/V-ENV-07-FIX-01-review.zip"
+  },
+  {
+    "name": "V-ENV-06B-02B-02E-review.zip",
+    "sha256": "a0cf20a016bae89a5bd6dc92a1cc618c90e0cf253db5ea0f7bb0b0089db3addd",
+    "source": "artifacts/V-ENV-06B-03A-03D/review/provenance/V-ENV-06B-02B-02E-review.zip"
+  },
+  {
+    "name": "V-ENV-06A-review.zip",
+    "sha256": "d6de125c66df7b7ee26777c5d602b03d10575497c863cb59e7fe65f83f72fcc0",
+    "source": "artifacts/V-ENV-06A/V-ENV-06A-review.zip"
+  }
+]

@@ -1,0 +1,30 @@
+[
+  {
+    "entry": "build-inputs/objects/AtmosphereReference.obj",
+    "sha256": "a437732b6b9f384bd640951db66c5b4639428f1dd884d014264d8ed42f26b093"
+  },
+  {
+    "entry": "build-inputs/objects/CloudFaultInjection.obj",
+    "sha256": "28b1a323364b5e006bf814e8bfb95c1019cdb319a6c0b7fa0eacd5ef1636a90e"
+  },
+  {
+    "entry": "build-inputs/objects/Common.obj",
+    "sha256": "7f85e2649c3bf7c414cf1f141ff9c27b433eb5dccd9ca5f766f6a64bc44d4ccb"
+  },
+  {
+    "entry": "build-inputs/objects/NoiseVolume.obj",
+    "sha256": "a3c760a25367fadfabf723dbc1bcb34e8991226c3114f5b20fcc287a18f2b5f4"
+  },
+  {
+    "entry": "build-inputs/objects/Renderer.obj",
+    "sha256": "fe93d535c7d81d5ef6ec82505c2aca2f009c6179affac9ad3580b3a5cd410f59"
+  },
+  {
+    "entry": "build-inputs/objects/WeatherMap.obj",
+    "sha256": "a2e24ff0f490ed67d4f02d366a4eb7961ef5681c066b05e806583719aa21b939"
+  },
+  {
+    "entry": "build-inputs/objects/Window.obj",
+    "sha256": "3495d3161cad4d593ea466587272346b6c4b028550c916388a73a597d10b683d"
+  }
+]

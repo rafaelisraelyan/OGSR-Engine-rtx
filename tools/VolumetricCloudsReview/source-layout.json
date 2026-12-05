@@ -1,0 +1,92 @@
+{
+  "variants": {
+    "denoise": {
+      "CloudDiversityLow.hlsli": "source/shaders/denoise/CloudDiversityLow.hlsli",
+      "CloudRayMarch.hlsl": "source/shaders/denoise/CloudRayMarch.hlsl",
+      "CloudRayMarchTransition.hlsl": "source/shaders/denoise/CloudRayMarchTransition.hlsl",
+      "CloudRayMarchTransitionDensity.hlsl": "source/shaders/denoise/CloudRayMarchTransitionDensity.hlsl",
+      "CloudResolve.hlsl": "source/shaders/denoise/CloudResolve.hlsl",
+      "CloudSampling.hlsli": "source/shaders/denoise/CloudSampling.hlsli",
+      "panorama/CloudDiversityHigh.hlsli": "source/shaders/denoise/panorama/CloudDiversityHigh.hlsli",
+      "panorama/SharedAtmosphereCloud.hlsl": "source/shaders/denoise/panorama/SharedAtmosphereCloud.hlsl",
+      "panorama/SharedAtmosphereCloudTransition.hlsl": "source/shaders/denoise/panorama/SharedAtmosphereCloudTransition.hlsl",
+      "perspective/CloudDiversityHigh.hlsli": "source/shaders/denoise/panorama/CloudDiversityHigh.hlsli",
+      "perspective/SharedAtmosphereCloud.hlsl": "source/shaders/denoise/perspective/SharedAtmosphereCloud.hlsl",
+      "perspective/SharedAtmosphereCloudTransition.hlsl": "source/shaders/denoise/panorama/SharedAtmosphereCloudTransition.hlsl",
+      "perspective/SharedCloudPerspective.hlsli": "source/shaders/denoise/perspective/SharedCloudPerspective.hlsli",
+      "perspective/SharedGroundShadow.hlsli": "source/shaders/denoise/perspective/SharedGroundShadow.hlsli",
+      "DynamicCloudResolve.hlsl": "source/shaders/denoise/DynamicCloudResolve.hlsl"
+    },
+    "fix": {
+      "CloudDiversityLow.hlsli": "source/shaders/denoise/CloudDiversityLow.hlsli",
+      "CloudRayMarch.hlsl": "source/shaders/denoise/CloudRayMarch.hlsl",
+      "CloudRayMarchTransition.hlsl": "source/shaders/denoise/CloudRayMarchTransition.hlsl",
+      "CloudRayMarchTransitionDensity.hlsl": "source/shaders/denoise/CloudRayMarchTransitionDensity.hlsl",
+      "panorama/CloudDiversityHigh.hlsli": "source/shaders/denoise/panorama/CloudDiversityHigh.hlsli",
+      "panorama/SharedAtmosphereCloud.hlsl": "source/shaders/fix/panorama/SharedAtmosphereCloud.hlsl",
+      "panorama/SharedAtmosphereCloudTransition.hlsl": "source/shaders/denoise/panorama/SharedAtmosphereCloudTransition.hlsl",
+      "perspective/CloudDiversityHigh.hlsli": "source/shaders/denoise/panorama/CloudDiversityHigh.hlsli",
+      "perspective/SharedAtmosphereCloud.hlsl": "source/shaders/fix/perspective/SharedAtmosphereCloud.hlsl",
+      "perspective/SharedAtmosphereCloudTransition.hlsl": "source/shaders/denoise/panorama/SharedAtmosphereCloudTransition.hlsl",
+      "perspective/SharedCloudPerspective.hlsli": "source/shaders/denoise/perspective/SharedCloudPerspective.hlsli",
+      "perspective/SharedGroundShadow.hlsli": "source/shaders/denoise/perspective/SharedGroundShadow.hlsli"
+    },
+    "hybrid": {
+      "CloudDiversityLow.hlsli": "source/shaders/denoise/CloudDiversityLow.hlsli",
+      "CloudRayMarch.hlsl": "source/shaders/denoise/CloudRayMarch.hlsl",
+      "CloudRayMarchTransition.hlsl": "source/shaders/denoise/CloudRayMarchTransition.hlsl",
+      "CloudRayMarchTransitionDensity.hlsl": "source/shaders/denoise/CloudRayMarchTransitionDensity.hlsl",
+      "panorama/CloudDiversityHigh.hlsli": "source/shaders/denoise/panorama/CloudDiversityHigh.hlsli",
+      "panorama/SharedAtmosphereCloud.hlsl": "source/shaders/hybrid/panorama/SharedAtmosphereCloud.hlsl",
+      "panorama/SharedAtmosphereCloudTransition.hlsl": "source/shaders/denoise/panorama/SharedAtmosphereCloudTransition.hlsl",
+      "perspective/CloudDiversityHigh.hlsli": "source/shaders/denoise/panorama/CloudDiversityHigh.hlsli",
+      "perspective/SharedAtmosphereCloud.hlsl": "source/shaders/hybrid/perspective/SharedAtmosphereCloud.hlsl",
+      "perspective/SharedAtmosphereCloudTransition.hlsl": "source/shaders/denoise/panorama/SharedAtmosphereCloudTransition.hlsl",
+      "perspective/SharedCloudPerspective.hlsli": "source/shaders/denoise/perspective/SharedCloudPerspective.hlsli",
+      "perspective/SharedGroundShadow.hlsli": "source/shaders/denoise/perspective/SharedGroundShadow.hlsli"
+    },
+    "rain": {
+      "CloudDiversityLow.hlsli": "source/shaders/rain/CloudDiversityLow.hlsli",
+      "CloudDiversityRain.hlsli": "source/shaders/rain/CloudDiversityRain.hlsli",
+      "CloudRayMarch.hlsl": "source/shaders/rain/CloudRayMarch.hlsl",
+      "CloudRayMarchTransition.hlsl": "source/shaders/rain/CloudRayMarchTransition.hlsl",
+      "CloudRayMarchTransitionDensity.hlsl": "source/shaders/rain/CloudRayMarchTransitionDensity.hlsl",
+      "panorama/CloudDiversityHigh.hlsli": "source/shaders/denoise/panorama/CloudDiversityHigh.hlsli",
+      "panorama/SharedAtmosphereCloud.hlsl": "source/shaders/hybrid/panorama/SharedAtmosphereCloud.hlsl",
+      "panorama/SharedAtmosphereCloudTransition.hlsl": "source/shaders/denoise/panorama/SharedAtmosphereCloudTransition.hlsl",
+      "perspective/CloudDiversityHigh.hlsli": "source/shaders/denoise/panorama/CloudDiversityHigh.hlsli",
+      "perspective/SharedAtmosphereCloud.hlsl": "source/shaders/hybrid/perspective/SharedAtmosphereCloud.hlsl",
+      "perspective/SharedAtmosphereCloudTransition.hlsl": "source/shaders/denoise/panorama/SharedAtmosphereCloudTransition.hlsl",
+      "perspective/SharedCloudPerspective.hlsli": "source/shaders/denoise/perspective/SharedCloudPerspective.hlsli",
+      "perspective/SharedGroundShadow.hlsli": "source/shaders/denoise/perspective/SharedGroundShadow.hlsli"
+    },
+    "foundation": {
+      "NoiseGenerate.hlsl": "source/shaders/foundation/NoiseGenerate.hlsl",
+      "WeatherGenerate.hlsl": "source/shaders/foundation/WeatherGenerate.hlsl",
+      "AtmosphereLutProbe.hlsl": "source/shaders/foundation/AtmosphereLutProbe.hlsl",
+      "AtmosphereProbe.hlsl": "source/shaders/foundation/AtmosphereProbe.hlsl",
+      "AtmosphereTransport.hlsl": "source/shaders/foundation/AtmosphereTransport.hlsl",
+      "AtmosphereTransportSky.hlsl": "source/shaders/foundation/AtmosphereTransportSky.hlsl",
+      "AtmosphereTransportAP.hlsl": "source/shaders/foundation/AtmosphereTransportAP.hlsl",
+      "CelestialSky.hlsl": "source/shaders/foundation/CelestialSky.hlsl",
+      "CloudRayMath.hlsli": "source/shaders/foundation/CloudRayMath.hlsli",
+      "CloudReferenceDensity.hlsl": "source/shaders/foundation/CloudReferenceDensity.hlsl",
+      "CloudTransitionSampling.hlsl": "source/shaders/foundation/CloudTransitionSampling.hlsl",
+      "SharedAtmosphereCloud.hlsl": "source/shaders/foundation/SharedAtmosphereCloud.hlsl",
+      "SharedAtmosphereCloudTransition.hlsl": "source/shaders/foundation/SharedAtmosphereCloudTransition.hlsl",
+      "CloudRayMarch.hlsl": "source/shaders/foundation/CloudRayMarch.hlsl",
+      "CloudRayMarchTransition.hlsl": "source/shaders/foundation/CloudRayMarchTransition.hlsl",
+      "CloudRayMarchTransitionDensity.hlsl": "source/shaders/foundation/CloudRayMarchTransitionDensity.hlsl"
+    }
+  },
+  "unresolvedIncludes": [],
+  "modules": [
+    "AtmosphereReference",
+    "CloudFaultInjection",
+    "Common",
+    "NoiseVolume",
+    "Renderer",
+    "WeatherMap",
+    "Window"
+  ]
+}

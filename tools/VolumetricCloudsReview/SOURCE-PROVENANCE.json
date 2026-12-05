@@ -1,0 +1,1197 @@
+[
+  {
+    "path": "source/host/AtmosphereTransportProbe.cpp",
+    "logicalPath": "source/host/AtmosphereTransportProbe.cpp",
+    "source": "artifacts/V-DENOISE-02/build/r4/host/AtmosphereTransportProbe.cpp",
+    "sha256": "d8048d933395db114369c0aee241411fa7d57bc3bdb94d14ee6879df54d861bf",
+    "archive": "V-DENOISE-01-review.zip"
+  },
+  {
+    "path": "source/host/CloudHistory.inl",
+    "logicalPath": "source/host/CloudHistory.inl",
+    "source": "artifacts/V-DENOISE-02/build/r4/host/CloudHistory.inl",
+    "sha256": "a673819ebd66bfc617bbf8b8f71f507604f45317f59d7ec2a20860ac909a626f",
+    "archive": "V-DENOISE-02-review.zip",
+    "entry": "source-proof/postimages/host/CloudHistory.inl"
+  },
+  {
+    "path": "source/host/CloudMotion.inl",
+    "logicalPath": "source/host/CloudMotion.inl",
+    "source": "artifacts/V-DENOISE-02/build/r4/host/CloudMotion.inl",
+    "sha256": "ac9a08d12f27343e13a2067b711cb3eb0b47471ecb0cb5b28b0183eef0798309",
+    "archive": "V-DENOISE-02-review.zip",
+    "entry": "source/CloudMotion.inl"
+  },
+  {
+    "path": "source/host/DiskCandidateMode.h",
+    "logicalPath": "source/host/DiskCandidateMode.h",
+    "source": "artifacts/V-DENOISE-02/build/r4/host/DiskCandidateMode.h",
+    "sha256": "aca845d555d61ef9fb9e4e0a5f401e7cb07adf2f4527ab2e2dd098cac38b8957",
+    "archive": "V-DENOISE-01-review.zip"
+  },
+  {
+    "path": "source/host/DiversityFixtures.inl",
+    "logicalPath": "source/host/DiversityFixtures.inl",
+    "source": "artifacts/V-DENOISE-02/build/r4/host/DiversityFixtures.inl",
+    "sha256": "0dad4ce09ce27778496670bbb04249e96ddaba965213659ecf3c8509f8a94cbe",
+    "archive": "V-DENOISE-01-review.zip"
+  },
+  {
+    "path": "source/host/FixFixtures.inl",
+    "logicalPath": "source/host/FixFixtures.inl",
+    "source": "artifacts/V-DENOISE-02/build/r4/host/FixFixtures.inl",
+    "sha256": "60bd2d66648343f8bcfa2e17598b17a6a338f3760fdfbdc5168af44a1eff97c2",
+    "archive": "V-DENOISE-01-review.zip"
+  },
+  {
+    "path": "source/host/GroundShadowProbe.h",
+    "logicalPath": "source/host/GroundShadowProbe.h",
+    "source": "artifacts/V-DENOISE-02/build/r4/host/GroundShadowProbe.h",
+    "sha256": "dac658e3d9529e6adc189ab62945aeaf10c324d1b82bd2159bf3bbd593684a06",
+    "archive": "V-DENOISE-01-review.zip"
+  },
+  {
+    "path": "source/host/SharedCloudPerspective.h",
+    "logicalPath": "source/host/SharedCloudPerspective.h",
+    "source": "artifacts/V-DENOISE-02/build/r4/host/SharedCloudPerspective.h",
+    "sha256": "0d62bb7b868b5a73491feddcc42c45246dd7c01e1c402208354bc96cecfed7f8",
+    "archive": "V-DENOISE-01-review.zip"
+  },
+  {
+    "path": "source/host/SharedCloudProbe.inl",
+    "logicalPath": "source/host/SharedCloudProbe.inl",
+    "source": "artifacts/V-DENOISE-02/build/r4/host/SharedCloudProbe.inl",
+    "sha256": "6d8829411fccdb748a03e9f9bd763319fee74bc455ce92ce0c4b3f1dedc379c0",
+    "archive": "V-DENOISE-02-review.zip",
+    "entry": "source-proof/postimages/host/SharedCloudProbe.inl"
+  },
+  {
+    "path": "source/headers/Application.h",
+    "logicalPath": "source/headers/Application.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/Application.h",
+    "sha256": "abf99859e30e65a08eded36d878b1a6bb065e80b8983f0c107cb6d33da5c7a6a",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/Application.h"
+  },
+  {
+    "path": "source/headers/AtmosphereProbe.h",
+    "logicalPath": "source/headers/AtmosphereProbe.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/AtmosphereProbe.h",
+    "sha256": "dc43aa8ec68bdce523a790f1492b0b084cae5324d3159e491ab63644e2b21c5d",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/AtmosphereProbe.h"
+  },
+  {
+    "path": "source/headers/AtmosphereReference.h",
+    "logicalPath": "source/headers/AtmosphereReference.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/AtmosphereReference.h",
+    "sha256": "c28ca311077d51a0aa756dbd9fc1753c0fbe9bf478013297ea6621aafa62b95d",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/AtmosphereReference.h"
+  },
+  {
+    "path": "source/headers/AtmosphereTransportAP.inl",
+    "logicalPath": "source/headers/AtmosphereTransportAP.inl",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/AtmosphereTransportAP.inl",
+    "sha256": "94530753bb4f794ec9f2a049d4bb9a1e4e78da1d4c788ab92d8adfd8fb3c76f2",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/AtmosphereTransportAP.inl"
+  },
+  {
+    "path": "source/headers/AtmosphereTransportFixtures.h",
+    "logicalPath": "source/headers/AtmosphereTransportFixtures.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/AtmosphereTransportFixtures.h",
+    "sha256": "e4f825ac0ad54a490002863fe70f2ee7f8b612bf5340457b9966c46848ced9bf",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/AtmosphereTransportFixtures.h"
+  },
+  {
+    "path": "source/headers/AtmosphereTransportSky.inl",
+    "logicalPath": "source/headers/AtmosphereTransportSky.inl",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/AtmosphereTransportSky.inl",
+    "sha256": "2093b43d11f325fb760c4fc02208e37d33340d89027b228391b1738fec86bfd0",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/AtmosphereTransportSky.inl"
+  },
+  {
+    "path": "source/headers/AtmosphereTwilightProbe.inl",
+    "logicalPath": "source/headers/AtmosphereTwilightProbe.inl",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/AtmosphereTwilightProbe.inl",
+    "sha256": "0d272f8aad9fc43def55461a036d7fa1a8c507d73dde911ba19b235d285723b9",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/AtmosphereTwilightProbe.inl"
+  },
+  {
+    "path": "source/headers/AuditPolicy.h",
+    "logicalPath": "source/headers/AuditPolicy.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/AuditPolicy.h",
+    "sha256": "dbd9525a7501f904a9d7ac213ae0188e536ab40fd830ca0aad8d9db6fee12b5e",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/AuditPolicy.h"
+  },
+  {
+    "path": "source/headers/CelestialProbe.inl",
+    "logicalPath": "source/headers/CelestialProbe.inl",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/CelestialProbe.inl",
+    "sha256": "e5388721077420c28b477b4d8673fa253632654dfe2db41bcfb78ce3608c0a91",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/CelestialProbe.inl"
+  },
+  {
+    "path": "source/headers/CelestialStarProbe.inl",
+    "logicalPath": "source/headers/CelestialStarProbe.inl",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/CelestialStarProbe.inl",
+    "sha256": "6e60c988ee0c416f7265cdbd0a7fa073dfe17490594e8d9e46b152a959ad8454",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/CelestialStarProbe.inl"
+  },
+  {
+    "path": "source/headers/CloudAdvection.h",
+    "logicalPath": "source/headers/CloudAdvection.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/CloudAdvection.h",
+    "sha256": "dddea0e1bdfed6fc1dc3fca33a7d00f555d7602fae7c0be564a33497739a9977",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/CloudAdvection.h"
+  },
+  {
+    "path": "source/headers/CloudCompositor.h",
+    "logicalPath": "source/headers/CloudCompositor.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/CloudCompositor.h",
+    "sha256": "ec02b00874121042de8bfd0138e28066220f0214624ced1eec0060e09ef3d5aa",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/CloudCompositor.h"
+  },
+  {
+    "path": "source/headers/CloudFaultInjection.h",
+    "logicalPath": "source/headers/CloudFaultInjection.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/CloudFaultInjection.h",
+    "sha256": "06567f96f885066b32d7741a354125b935959e493ff98d57abf04cf5032abaa0",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/CloudFaultInjection.h"
+  },
+  {
+    "path": "source/headers/CloudGpuErrors.h",
+    "logicalPath": "source/headers/CloudGpuErrors.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/CloudGpuErrors.h",
+    "sha256": "83342dfed59707a6b9edcac4bafc10e24c9a0890495711ed5bb878ee5024ca86",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/CloudGpuErrors.h"
+  },
+  {
+    "path": "source/headers/CloudGraphicsState.h",
+    "logicalPath": "source/headers/CloudGraphicsState.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/CloudGraphicsState.h",
+    "sha256": "b65424f4b5d4d8d4ce12ebfcd130319d1e1db8f38c00969585040a16d19399a7",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/CloudGraphicsState.h"
+  },
+  {
+    "path": "source/headers/CloudProfiler.h",
+    "logicalPath": "source/headers/CloudProfiler.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/CloudProfiler.h",
+    "sha256": "729a69b95dc112413a85dbf53ed3744c9de45157208b2006a11bd6ed2da51fcb",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/CloudProfiler.h"
+  },
+  {
+    "path": "source/headers/CloudRayMarcher.h",
+    "logicalPath": "source/headers/CloudRayMarcher.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/CloudRayMarcher.h",
+    "sha256": "468c9df17930d4369322097ea86c24e63d3de65eaced7f11bf927ff4459a63bb",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/CloudRayMarcher.h"
+  },
+  {
+    "path": "source/headers/CloudSettings.h",
+    "logicalPath": "source/headers/CloudSettings.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/CloudSettings.h",
+    "sha256": "7920c5f446984eb54ee01f66fa03cf4f78139c1e9012fd89e1ff2ca4afec2521",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/CloudSettings.h"
+  },
+  {
+    "path": "source/headers/CloudTypes.h",
+    "logicalPath": "source/headers/CloudTypes.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/CloudTypes.h",
+    "sha256": "425f6dd223ef64803632b3ea1935ca804ea202c4a4eebdd2e9b75df1208b0d71",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/CloudTypes.h"
+  },
+  {
+    "path": "source/headers/CloudWitness.h",
+    "logicalPath": "source/headers/CloudWitness.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/CloudWitness.h",
+    "sha256": "45226436d16112b44074815705a8591312bfad13b8e3bf60afccfe8dd6e0244a",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/CloudWitness.h"
+  },
+  {
+    "path": "source/headers/Common.h",
+    "logicalPath": "source/headers/Common.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/Common.h",
+    "sha256": "3c874aa7266df119e3260d34cb008a9a8739870c24e837dc26d203a51ceb3a20",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/Common.h"
+  },
+  {
+    "path": "source/headers/DynamicAtmosphereLut.inl",
+    "logicalPath": "source/headers/DynamicAtmosphereLut.inl",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/DynamicAtmosphereLut.inl",
+    "sha256": "5ed1b30d3c1599fe65863394f3ed07f2f9fe62123e05ee2b28ecfc9fa785035e",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/DynamicAtmosphereLut.inl"
+  },
+  {
+    "path": "source/headers/ImageIO.h",
+    "logicalPath": "source/headers/ImageIO.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/ImageIO.h",
+    "sha256": "64e93b7ffb9571e417542bd68b58995d009383fa787031404e83ae081eba3d8e",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/ImageIO.h"
+  },
+  {
+    "path": "source/headers/NoiseTypes.h",
+    "logicalPath": "source/headers/NoiseTypes.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/NoiseTypes.h",
+    "sha256": "c3fd12e7c79826c40a95c6a462c7735f0bbb7ce8b9ef0d9b970760f245588795",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/NoiseTypes.h"
+  },
+  {
+    "path": "source/headers/NoiseVolume.h",
+    "logicalPath": "source/headers/NoiseVolume.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/NoiseVolume.h",
+    "sha256": "c6f2f145cc5fedae86223001278879e147a427b0d07bc2338cba74b769f9da12",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/NoiseVolume.h"
+  },
+  {
+    "path": "source/headers/Renderer.h",
+    "logicalPath": "source/headers/Renderer.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/Renderer.h",
+    "sha256": "8170eb129cccd77d9ff56cf166edba7c8b7d00b39f3f1bffdda122d8f909e74a",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/Renderer.h"
+  },
+  {
+    "path": "source/headers/SharedCloudAuditLayout.h",
+    "logicalPath": "source/headers/SharedCloudAuditLayout.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/SharedCloudAuditLayout.h",
+    "sha256": "ad88d8f1d82a11425c60d141ba0ed2a5caa7ec42b03069b78049e85b4991dd3c",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/SharedCloudAuditLayout.h"
+  },
+  {
+    "path": "source/headers/SliceViewer.h",
+    "logicalPath": "source/headers/SliceViewer.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/SliceViewer.h",
+    "sha256": "d0fec751fef370dc5e1bd30d698550b316730b0243aefb8ae385d933445c0856",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/SliceViewer.h"
+  },
+  {
+    "path": "source/headers/Validation.h",
+    "logicalPath": "source/headers/Validation.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/Validation.h",
+    "sha256": "5b31d45ee7329f4e9fa0ab0852094f8a45b3defc4f843c7f922cf1c01a685174",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/Validation.h"
+  },
+  {
+    "path": "source/headers/WeatherEnvironment.h",
+    "logicalPath": "source/headers/WeatherEnvironment.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/WeatherEnvironment.h",
+    "sha256": "0c51bb720296b64dfce1bc7a7e7245b9638ada09edf00fcaac580e6f410af209",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/WeatherEnvironment.h"
+  },
+  {
+    "path": "source/headers/WeatherMap.h",
+    "logicalPath": "source/headers/WeatherMap.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/WeatherMap.h",
+    "sha256": "9dfec7dadfc3ea6289ee0f6288bae32670bb1b49bbf877c1034e55dd9e4e31ea",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/WeatherMap.h"
+  },
+  {
+    "path": "source/headers/WeatherTimeline.h",
+    "logicalPath": "source/headers/WeatherTimeline.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/WeatherTimeline.h",
+    "sha256": "8a456231a08e138cbd7180296941b678e6d7f386a6e6fcc707d03f6bb268ffa8",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/WeatherTimeline.h"
+  },
+  {
+    "path": "source/headers/Window.h",
+    "logicalPath": "source/headers/Window.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/Window.h",
+    "sha256": "5ad047e31d0ae5f6c37e6d7ba6e86f21f37dbea8d9b761860fb00c095a8b01f2",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/Window.h"
+  },
+  {
+    "path": "source/headers/celestial/CelestialRadiometry.h",
+    "logicalPath": "source/headers/celestial/CelestialRadiometry.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/celestial/CelestialRadiometry.h",
+    "sha256": "abfdd7222f121a99eb8d08bf26c5b23a18447c40ebcc53d36680ee9c481c845e",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/celestial/CelestialRadiometry.h"
+  },
+  {
+    "path": "source/headers/celestial/CelestialState.h",
+    "logicalPath": "source/headers/celestial/CelestialState.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/celestial/CelestialState.h",
+    "sha256": "f7c5206d3c05446705acb5f7621454668dd2e0ef1ebfe748c7deb85753012d97",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/celestial/CelestialState.h"
+  },
+  {
+    "path": "source/headers/celestial/EnvironmentSunTrajectory.h",
+    "logicalPath": "source/headers/celestial/EnvironmentSunTrajectory.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/celestial/EnvironmentSunTrajectory.h",
+    "sha256": "5f3759a1c3b479a840943cbd9d69e8963afb315119f9a9c982b3cab6cbc9b6ae",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/celestial/EnvironmentSunTrajectory.h"
+  },
+  {
+    "path": "source/headers/celestial/LunarEphemeris.h",
+    "logicalPath": "source/headers/celestial/LunarEphemeris.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/celestial/LunarEphemeris.h",
+    "sha256": "5797ab4d70a380ebed2d8774bd0b7b856b7167f376a959e2a98dde9bbb3a8706",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/celestial/LunarEphemeris.h"
+  },
+  {
+    "path": "source/headers/celestial/StarField.h",
+    "logicalPath": "source/headers/celestial/StarField.h",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/baseline/build-inputs/src/celestial/StarField.h",
+    "sha256": "942d47acaaeccc480d0f25f68b0ccd40b80f2c252e69311f11bb28504d860f47",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "build-inputs/src/celestial/StarField.h"
+  },
+  {
+    "path": "source/modules/AtmosphereReference.cpp",
+    "logicalPath": "source/modules/AtmosphereReference.cpp",
+    "source": "artifacts/V-ENV-06A/fix01/src/AtmosphereReference.cpp",
+    "sha256": "b506660db9ba3c403ccfbd975f63a9e4579afe789e321e7cd597954f74f5e6d6",
+    "archive": "V-ENV-06A-review.zip",
+    "entry": "fix01/src/AtmosphereReference.cpp",
+    "description": "Восстановленный исходник V-ENV-06A. Побайтовое равенство позднему OBJ при новой компиляции не установлено."
+  },
+  {
+    "path": "source/modules/CloudFaultInjection.cpp",
+    "logicalPath": "source/modules/CloudFaultInjection.cpp",
+    "source": "artifacts/V-ENV-06A/fix01/src/CloudFaultInjection.cpp",
+    "sha256": "a0f87506f32f5df63a51d0525b89cc0212ceb62f8ab43d237f87a9945590652b",
+    "archive": "V-ENV-06A-review.zip",
+    "entry": "fix01/src/CloudFaultInjection.cpp",
+    "description": "Восстановленный исходник V-ENV-06A. Побайтовое равенство позднему OBJ при новой компиляции не установлено."
+  },
+  {
+    "path": "source/modules/Common.cpp",
+    "logicalPath": "source/modules/Common.cpp",
+    "source": "artifacts/V-ENV-06A/fix01/src/Common.cpp",
+    "sha256": "da735031bd987f605ae7bcd5a371f86bc1cc1094b2533bea8e7823444689df93",
+    "archive": "V-ENV-06A-review.zip",
+    "entry": "fix01/src/Common.cpp",
+    "description": "Восстановленный исходник V-ENV-06A. Побайтовое равенство позднему OBJ при новой компиляции не установлено."
+  },
+  {
+    "path": "source/modules/NoiseVolume.cpp",
+    "logicalPath": "source/modules/NoiseVolume.cpp",
+    "source": "artifacts/V-ENV-06A/fix01/src/NoiseVolume.cpp",
+    "sha256": "4197a1a2c730f43f3e6b405bc388a03ccc54fa9220210cc8dbb5bb90d9972c18",
+    "archive": "V-ENV-06A-review.zip",
+    "entry": "fix01/src/NoiseVolume.cpp",
+    "description": "Восстановленный исходник V-ENV-06A. Побайтовое равенство позднему OBJ при новой компиляции не установлено."
+  },
+  {
+    "path": "source/modules/Renderer.cpp",
+    "logicalPath": "source/modules/Renderer.cpp",
+    "source": "artifacts/V-ENV-06A/candidate/src/Renderer.cpp",
+    "sha256": "cae95011d506a37a83f0325105785caf27ab9f06b9524ad6f048c4118bd80b8b",
+    "archive": "V-ENV-06A-review.zip",
+    "entry": "candidate/src/Renderer.cpp",
+    "description": "Восстановленный исходник V-ENV-06A. Побайтовое равенство позднему OBJ при новой компиляции не установлено."
+  },
+  {
+    "path": "source/modules/WeatherMap.cpp",
+    "logicalPath": "source/modules/WeatherMap.cpp",
+    "source": "artifacts/V-ENV-06A/fix01/src/WeatherMap.cpp",
+    "sha256": "18824b00cbe5057d367d3c1cf9678490d8e3d8c07a2c3a96de01200bca07d121",
+    "archive": "V-ENV-06A-review.zip",
+    "entry": "fix01/src/WeatherMap.cpp",
+    "description": "Восстановленный исходник V-ENV-06A. Побайтовое равенство позднему OBJ при новой компиляции не установлено."
+  },
+  {
+    "path": "source/modules/Window.cpp",
+    "logicalPath": "source/modules/Window.cpp",
+    "source": "artifacts/V-ENV-06A/fix01/src/Window.cpp",
+    "sha256": "5c2539f8526f785e665dcb28ddb13e4558749602e74e3f6cdb416fdccf2e2893",
+    "archive": "V-ENV-06A-review.zip",
+    "entry": "fix01/src/Window.cpp",
+    "description": "Восстановленный исходник V-ENV-06A. Побайтовое равенство позднему OBJ при новой компиляции не установлено."
+  },
+  {
+    "path": "source/stationary/CloudHistory.inl",
+    "logicalPath": "source/stationary/CloudHistory.inl",
+    "source": "artifacts/V-DENOISE-01/build/r10/host/CloudHistory.inl",
+    "sha256": "5f4635f00e1be3f8f71138543028aa8b52e7c557b110b7a3bd64821446a25035",
+    "archive": "V-DENOISE-02-review.zip",
+    "entry": "source-proof/preimages/host/CloudHistory.inl"
+  },
+  {
+    "path": "source/stationary/SharedCloudProbe.inl",
+    "logicalPath": "source/stationary/SharedCloudProbe.inl",
+    "source": "artifacts/V-DENOISE-01/build/r10/host/SharedCloudProbe.inl",
+    "sha256": "284d1e409804c59d789aa8ec5677bc5ae5742e946ea73bcfa1b1b9e53f444fb8",
+    "archive": "V-DENOISE-02-review.zip",
+    "entry": "source-proof/preimages/host/SharedCloudProbe.inl"
+  },
+  {
+    "path": "source/shaders/denoise/CloudDiversityLow.hlsli",
+    "logicalPath": "source/shaders/denoise/CloudDiversityLow.hlsli",
+    "source": "artifacts/V-DENOISE-01/build/r10/source/CloudDiversityLow.hlsli",
+    "sha256": "0a9715c1d9d59469517a707c2aedfe32a096be96be436670a05c5bd6ffa730bf",
+    "archive": "V-DENOISE-01-review.zip",
+    "entry": "build/r10/source/CloudDiversityLow.hlsli"
+  },
+  {
+    "path": "source/shaders/denoise/CloudRayMarch.hlsl",
+    "logicalPath": "source/shaders/denoise/CloudRayMarch.hlsl",
+    "source": "artifacts/V-DENOISE-01/build/r10/source/CloudRayMarch.hlsl",
+    "sha256": "70c2b3b6c2e8c2dbc86efb733aa0b7b0f646f7bcf68f02bc2d25db91facef0ba",
+    "archive": "V-DENOISE-01-review.zip",
+    "entry": "build/r10/source/CloudRayMarch.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/CloudRayMarchTransition.hlsl",
+    "logicalPath": "source/shaders/denoise/CloudRayMarchTransition.hlsl",
+    "source": "artifacts/V-DENOISE-01/build/r10/source/CloudRayMarchTransition.hlsl",
+    "sha256": "9ea3623227b4b1e5bef4673ada831aa77305c7c712d3613538974a5f2edbe409",
+    "archive": "V-DENOISE-01-review.zip",
+    "entry": "build/r10/source/CloudRayMarchTransition.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/CloudRayMarchTransitionDensity.hlsl",
+    "logicalPath": "source/shaders/denoise/CloudRayMarchTransitionDensity.hlsl",
+    "source": "artifacts/V-DENOISE-01/build/r10/source/CloudRayMarchTransitionDensity.hlsl",
+    "sha256": "519d7da358c92dafc5733e953a91440960a3d95012d53454ea85a568d4a8750d",
+    "archive": "V-DENOISE-01-review.zip",
+    "entry": "build/r10/source/CloudRayMarchTransitionDensity.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/CloudResolve.hlsl",
+    "logicalPath": "source/shaders/denoise/CloudResolve.hlsl",
+    "source": "artifacts/V-DENOISE-01/build/r10/source/CloudResolve.hlsl",
+    "sha256": "cd5a847d15fe9eac6a44872eaeef30942b00f4d793c7af812b7cc29f301eaf05",
+    "archive": "V-DENOISE-01-review.zip",
+    "entry": "build/r10/source/CloudResolve.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/CloudSampling.hlsli",
+    "logicalPath": "source/shaders/denoise/CloudSampling.hlsli",
+    "source": "artifacts/V-DENOISE-01/build/r10/source/CloudSampling.hlsli",
+    "sha256": "f6e7913cac5805c567baadda932827eaa7a1b3032134075bb304d21b0020e8e4",
+    "archive": "V-DENOISE-01-review.zip",
+    "entry": "build/r10/source/CloudSampling.hlsli"
+  },
+  {
+    "path": "source/shaders/denoise/panorama/CloudDiversityHigh.hlsli",
+    "logicalPath": "source/shaders/denoise/panorama/CloudDiversityHigh.hlsli",
+    "source": "artifacts/V-DENOISE-01/build/r10/source/panorama/CloudDiversityHigh.hlsli",
+    "sha256": "6ee5b4307651e19db10fd94198424e8286ea09b5847561a22a816c5c9f25d826",
+    "archive": "V-DENOISE-01-review.zip",
+    "entry": "build/r10/source/panorama/CloudDiversityHigh.hlsli"
+  },
+  {
+    "path": "source/shaders/denoise/panorama/SharedAtmosphereCloud.hlsl",
+    "logicalPath": "source/shaders/denoise/panorama/SharedAtmosphereCloud.hlsl",
+    "source": "artifacts/V-DENOISE-01/build/r10/source/panorama/SharedAtmosphereCloud.hlsl",
+    "sha256": "7ce24beab7e61cfafdc65e50df5f1a0f7ff24a0900d879b9e59631873b4aa93d",
+    "archive": "V-DENOISE-01-review.zip",
+    "entry": "build/r10/source/panorama/SharedAtmosphereCloud.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/panorama/SharedAtmosphereCloudTransition.hlsl",
+    "logicalPath": "source/shaders/denoise/panorama/SharedAtmosphereCloudTransition.hlsl",
+    "source": "artifacts/V-DENOISE-01/build/r10/source/panorama/SharedAtmosphereCloudTransition.hlsl",
+    "sha256": "e297330ecbd9923fae2bcfcc93039ef6007f3b1068c59b17d75c39ab59f0f610",
+    "archive": "V-DENOISE-01-review.zip",
+    "entry": "build/r10/source/panorama/SharedAtmosphereCloudTransition.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/panorama/CloudDiversityHigh.hlsli",
+    "logicalPath": "source/shaders/denoise/perspective/CloudDiversityHigh.hlsli",
+    "source": "artifacts/V-DENOISE-01/build/r10/source/perspective/CloudDiversityHigh.hlsli",
+    "sha256": "6ee5b4307651e19db10fd94198424e8286ea09b5847561a22a816c5c9f25d826",
+    "archive": "V-DENOISE-01-review.zip",
+    "entry": "build/r10/source/perspective/CloudDiversityHigh.hlsli"
+  },
+  {
+    "path": "source/shaders/denoise/perspective/SharedAtmosphereCloud.hlsl",
+    "logicalPath": "source/shaders/denoise/perspective/SharedAtmosphereCloud.hlsl",
+    "source": "artifacts/V-DENOISE-01/build/r10/source/perspective/SharedAtmosphereCloud.hlsl",
+    "sha256": "1b689a59278042cf97a78b2cfc4d9830b707f54d1842d4b219e2e7b131adff42",
+    "archive": "V-DENOISE-01-review.zip",
+    "entry": "build/r10/source/perspective/SharedAtmosphereCloud.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/panorama/SharedAtmosphereCloudTransition.hlsl",
+    "logicalPath": "source/shaders/denoise/perspective/SharedAtmosphereCloudTransition.hlsl",
+    "source": "artifacts/V-DENOISE-01/build/r10/source/perspective/SharedAtmosphereCloudTransition.hlsl",
+    "sha256": "e297330ecbd9923fae2bcfcc93039ef6007f3b1068c59b17d75c39ab59f0f610",
+    "archive": "V-DENOISE-01-review.zip",
+    "entry": "build/r10/source/perspective/SharedAtmosphereCloudTransition.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/perspective/SharedCloudPerspective.hlsli",
+    "logicalPath": "source/shaders/denoise/perspective/SharedCloudPerspective.hlsli",
+    "source": "artifacts/V-DENOISE-01/build/r10/source/perspective/SharedCloudPerspective.hlsli",
+    "sha256": "1a1e8dc278aff30f4d9ec3232ad05b48d903b161b7a9f06ea6c199d0c421128e",
+    "archive": "V-DENOISE-01-review.zip",
+    "entry": "build/r10/source/perspective/SharedCloudPerspective.hlsli"
+  },
+  {
+    "path": "source/shaders/denoise/perspective/SharedGroundShadow.hlsli",
+    "logicalPath": "source/shaders/denoise/perspective/SharedGroundShadow.hlsli",
+    "source": "artifacts/V-DENOISE-01/build/r10/source/perspective/SharedGroundShadow.hlsli",
+    "sha256": "8ed8d62cacb21c4027310819b0849fa5a57a887341bd3b6745bbb1fb547ea3a8",
+    "archive": "V-DENOISE-01-review.zip",
+    "entry": "build/r10/source/perspective/SharedGroundShadow.hlsli"
+  },
+  {
+    "path": "source/shaders/denoise/DynamicCloudResolve.hlsl",
+    "logicalPath": "source/shaders/denoise/DynamicCloudResolve.hlsl",
+    "source": "artifacts/V-DENOISE-02/build/r4/source/DynamicCloudResolve.hlsl",
+    "sha256": "c74824d3d4caad1b7efce91063379400117b092e1ba9ac78efc496c689b058e4",
+    "archive": "V-DENOISE-02-review.zip",
+    "entry": "source/DynamicCloudResolve.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/CloudDiversityLow.hlsli",
+    "logicalPath": "source/shaders/fix/CloudDiversityLow.hlsli",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-01/work/fix-r5/source/CloudDiversityLow.hlsli",
+    "sha256": "0a9715c1d9d59469517a707c2aedfe32a096be96be436670a05c5bd6ffa730bf",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-01-review.zip",
+    "entry": "postimages/shader/CloudDiversityLow.hlsli"
+  },
+  {
+    "path": "source/shaders/denoise/CloudRayMarch.hlsl",
+    "logicalPath": "source/shaders/fix/CloudRayMarch.hlsl",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-01/work/fix-r5/source/CloudRayMarch.hlsl",
+    "sha256": "70c2b3b6c2e8c2dbc86efb733aa0b7b0f646f7bcf68f02bc2d25db91facef0ba",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-01-review.zip",
+    "entry": "postimages/shader/CloudRayMarch.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/CloudRayMarchTransition.hlsl",
+    "logicalPath": "source/shaders/fix/CloudRayMarchTransition.hlsl",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-01/work/fix-r5/source/CloudRayMarchTransition.hlsl",
+    "sha256": "9ea3623227b4b1e5bef4673ada831aa77305c7c712d3613538974a5f2edbe409",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-01-review.zip",
+    "entry": "postimages/shader/CloudRayMarchTransition.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/CloudRayMarchTransitionDensity.hlsl",
+    "logicalPath": "source/shaders/fix/CloudRayMarchTransitionDensity.hlsl",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-01/work/fix-r5/source/CloudRayMarchTransitionDensity.hlsl",
+    "sha256": "519d7da358c92dafc5733e953a91440960a3d95012d53454ea85a568d4a8750d",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-01-review.zip",
+    "entry": "postimages/shader/CloudRayMarchTransitionDensity.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/panorama/CloudDiversityHigh.hlsli",
+    "logicalPath": "source/shaders/fix/panorama/CloudDiversityHigh.hlsli",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-01/work/fix-r5/source/panorama/CloudDiversityHigh.hlsli",
+    "sha256": "6ee5b4307651e19db10fd94198424e8286ea09b5847561a22a816c5c9f25d826",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-01-review.zip",
+    "entry": "postimages/shader/panorama/CloudDiversityHigh.hlsli"
+  },
+  {
+    "path": "source/shaders/fix/panorama/SharedAtmosphereCloud.hlsl",
+    "logicalPath": "source/shaders/fix/panorama/SharedAtmosphereCloud.hlsl",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-01/work/fix-r5/source/panorama/SharedAtmosphereCloud.hlsl",
+    "sha256": "67d9ec36ec5ac35e153c79516847eff7674e611256e5fbe16c72e9f866337eed",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-01-review.zip",
+    "entry": "postimages/shader/panorama/SharedAtmosphereCloud.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/panorama/SharedAtmosphereCloudTransition.hlsl",
+    "logicalPath": "source/shaders/fix/panorama/SharedAtmosphereCloudTransition.hlsl",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-01/work/fix-r5/source/panorama/SharedAtmosphereCloudTransition.hlsl",
+    "sha256": "e297330ecbd9923fae2bcfcc93039ef6007f3b1068c59b17d75c39ab59f0f610",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-01-review.zip",
+    "entry": "postimages/shader/panorama/SharedAtmosphereCloudTransition.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/panorama/CloudDiversityHigh.hlsli",
+    "logicalPath": "source/shaders/fix/perspective/CloudDiversityHigh.hlsli",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-01/work/fix-r5/source/perspective/CloudDiversityHigh.hlsli",
+    "sha256": "6ee5b4307651e19db10fd94198424e8286ea09b5847561a22a816c5c9f25d826",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-01-review.zip",
+    "entry": "postimages/shader/perspective/CloudDiversityHigh.hlsli"
+  },
+  {
+    "path": "source/shaders/fix/perspective/SharedAtmosphereCloud.hlsl",
+    "logicalPath": "source/shaders/fix/perspective/SharedAtmosphereCloud.hlsl",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-01/work/fix-r5/source/perspective/SharedAtmosphereCloud.hlsl",
+    "sha256": "21ec0df6c84ce512aff4dbf469b58f07a2d09928425f28c44391effff1fbbcd6",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-01-review.zip",
+    "entry": "postimages/shader/perspective/SharedAtmosphereCloud.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/panorama/SharedAtmosphereCloudTransition.hlsl",
+    "logicalPath": "source/shaders/fix/perspective/SharedAtmosphereCloudTransition.hlsl",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-01/work/fix-r5/source/perspective/SharedAtmosphereCloudTransition.hlsl",
+    "sha256": "e297330ecbd9923fae2bcfcc93039ef6007f3b1068c59b17d75c39ab59f0f610",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-01-review.zip",
+    "entry": "postimages/shader/perspective/SharedAtmosphereCloudTransition.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/perspective/SharedCloudPerspective.hlsli",
+    "logicalPath": "source/shaders/fix/perspective/SharedCloudPerspective.hlsli",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-01/work/fix-r5/source/perspective/SharedCloudPerspective.hlsli",
+    "sha256": "1a1e8dc278aff30f4d9ec3232ad05b48d903b161b7a9f06ea6c199d0c421128e",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-01-review.zip",
+    "entry": "postimages/shader/perspective/SharedCloudPerspective.hlsli"
+  },
+  {
+    "path": "source/shaders/denoise/perspective/SharedGroundShadow.hlsli",
+    "logicalPath": "source/shaders/fix/perspective/SharedGroundShadow.hlsli",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-01/work/fix-r5/source/perspective/SharedGroundShadow.hlsli",
+    "sha256": "8ed8d62cacb21c4027310819b0849fa5a57a887341bd3b6745bbb1fb547ea3a8",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-01-review.zip",
+    "entry": "postimages/shader/perspective/SharedGroundShadow.hlsli"
+  },
+  {
+    "path": "source/shaders/denoise/CloudDiversityLow.hlsli",
+    "logicalPath": "source/shaders/hybrid/CloudDiversityLow.hlsli",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-HYBRID/source/shader/CloudDiversityLow.hlsli",
+    "sha256": "0a9715c1d9d59469517a707c2aedfe32a096be96be436670a05c5bd6ffa730bf",
+    "archive": "V-CLOUD-DIVERSITY-01-HYBRID-review.zip",
+    "entry": "source/shader/CloudDiversityLow.hlsli"
+  },
+  {
+    "path": "source/shaders/denoise/CloudRayMarch.hlsl",
+    "logicalPath": "source/shaders/hybrid/CloudRayMarch.hlsl",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-HYBRID/source/shader/CloudRayMarch.hlsl",
+    "sha256": "70c2b3b6c2e8c2dbc86efb733aa0b7b0f646f7bcf68f02bc2d25db91facef0ba",
+    "archive": "V-CLOUD-DIVERSITY-01-HYBRID-review.zip",
+    "entry": "source/shader/CloudRayMarch.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/CloudRayMarchTransition.hlsl",
+    "logicalPath": "source/shaders/hybrid/CloudRayMarchTransition.hlsl",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-HYBRID/source/shader/CloudRayMarchTransition.hlsl",
+    "sha256": "9ea3623227b4b1e5bef4673ada831aa77305c7c712d3613538974a5f2edbe409",
+    "archive": "V-CLOUD-DIVERSITY-01-HYBRID-review.zip",
+    "entry": "source/shader/CloudRayMarchTransition.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/CloudRayMarchTransitionDensity.hlsl",
+    "logicalPath": "source/shaders/hybrid/CloudRayMarchTransitionDensity.hlsl",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-HYBRID/source/shader/CloudRayMarchTransitionDensity.hlsl",
+    "sha256": "519d7da358c92dafc5733e953a91440960a3d95012d53454ea85a568d4a8750d",
+    "archive": "V-CLOUD-DIVERSITY-01-HYBRID-review.zip",
+    "entry": "source/shader/CloudRayMarchTransitionDensity.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/panorama/CloudDiversityHigh.hlsli",
+    "logicalPath": "source/shaders/hybrid/panorama/CloudDiversityHigh.hlsli",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-HYBRID/source/shader/panorama/CloudDiversityHigh.hlsli",
+    "sha256": "6ee5b4307651e19db10fd94198424e8286ea09b5847561a22a816c5c9f25d826",
+    "archive": "V-CLOUD-DIVERSITY-01-HYBRID-review.zip",
+    "entry": "source/shader/panorama/CloudDiversityHigh.hlsli"
+  },
+  {
+    "path": "source/shaders/hybrid/panorama/SharedAtmosphereCloud.hlsl",
+    "logicalPath": "source/shaders/hybrid/panorama/SharedAtmosphereCloud.hlsl",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-HYBRID/source/shader/panorama/SharedAtmosphereCloud.hlsl",
+    "sha256": "3b28f039c4e76430bdbdb7837c04afbc13c2ff88af40edb3b232bb8803bb669c",
+    "archive": "V-CLOUD-DIVERSITY-01-HYBRID-review.zip",
+    "entry": "source/shader/panorama/SharedAtmosphereCloud.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/panorama/SharedAtmosphereCloudTransition.hlsl",
+    "logicalPath": "source/shaders/hybrid/panorama/SharedAtmosphereCloudTransition.hlsl",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-HYBRID/source/shader/panorama/SharedAtmosphereCloudTransition.hlsl",
+    "sha256": "e297330ecbd9923fae2bcfcc93039ef6007f3b1068c59b17d75c39ab59f0f610",
+    "archive": "V-CLOUD-DIVERSITY-01-HYBRID-review.zip",
+    "entry": "source/shader/panorama/SharedAtmosphereCloudTransition.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/panorama/CloudDiversityHigh.hlsli",
+    "logicalPath": "source/shaders/hybrid/perspective/CloudDiversityHigh.hlsli",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-HYBRID/source/shader/perspective/CloudDiversityHigh.hlsli",
+    "sha256": "6ee5b4307651e19db10fd94198424e8286ea09b5847561a22a816c5c9f25d826",
+    "archive": "V-CLOUD-DIVERSITY-01-HYBRID-review.zip",
+    "entry": "source/shader/perspective/CloudDiversityHigh.hlsli"
+  },
+  {
+    "path": "source/shaders/hybrid/perspective/SharedAtmosphereCloud.hlsl",
+    "logicalPath": "source/shaders/hybrid/perspective/SharedAtmosphereCloud.hlsl",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-HYBRID/source/shader/perspective/SharedAtmosphereCloud.hlsl",
+    "sha256": "73efebf7c88811659f4a31407b04ccc68aff28a8e723bd7c2f5d3700f5230aac",
+    "archive": "V-CLOUD-DIVERSITY-01-HYBRID-review.zip",
+    "entry": "source/shader/perspective/SharedAtmosphereCloud.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/panorama/SharedAtmosphereCloudTransition.hlsl",
+    "logicalPath": "source/shaders/hybrid/perspective/SharedAtmosphereCloudTransition.hlsl",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-HYBRID/source/shader/perspective/SharedAtmosphereCloudTransition.hlsl",
+    "sha256": "e297330ecbd9923fae2bcfcc93039ef6007f3b1068c59b17d75c39ab59f0f610",
+    "archive": "V-CLOUD-DIVERSITY-01-HYBRID-review.zip",
+    "entry": "source/shader/perspective/SharedAtmosphereCloudTransition.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/perspective/SharedCloudPerspective.hlsli",
+    "logicalPath": "source/shaders/hybrid/perspective/SharedCloudPerspective.hlsli",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-HYBRID/source/shader/perspective/SharedCloudPerspective.hlsli",
+    "sha256": "1a1e8dc278aff30f4d9ec3232ad05b48d903b161b7a9f06ea6c199d0c421128e",
+    "archive": "V-CLOUD-DIVERSITY-01-HYBRID-review.zip",
+    "entry": "source/shader/perspective/SharedCloudPerspective.hlsli"
+  },
+  {
+    "path": "source/shaders/denoise/perspective/SharedGroundShadow.hlsli",
+    "logicalPath": "source/shaders/hybrid/perspective/SharedGroundShadow.hlsli",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-HYBRID/source/shader/perspective/SharedGroundShadow.hlsli",
+    "sha256": "8ed8d62cacb21c4027310819b0849fa5a57a887341bd3b6745bbb1fb547ea3a8",
+    "archive": "V-CLOUD-DIVERSITY-01-HYBRID-review.zip",
+    "entry": "source/shader/perspective/SharedGroundShadow.hlsli"
+  },
+  {
+    "path": "source/shaders/rain/CloudDiversityLow.hlsli",
+    "logicalPath": "source/shaders/rain/CloudDiversityLow.hlsli",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-02/work/fix02-r4/source/CloudDiversityLow.hlsli",
+    "sha256": "15dc39eb23104b767911f0e9e7310a40832f029cc329659b80e201441348aa25",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-02-review-compact.zip",
+    "entry": "postimages/shader/CloudDiversityLow.hlsli"
+  },
+  {
+    "path": "source/shaders/rain/CloudDiversityRain.hlsli",
+    "logicalPath": "source/shaders/rain/CloudDiversityRain.hlsli",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-02/work/fix02-r4/source/CloudDiversityRain.hlsli",
+    "sha256": "dec004ae497a87c542e528b89d9411df3886fe44cdffa65e497cca3b84e2e60c",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-02-review-compact.zip",
+    "entry": "postimages/shader/CloudDiversityRain.hlsli"
+  },
+  {
+    "path": "source/shaders/rain/CloudRayMarch.hlsl",
+    "logicalPath": "source/shaders/rain/CloudRayMarch.hlsl",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-02/work/fix02-r4/source/CloudRayMarch.hlsl",
+    "sha256": "6f655c7c1a374d3858abae6bdb967b034feebe6a1dc38635093752360283422c",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-02-review-compact.zip",
+    "entry": "postimages/shader/CloudRayMarch.hlsl"
+  },
+  {
+    "path": "source/shaders/rain/CloudRayMarchTransition.hlsl",
+    "logicalPath": "source/shaders/rain/CloudRayMarchTransition.hlsl",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-02/work/fix02-r4/source/CloudRayMarchTransition.hlsl",
+    "sha256": "80adc0cf1aa9bb7b36f0f759f8621366569e3f54f150a14ec1a8b872b11fdf55",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-02-review-compact.zip",
+    "entry": "postimages/shader/CloudRayMarchTransition.hlsl"
+  },
+  {
+    "path": "source/shaders/rain/CloudRayMarchTransitionDensity.hlsl",
+    "logicalPath": "source/shaders/rain/CloudRayMarchTransitionDensity.hlsl",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-02/work/fix02-r4/source/CloudRayMarchTransitionDensity.hlsl",
+    "sha256": "d922ab283ceb7d75d4dfb80ed68288746b0795e55a93f931845a85f6dc51122c",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-02-review-compact.zip",
+    "entry": "postimages/shader/CloudRayMarchTransitionDensity.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/panorama/CloudDiversityHigh.hlsli",
+    "logicalPath": "source/shaders/rain/panorama/CloudDiversityHigh.hlsli",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-02/work/fix02-r4/source/panorama/CloudDiversityHigh.hlsli",
+    "sha256": "6ee5b4307651e19db10fd94198424e8286ea09b5847561a22a816c5c9f25d826",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-02-review-compact.zip"
+  },
+  {
+    "path": "source/shaders/hybrid/panorama/SharedAtmosphereCloud.hlsl",
+    "logicalPath": "source/shaders/rain/panorama/SharedAtmosphereCloud.hlsl",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-02/work/fix02-r4/source/panorama/SharedAtmosphereCloud.hlsl",
+    "sha256": "3b28f039c4e76430bdbdb7837c04afbc13c2ff88af40edb3b232bb8803bb669c",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-02-review-compact.zip",
+    "entry": "postimages/shader/panorama/SharedAtmosphereCloud.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/panorama/SharedAtmosphereCloudTransition.hlsl",
+    "logicalPath": "source/shaders/rain/panorama/SharedAtmosphereCloudTransition.hlsl",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-02/work/fix02-r4/source/panorama/SharedAtmosphereCloudTransition.hlsl",
+    "sha256": "e297330ecbd9923fae2bcfcc93039ef6007f3b1068c59b17d75c39ab59f0f610",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-02-review-compact.zip"
+  },
+  {
+    "path": "source/shaders/denoise/panorama/CloudDiversityHigh.hlsli",
+    "logicalPath": "source/shaders/rain/perspective/CloudDiversityHigh.hlsli",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-02/work/fix02-r4/source/perspective/CloudDiversityHigh.hlsli",
+    "sha256": "6ee5b4307651e19db10fd94198424e8286ea09b5847561a22a816c5c9f25d826",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-02-review-compact.zip"
+  },
+  {
+    "path": "source/shaders/hybrid/perspective/SharedAtmosphereCloud.hlsl",
+    "logicalPath": "source/shaders/rain/perspective/SharedAtmosphereCloud.hlsl",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-02/work/fix02-r4/source/perspective/SharedAtmosphereCloud.hlsl",
+    "sha256": "73efebf7c88811659f4a31407b04ccc68aff28a8e723bd7c2f5d3700f5230aac",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-02-review-compact.zip",
+    "entry": "postimages/shader/perspective/SharedAtmosphereCloud.hlsl"
+  },
+  {
+    "path": "source/shaders/denoise/panorama/SharedAtmosphereCloudTransition.hlsl",
+    "logicalPath": "source/shaders/rain/perspective/SharedAtmosphereCloudTransition.hlsl",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-02/work/fix02-r4/source/perspective/SharedAtmosphereCloudTransition.hlsl",
+    "sha256": "e297330ecbd9923fae2bcfcc93039ef6007f3b1068c59b17d75c39ab59f0f610",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-02-review-compact.zip"
+  },
+  {
+    "path": "source/shaders/denoise/perspective/SharedCloudPerspective.hlsli",
+    "logicalPath": "source/shaders/rain/perspective/SharedCloudPerspective.hlsli",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-02/work/fix02-r4/source/perspective/SharedCloudPerspective.hlsli",
+    "sha256": "1a1e8dc278aff30f4d9ec3232ad05b48d903b161b7a9f06ea6c199d0c421128e",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-02-review-compact.zip"
+  },
+  {
+    "path": "source/shaders/denoise/perspective/SharedGroundShadow.hlsli",
+    "logicalPath": "source/shaders/rain/perspective/SharedGroundShadow.hlsli",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-02/work/fix02-r4/source/perspective/SharedGroundShadow.hlsli",
+    "sha256": "8ed8d62cacb21c4027310819b0849fa5a57a887341bd3b6745bbb1fb547ea3a8",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-02-review-compact.zip"
+  },
+  {
+    "path": "source/experimental/rain/Fix02Fixtures.inl",
+    "logicalPath": "source/experimental/rain/Fix02Fixtures.inl",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-02/work/fix02-r4/host/Fix02Fixtures.inl",
+    "sha256": "a5ccbed895da025da22c5871bb6dc0bb5bb8a8293dc32bfff79f757777496193",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-02-review-compact.zip",
+    "entry": "postimages/host/Fix02Fixtures.inl"
+  },
+  {
+    "path": "source/experimental/rain/SharedCloudProbe.inl",
+    "logicalPath": "source/experimental/rain/SharedCloudProbe.inl",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-02/work/fix02-r4/host/SharedCloudProbe.inl",
+    "sha256": "b51fc81816e23e3c41c1aa4009731646f0585ed730dfe512d0da301f653601c0",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-02-review-compact.zip",
+    "entry": "postimages/host/SharedCloudProbe.inl"
+  },
+  {
+    "path": "source/fix-host/AtmosphereTransportProbe.cpp",
+    "logicalPath": "source/fix-host/AtmosphereTransportProbe.cpp",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-01/work/host-fix-r7/src/AtmosphereTransportProbe.cpp",
+    "sha256": "601716275a22e55d6e826497adc0aba7f772db3e6b9837d7a25a8ab463c44603",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-01-review.zip",
+    "entry": "postimages/host/AtmosphereTransportProbe.cpp"
+  },
+  {
+    "path": "source/fix-host/SharedCloudProbe.inl",
+    "logicalPath": "source/fix-host/SharedCloudProbe.inl",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-01/work/host-fix-r7/src/SharedCloudProbe.inl",
+    "sha256": "3adbcd5d125651df5beb64cb6568b6f5808be4327f7d3c2aef10d3e7d0c3bb7f",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-01-review.zip",
+    "entry": "postimages/host/SharedCloudProbe.inl"
+  },
+  {
+    "path": "source/experimental/rain/AtmosphereTransportProbe.cpp",
+    "logicalPath": "source/experimental/rain/AtmosphereTransportProbe.cpp",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-02/work/fix02-r4/host/AtmosphereTransportProbe.cpp",
+    "sha256": "601716275a22e55d6e826497adc0aba7f772db3e6b9837d7a25a8ab463c44603",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-02-review-compact.zip",
+    "description": "Хост work/fix02-r4. Проверенный diff непосредственно в компактном архиве относится к SharedCloudProbe/Fix02Fixtures."
+  },
+  {
+    "path": "source/experimental/rain/polish/CloudDiversityRain.hlsli",
+    "logicalPath": "source/experimental/rain/polish/CloudDiversityRain.hlsli",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-02/rain-polish/shader/CloudDiversityRain.hlsli",
+    "sha256": "0ae8d3c00de219a05a11bf48224a151be5cfbc8d6283b7c48f98ae1630385880",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-02-review-compact.zip",
+    "entry": "rain-polish/shader/CloudDiversityRain.hlsli"
+  },
+  {
+    "path": "source/ground-lineage/AtmosphereTransportProbe.cpp",
+    "logicalPath": "source/ground-lineage/AtmosphereTransportProbe.cpp",
+    "source": "artifacts/V-ENV-07-FIX-01/review/source/host/postimages/src/AtmosphereTransportProbe.cpp",
+    "sha256": "8342ed3626dfbc52bad6de422ab5e2b43179f9f72a22bc316b7fc99cb0c35288",
+    "archive": "V-ENV-07-FIX-01-review.zip",
+    "entry": "source/host/postimages/src/AtmosphereTransportProbe.cpp"
+  },
+  {
+    "path": "source/ground-lineage/SharedCloudProbe.inl",
+    "logicalPath": "source/ground-lineage/SharedCloudProbe.inl",
+    "source": "artifacts/V-ENV-07-FIX-01/review/source/host/postimages/src/SharedCloudProbe.inl",
+    "sha256": "3de68e6030c683ed3631982a82edce8ab86ec92d6d99d365152599a46e29aa69",
+    "archive": "V-ENV-07-FIX-01-review.zip",
+    "entry": "source/host/postimages/src/SharedCloudProbe.inl"
+  },
+  {
+    "path": "source/ground-lineage/GroundShadowProbe.h",
+    "logicalPath": "source/ground-lineage/GroundShadowProbe.h",
+    "source": "artifacts/V-ENV-07-FIX-01/review/source/host/postimages/src/GroundShadowProbe.h",
+    "sha256": "44f80a947275d2eb4ca8f343b4642c12441cf62d51299ce3b78829c6a6ba027d",
+    "archive": "V-ENV-07-FIX-01-review.zip",
+    "entry": "source/host/postimages/src/GroundShadowProbe.h"
+  },
+  {
+    "path": "source/shaders/foundation/NoiseGenerate.hlsl",
+    "logicalPath": "source/shaders/foundation/NoiseGenerate.hlsl",
+    "source": "artifacts/V-DENOISE-01/build/r10/runtime/shaders/NoiseGenerate.hlsl",
+    "sha256": "1fd0dd8b2d9391a509b84e0b607b30acecde0537492915cae64ba79ebfb9f118",
+    "archive": "V-DENOISE-01-review.zip",
+    "entry": "build/r10/runtime/shaders/NoiseGenerate.hlsl"
+  },
+  {
+    "path": "source/shaders/foundation/WeatherGenerate.hlsl",
+    "logicalPath": "source/shaders/foundation/WeatherGenerate.hlsl",
+    "source": "artifacts/V-DENOISE-01/build/r10/runtime/shaders/WeatherGenerate.hlsl",
+    "sha256": "c03a0b0fc9d9633665c0ab4848d918814cc27402be20e2315290744f7c6ccb1b",
+    "archive": "V-DENOISE-01-review.zip",
+    "entry": "build/r10/runtime/shaders/WeatherGenerate.hlsl"
+  },
+  {
+    "path": "source/shaders/foundation/AtmosphereLutProbe.hlsl",
+    "logicalPath": "source/shaders/foundation/AtmosphereLutProbe.hlsl",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/runtime-03A-r1/shaders/AtmosphereLutProbe.hlsl",
+    "sha256": "9fe6ad19b83a14b1c636a3cc11ca5b0d93fa0d929d42545111bd6d3c84c5d380",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "runtime/shaders/AtmosphereLutProbe.hlsl"
+  },
+  {
+    "path": "source/shaders/foundation/AtmosphereProbe.hlsl",
+    "logicalPath": "source/shaders/foundation/AtmosphereProbe.hlsl",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/runtime-03A-r1/shaders/AtmosphereProbe.hlsl",
+    "sha256": "86bafc7091c572894ab21e7f558178ece71257b525830fccdbfacc5b0070979f",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "runtime/shaders/AtmosphereProbe.hlsl"
+  },
+  {
+    "path": "source/shaders/foundation/AtmosphereTransport.hlsl",
+    "logicalPath": "source/shaders/foundation/AtmosphereTransport.hlsl",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/runtime-03A-r1/shaders/AtmosphereTransport.hlsl",
+    "sha256": "eae6d5e1021176811297f33112d467c00d06e1430804261c34cb70a4b1bc0afe",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "runtime/shaders/AtmosphereTransport.hlsl"
+  },
+  {
+    "path": "source/shaders/foundation/AtmosphereTransportSky.hlsl",
+    "logicalPath": "source/shaders/foundation/AtmosphereTransportSky.hlsl",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/runtime-03A-r1/shaders/AtmosphereTransportSky.hlsl",
+    "sha256": "f4821a4e589c49d0ace51110ec8e85ab6981954c72f5f7b64b41f2885df4d408",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "runtime/shaders/AtmosphereTransportSky.hlsl"
+  },
+  {
+    "path": "source/shaders/foundation/AtmosphereTransportAP.hlsl",
+    "logicalPath": "source/shaders/foundation/AtmosphereTransportAP.hlsl",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/runtime-03A-r1/shaders/AtmosphereTransportAP.hlsl",
+    "sha256": "072a30acaef21df64d81319808efd5dcb2f68677f257352b2c4bbf096efd2339",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "runtime/shaders/AtmosphereTransportAP.hlsl"
+  },
+  {
+    "path": "source/shaders/foundation/CelestialSky.hlsl",
+    "logicalPath": "source/shaders/foundation/CelestialSky.hlsl",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/runtime-03A-r1/shaders/CelestialSky.hlsl",
+    "sha256": "ea3d2a512a784ab1585a0b0491916ce9ea0d62274ae7ebacbd1be9fa12080169",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "runtime/shaders/CelestialSky.hlsl"
+  },
+  {
+    "path": "source/shaders/foundation/CloudRayMath.hlsli",
+    "logicalPath": "source/shaders/foundation/CloudRayMath.hlsli",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/runtime-03A-r1/shaders/CloudRayMath.hlsli",
+    "sha256": "f4ad3cd83e9e226a21dfa30ccc01dafec72a2928cc93bcd90d7c1f0bd8dbd5f0",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "runtime/shaders/CloudRayMath.hlsli"
+  },
+  {
+    "path": "source/shaders/foundation/CloudReferenceDensity.hlsl",
+    "logicalPath": "source/shaders/foundation/CloudReferenceDensity.hlsl",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/runtime-03A-r1/shaders/CloudReferenceDensity.hlsl",
+    "sha256": "1c1c4057de1330819ce17aa5bdb4884542844f0c9d699cae453899ff077ab4fc",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "runtime/shaders/CloudReferenceDensity.hlsl"
+  },
+  {
+    "path": "source/shaders/foundation/CloudTransitionSampling.hlsl",
+    "logicalPath": "source/shaders/foundation/CloudTransitionSampling.hlsl",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/runtime-03A-r1/shaders/CloudTransitionSampling.hlsl",
+    "sha256": "99ff3019e5dfff75fca3c62c8b3d0d5ee288480da7666f33b53d86db63ee948a",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "runtime/shaders/CloudTransitionSampling.hlsl"
+  },
+  {
+    "path": "source/shaders/foundation/SharedAtmosphereCloud.hlsl",
+    "logicalPath": "source/shaders/foundation/SharedAtmosphereCloud.hlsl",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/runtime-03A-r1/shaders/SharedAtmosphereCloud.hlsl",
+    "sha256": "ff053351f845148864e56bb2e55511ade4bcb6cf892794b7d95933bd373eb8af",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "runtime/shaders/SharedAtmosphereCloud.hlsl"
+  },
+  {
+    "path": "source/shaders/foundation/SharedAtmosphereCloudTransition.hlsl",
+    "logicalPath": "source/shaders/foundation/SharedAtmosphereCloudTransition.hlsl",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/runtime-03A-r1/shaders/SharedAtmosphereCloudTransition.hlsl",
+    "sha256": "e297330ecbd9923fae2bcfcc93039ef6007f3b1068c59b17d75c39ab59f0f610",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "runtime/shaders/SharedAtmosphereCloudTransition.hlsl"
+  },
+  {
+    "path": "source/shaders/foundation/CloudRayMarch.hlsl",
+    "logicalPath": "source/shaders/foundation/CloudRayMarch.hlsl",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/runtime-03A-r1/shaders/CloudRayMarch.hlsl",
+    "sha256": "2db7317f47b0b8342ea319d2d62f9dedc901b60638fcf9750deb071989a27fcb",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "runtime/shaders/CloudRayMarch.hlsl"
+  },
+  {
+    "path": "source/shaders/foundation/CloudRayMarchTransition.hlsl",
+    "logicalPath": "source/shaders/foundation/CloudRayMarchTransition.hlsl",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/runtime-03A-r1/shaders/CloudRayMarchTransition.hlsl",
+    "sha256": "d2f44286f159f0846a8fcd7ec9c008852202c705adc5cb23a83596b9d3e67472",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "runtime/shaders/CloudRayMarchTransition.hlsl"
+  },
+  {
+    "path": "source/shaders/foundation/CloudRayMarchTransitionDensity.hlsl",
+    "logicalPath": "source/shaders/foundation/CloudRayMarchTransitionDensity.hlsl",
+    "source": "artifacts/V-ENV-06B-03A-03D/work/runtime-03A-r1/shaders/CloudRayMarchTransitionDensity.hlsl",
+    "sha256": "238095110081b1ec0d6b045c6b081dc7d5ce87e10e40c73abff27d91fa57e6d3",
+    "archive": "V-ENV-06B-02B-02E-review.zip",
+    "entry": "runtime/shaders/CloudRayMarchTransitionDensity.hlsl"
+  },
+  {
+    "path": "scripts/frozen/V-DENOISE-02/Run.cjs",
+    "logicalPath": "scripts/frozen/V-DENOISE-02/Run.cjs",
+    "source": "artifacts/V-DENOISE-02/Run.cjs",
+    "sha256": "69d1c9684d1d3049892ea95b9e6145d6b7a3dfdbf95d42e01e2316468a3a64ce",
+    "archive": "V-DENOISE-02-review.zip",
+    "entry": "Run.cjs"
+  },
+  {
+    "path": "scripts/frozen/V-DENOISE-02/Verify.cjs",
+    "logicalPath": "scripts/frozen/V-DENOISE-02/Verify.cjs",
+    "source": "artifacts/V-DENOISE-02/Verify.cjs",
+    "sha256": "174fd30c2ab4a70db6221002a508c1de236f3381b24cf702f01ac1132c958861",
+    "archive": "V-DENOISE-02-review.zip",
+    "entry": "Verify.cjs"
+  },
+  {
+    "path": "scripts/frozen/V-DENOISE-02/HostOverlay.cjs",
+    "logicalPath": "scripts/frozen/V-DENOISE-02/HostOverlay.cjs",
+    "source": "artifacts/V-DENOISE-02/HostOverlay.cjs",
+    "sha256": "defb1410340b8d7618fdbebb721be20848c75b9a59a39f819d979fa2e4fbdc50",
+    "archive": "V-DENOISE-02-review.zip",
+    "entry": "HostOverlay.cjs"
+  },
+  {
+    "path": "scripts/frozen/V-DENOISE-01/Run.cjs",
+    "logicalPath": "scripts/frozen/V-DENOISE-01/Run.cjs",
+    "source": "artifacts/V-DENOISE-01/Run.cjs",
+    "sha256": "ebc11d14136f64b56d2c29844fbbeaaabc0dc7bb5ec90d168812c5bfc03b0a15",
+    "archive": "V-DENOISE-01-review.zip",
+    "entry": "Run.cjs"
+  },
+  {
+    "path": "scripts/frozen/V-DENOISE-01/Verify.cjs",
+    "logicalPath": "scripts/frozen/V-DENOISE-01/Verify.cjs",
+    "source": "artifacts/V-DENOISE-01/Verify.cjs",
+    "sha256": "0dc60684876583ac570091576349fd700c750541658fba7fe5ba9ccc2b6e1c56",
+    "archive": "V-DENOISE-01-review.zip",
+    "entry": "Verify.cjs"
+  },
+  {
+    "path": "scripts/frozen/V-DENOISE-01/Compare.cjs",
+    "logicalPath": "scripts/frozen/V-DENOISE-01/Compare.cjs",
+    "source": "artifacts/V-DENOISE-01/Compare.cjs",
+    "sha256": "52c5b921a6b3163ef06ea4fd90f0352be18e0797459a1fae38c98fc55a6833e2",
+    "archive": "V-DENOISE-01-review.zip",
+    "entry": "Compare.cjs"
+  },
+  {
+    "path": "scripts/frozen/V-DENOISE-01/Physical.cjs",
+    "logicalPath": "scripts/frozen/V-DENOISE-01/Physical.cjs",
+    "source": "artifacts/V-DENOISE-01/Physical.cjs",
+    "sha256": "dd7a889745997cd4efb5b8dcdd1ecac18d0751d799ac8afa85b8929bb9bcfe08",
+    "archive": "V-DENOISE-01-review.zip",
+    "entry": "Physical.cjs"
+  },
+  {
+    "path": "scripts/frozen/V-DENOISE-01/Regress.cjs",
+    "logicalPath": "scripts/frozen/V-DENOISE-01/Regress.cjs",
+    "source": "artifacts/V-DENOISE-01/Regress.cjs",
+    "sha256": "05756fcab6abaa956b493fb73c3b493c0fc9d055de4a02cee9c84633595330e3",
+    "archive": "V-DENOISE-01-review.zip",
+    "entry": "Regress.cjs"
+  },
+  {
+    "path": "scripts/frozen/V-DENOISE-01/Stbn.cjs",
+    "logicalPath": "scripts/frozen/V-DENOISE-01/Stbn.cjs",
+    "source": "artifacts/V-DENOISE-01/Stbn.cjs",
+    "sha256": "22fd5988ee1f6fdc6a5c32bf0c265117a7fe0f5817418636fb4198c958ba6fd5",
+    "archive": "V-DENOISE-01-review.zip",
+    "entry": "Stbn.cjs"
+  },
+  {
+    "path": "tests/Verify-Slab.cpp",
+    "logicalPath": "tests/Verify-Slab.cpp",
+    "source": "artifacts/V-CLOUD-DIVERSITY-01-FIX-01/review/Verify-Slab.cpp",
+    "sha256": "1a33e06b455a40701b405924f5fb1c264c1a2cf0085a0e28c6b6b8f37dc34bc1",
+    "archive": "V-CLOUD-DIVERSITY-01-FIX-01-review.zip",
+    "entry": "Verify-Slab.cpp"
+  },
+  {
+    "path": "evidence/r4-CLOSEOUT.md",
+    "logicalPath": "evidence/r4-CLOSEOUT.md",
+    "source": "artifacts/V-DENOISE-02/CLOSEOUT.md",
+    "sha256": "c65a55650801f3cf0d68e462f38c6e35b889afb1067edb8d2288deea41af5aca",
+    "archive": "V-DENOISE-02-review.zip",
+    "entry": "CLOSEOUT.md"
+  },
+  {
+    "path": "evidence/r4-ALGORITHM-SELECTION.md",
+    "logicalPath": "evidence/r4-ALGORITHM-SELECTION.md",
+    "source": "artifacts/V-DENOISE-02/ALGORITHM-SELECTION.md",
+    "sha256": "38d6cc2a1fd30f17d040101ba710cccc2fefb1584820fd33ed32719b1078e7b3",
+    "archive": "V-DENOISE-02-review.zip",
+    "entry": "ALGORITHM-SELECTION.md"
+  },
+  {
+    "path": "evidence/r4-PROTOCOL.md",
+    "logicalPath": "evidence/r4-PROTOCOL.md",
+    "source": "artifacts/V-DENOISE-02/PROTOCOL.md",
+    "sha256": "b84a8f0f9471cda51a05c043f021371d766eed0de6b01dffde7fbf0e4973dc3b",
+    "archive": "V-DENOISE-02-review.zip",
+    "entry": "PROTOCOL.md"
+  },
+  {
+    "path": "evidence/r4-source.patch",
+    "logicalPath": "evidence/r4-source.patch",
+    "source": "artifacts/V-DENOISE-02/source.patch",
+    "sha256": "e28ecb38c3f9f33f92bbac8a37a95afc1f83f7024b12dd7cb01139e194f3a2aa",
+    "archive": "V-DENOISE-02-review.zip",
+    "entry": "source.patch"
+  },
+  {
+    "path": "evidence/algorithm-matrix.csv",
+    "logicalPath": "evidence/algorithm-matrix.csv",
+    "source": "artifacts/V-DENOISE-02/metrics/algorithm-matrix.csv",
+    "sha256": "9964add5ff5e514111e2ff82c6e5a5ac75a5a2b083c9ffa777657c5d5a4fea17",
+    "archive": "V-DENOISE-02-review.zip",
+    "entry": "metrics/algorithm-matrix.csv"
+  },
+  {
+    "path": "evidence/r4-products.sha256",
+    "logicalPath": "evidence/r4-products.sha256",
+    "source": "artifacts/V-DENOISE-02/build/r4/products.sha256",
+    "sha256": "891ab254cbf1ca6f7a90e8c404f8cc0a728a3c8077e77c3c9bfd2f5ec4f659ce",
+    "archive": "V-DENOISE-02-review.zip",
+    "entry": "build/r4/products.sha256"
+  },
+  {
+    "path": "evidence/r10-products.sha256",
+    "logicalPath": "evidence/r10-products.sha256",
+    "source": "artifacts/V-DENOISE-01/build/r10/products.sha256",
+    "sha256": "5f20f32c403f34bd693101c185aaf1b558afe3fc6dcf3344b6acc171f0d12868",
+    "archive": "V-DENOISE-01-review.zip",
+    "entry": "build/r10/products.sha256"
+  }
+]

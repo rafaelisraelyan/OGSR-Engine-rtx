@@ -1,0 +1,352 @@
+diff --git a/host/CloudHistory.inl b/host/CloudHistory.inl
+index e030575..93f8527 100644
+--- a/host/CloudHistory.inl
++++ b/host/CloudHistory.inl
+@@ -2,10 +2,15 @@
+ constexpr UINT64 DenoiseRawStride = 64;
+ constexpr UINT64 DenoiseHistoryStride = 64;
+ constexpr UINT64 DenoiseResultStride = 80;
++constexpr UINT64 DynamicHistoryStride = 144;
++constexpr UINT64 DynamicResultStride = 128;
++
++#include "CloudMotion.inl"
+ 
+ struct DenoiseSettings
+ {
+     UINT enabled, sampling, mode, frames, width, height, seed, primary, timing, resetTest, compact;
++    UINT reprojection, policy, fixture, frameRate, spatial, captureAll, mutation;
+     bool Active() const { return enabled != 0; }
+ };
+ 
+@@ -38,7 +43,10 @@ DenoiseSettings ReadDenoiseSettings()
+         ReadDenoiseNumber(L"OGSR_DENOISE_WIDTH",1600), ReadDenoiseNumber(L"OGSR_DENOISE_HEIGHT",900),
+         ReadDenoiseNumber(L"OGSR_DENOISE_SEED",1024), ReadDenoiseNumber(L"OGSR_DENOISE_PRIMARY",12288),
+         ReadViewOption(L"OGSR_DENOISE_TIMING",1), ReadViewOption(L"OGSR_DENOISE_RESET_TEST",1),
+-        ReadViewOption(L"OGSR_DENOISE_COMPACT",1)
++        ReadViewOption(L"OGSR_DENOISE_COMPACT",1), ReadViewOption(L"OGSR_DENOISE_REPROJECT",3),
++        ReadViewOption(L"OGSR_DENOISE_POLICY",2), ReadDenoiseNumber(L"OGSR_DENOISE_FIXTURE",14),
++        ReadDenoiseNumber(L"OGSR_DENOISE_RATE",240), ReadViewOption(L"OGSR_DENOISE_SPATIAL",1),
++        ReadViewOption(L"OGSR_DENOISE_CAPTURE_ALL",1), ReadViewOption(L"OGSR_DENOISE_MUTATION",3)
+     };
+ }
+ 
+@@ -80,6 +88,8 @@ void PrepareDenoiseCases(std::vector<SharedCloudCase>& scenes, const DenoiseSett
+     if (settings.resetTest && (scenes.size() != 1 || settings.frames != 20 || settings.timing))
+         Fail("Reset fixture requires one scene and 20 captured frames");
+ 
++    if (settings.fixture && settings.resetTest)
++        Fail("Choose either the dynamic fixture or the r10 reset fixture");
+     auto fixtures = std::move(scenes);
+     scenes.clear();
+     for (auto shot : fixtures)
+@@ -106,7 +116,10 @@ void PrepareDenoiseCases(std::vector<SharedCloudCase>& scenes, const DenoiseSett
+                 if (index == 18) shot.denoiseSampling = settings.sampling == 1 ? 2 : 1;
+                 if (index == 20) ++shot.epoch;
+             }
+-            scenes.push_back(shot);
++            auto frame = shot;
++            frame.denoiseFrameSeconds = 1.0f / float(settings.frameRate ? settings.frameRate : 60u);
++            ApplyCloudMotionFixture(frame,settings.fixture,frame.denoiseFrameSeconds * float(index - 1),index);
++            scenes.push_back(std::move(frame));
+             shot.resizeProbe = false;
+             shot.denoiseFault = 0;
+         }
+@@ -123,7 +136,7 @@ static_assert(sizeof(DenoiseResolveOptions)==16*sizeof(UINT));
+ 
+ ComPtr<ID3D12RootSignature> DenoiseLayout(ID3D12Device* device)
+ {
+-    D3D12_ROOT_PARAMETER parameters[6]{};
++    D3D12_ROOT_PARAMETER parameters[7]{};
+     parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+     parameters[0].Constants = {0,0,sizeof(DenoiseResolveOptions)/sizeof(UINT)};
+     for (UINT i = 1; i <= 3; ++i)
+@@ -136,6 +149,8 @@ ComPtr<ID3D12RootSignature> DenoiseLayout(ID3D12Device* device)
+         parameters[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+         parameters[i].Descriptor = {i-4,0};
+     }
++    parameters[6].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
++    parameters[6].Descriptor = {1,0};
+     D3D12_ROOT_SIGNATURE_DESC desc{};
+     desc.NumParameters = std::size(parameters);
+     desc.pParameters = parameters;
+@@ -172,9 +187,12 @@ public:
+         if (settings.timing && settings.resetTest)
+             Fail("Reset evidence requires readback");
+         layout = DenoiseLayout(device);
+-        temporal = Pipeline(device,layout.Get(),"CloudResolve.hlsl","ResolveTemporal",true,"-denoise");
+-        spatial = Pipeline(device,layout.Get(),"CloudResolve.hlsl","ResolveSpatial",true,"-denoise");
+-        compose = Pipeline(device,layout.Get(),"CloudResolve.hlsl","ComposeResolved",true,"-denoise");
++        const char* resolve = settings.reprojection ? "DynamicCloudResolve.hlsl" : "CloudResolve.hlsl";
++        if (settings.reprojection)
++            motionUpload = Buffer(device,256,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
++        temporal = Pipeline(device,layout.Get(),resolve,"ResolveTemporal",true,"-denoise");
++        spatial = Pipeline(device,layout.Get(),resolve,"ResolveSpatial",true,"-denoise");
++        compose = Pipeline(device,layout.Get(),resolve,"ComposeResolved",true,"-denoise");
+         constexpr UINT rankBytes = 32u*32u*32u;
+         ranks = Buffer(device,rankBytes,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
+         std::ifstream file(ExecutableDirectory()/"stbn.bin",std::ios::binary);
+@@ -191,6 +209,7 @@ public:
+     template<class... InputFields>
+     void Prepare(UINT newWidth, UINT newHeight, UINT step, UINT newFault, bool panorama,
+         UINT frameMode, UINT frameSampling, Float4 frameLowBounds,
++        const CloudMotionFrame& current, const std::array<UINT64, 8>& motionIdentity,
+         const InputFields&... fields)
+     {
+         std::vector<char> next;
+@@ -210,17 +229,46 @@ public:
+             width = newWidth;
+             height = newHeight;
+             raw = Allocate(DenoiseRawStride);
+-            history[0] = Allocate(DenoiseHistoryStride);
+-            history[1] = Allocate(DenoiseHistoryStride);
++            history[0] = Allocate(HistoryStride());
++            history[1] = Allocate(HistoryStride());
+             filtered = {};
+-            result = Allocate(DenoiseResultStride);
++            result = Allocate(ResultStride());
+         }
+         if (SpatialEnabled() && !filtered.resource)
+-            filtered = Allocate(DenoiseHistoryStride);
+-        reset = resized || step == 1 || key != next;
++            filtered = Allocate(HistoryStride());
++        const bool stationary = key == next;
++        reset = resized || step == 1 || (settings.reprojection ?
++            !hasCompletedMotion || motionIdentity != completedIdentity || frameMode != completedMode ||
++                frameSampling != completedSampling : !stationary);
++        key = std::move(next);
++        if (settings.reprojection)
++        {
++            if (!panorama && current.projection.mode != 1)
++                Fail("Dynamic cloud history requires the packed perspective mode 1");
++            pendingMotion = current;
++            pendingIdentity = motionIdentity;
++            motionConstants = MakeCloudMotionConstants(current,reset ? current : completedMotion,
++                settings.reprojection,settings.policy,step,stationary);
++            if (settings.mutation == 1u)
++            {
++                motionConstants.lowWindDelta.x = -motionConstants.lowWindDelta.x;
++                motionConstants.lowWindDelta.z = -motionConstants.lowWindDelta.z;
++                motionConstants.highWindDelta.x = -motionConstants.highWindDelta.x;
++                motionConstants.highWindDelta.z = -motionConstants.highWindDelta.z;
++            }
++            if (settings.mutation == 2u)
++                std::swap(motionConstants.lowWindDelta,motionConstants.highWindDelta);
++            if (settings.mutation == 3u)
++                motionConstants.previousForward.z *= -1.0f;
++            void* mapped = nullptr;
++            const D3D12_RANGE noRead{0,0};
++            const D3D12_RANGE written{0,sizeof(motionConstants)};
++            ThrowIfFailed(motionUpload->Map(0,&noRead,&mapped),"Map motion frame snapshot");
++            std::memcpy(mapped,&motionConstants,sizeof(motionConstants));
++            motionUpload->Unmap(0,&written);
++        }
+         if (reset)
+         {
+-            key = std::move(next);
+             ++generation;
+             sequence = 0;
+         }
+@@ -251,12 +299,13 @@ public:
+         list->SetComputeRootShaderResourceView(1,raw.Address());
+         list->SetComputeRootShaderResourceView(2,before.Address());
+         list->SetComputeRootUnorderedAccessView(4,after.Address());
+-        Dispatch(list,queries,tick,temporal.Get());
+-        after.SetState(list,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+-
++        if (settings.reprojection)
++            list->SetComputeRootConstantBufferView(6,motionUpload->GetGPUVirtualAddress());
+         TransitionResource(list,output,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+         list->SetComputeRootShaderResourceView(3,output->GetGPUVirtualAddress());
++        Dispatch(list,queries,tick,temporal.Get());
++        after.SetState(list,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+         auto* estimate = &after;
+         if (SpatialEnabled())
+         {
+@@ -283,7 +332,9 @@ public:
+     }
+ 
+     UINT64 RawBytes() const { return UINT64(width)*height*DenoiseRawStride; }
+-    UINT64 ResultBytes() const { return UINT64(width)*height*DenoiseResultStride; }
++    UINT64 ResultBytes() const { return UINT64(width)*height*ResultStride(); }
++    UINT64 ResultStride() const { return settings.reprojection ? DynamicResultStride : DenoiseResultStride; }
++    const CloudMotionConstants& MotionConstants() const { return motionConstants; }
+ 
+     void Copy(ID3D12GraphicsCommandList* list, ID3D12Resource* readback, UINT64 offset, bool copyRaw)
+     {
+@@ -301,9 +352,17 @@ public:
+     {
+         published = 1-published;
+         ++sequence;
++        if (settings.reprojection)
++        {
++            completedMotion = pendingMotion;
++            completedIdentity = pendingIdentity;
++            completedMode = mode;
++            completedSampling = sampling;
++            hasCompletedMotion = true;
++        }
+     }
+ 
+-    void Invalidate() { key.clear(); }
++    void Invalidate() { key.clear(); hasCompletedMotion = false; }
+ 
+     UINT Generation() const { return generation; }
+     UINT Sequence() const { return sequence; }
+@@ -318,7 +377,8 @@ private:
+             D3D12_RESOURCE_STATE_COMMON,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)};
+     }
+ 
+-    bool SpatialEnabled() const { return mode == 1u || mode == 4u; }
++    UINT64 HistoryStride() const { return settings.reprojection ? DynamicHistoryStride : DenoiseHistoryStride; }
++    bool SpatialEnabled() const { return settings.reprojection ? settings.spatial != 0 : mode == 1u || mode == 4u; }
+ 
+     void Dispatch(ID3D12GraphicsCommandList* list, ID3D12QueryHeap* queries, UINT tick,
+         ID3D12PipelineState* state) const
+@@ -333,7 +393,12 @@ private:
+     DenoiseSettings settings;
+     ComPtr<ID3D12RootSignature> layout;
+     ComPtr<ID3D12PipelineState> temporal, spatial, compose;
+-    ComPtr<ID3D12Resource> ranks;
++    ComPtr<ID3D12Resource> ranks, motionUpload;
++    CloudMotionFrame pendingMotion{}, completedMotion{};
++    CloudMotionConstants motionConstants{};
++    std::array<UINT64, 8> pendingIdentity{}, completedIdentity{};
++    UINT completedMode = 0, completedSampling = 0;
++    bool hasCompletedMotion = false;
+     DenoiseBuffer raw, history[2], filtered, result;
+     std::vector<char> key;
+     UINT width = 0, height = 0, generation = 0, sequence = 0, published = 0, fault = 0;
+diff --git a/host/SharedCloudProbe.inl b/host/SharedCloudProbe.inl
+index b59147c..96863b7 100644
+--- a/host/SharedCloudProbe.inl
++++ b/host/SharedCloudProbe.inl
+@@ -150,6 +150,8 @@ struct SharedCloudCase
+     std::optional<float> fixWeatherType;
+     std::string groundFixScene;
+     UINT denoiseStep=0, denoiseFault=0, denoiseMode=UINT_MAX, denoiseSampling=UINT_MAX;
++    double denoiseLowSeconds=0, denoiseHighSeconds=0;
++    float denoiseFovScale=1, denoiseFrameSeconds=0;
+ };
+ 
+ std::vector<SharedCloudCase> DynamicSharedCases(const std::filesystem::path& directory)
+@@ -823,6 +825,8 @@ void ProbeSharedCloud(Renderer& renderer, ID3D12RootSignature* layout, const Sha
+     csv << ",evaluate_start,evaluate_end,disk_allocation_bytes,record_ms,submit_ms";
+     if (visualSmoke)
+         csv << ",visual_mode,weather_kind,source_weather,target_weather,weather_mix,wind_x_m,wind_z_m,moon_y,ground_steps";
++    if (denoiseFixtures && denoise.fixture)
++        csv << ",transition_selector,source_weight,target_weight,outer_weight";
+     csv << '\n';
+     std::ofstream viewCsv;
+     if (pipelines.frontend.fixtures || pipelines.frontend.enabled)
+@@ -918,7 +922,8 @@ void ProbeSharedCloud(Renderer& renderer, ID3D12RootSignature* layout, const Sha
+         const UINT64 size = regions.frameBytes+metadataSize;
+         const auto discontinuity = !dynamic || frame == 1 ? celestial::Discontinuity::FirstSample :
+             lastEpoch != scene.epoch ? celestial::Discontinuity::Seek : celestial::Discontinuity::None;
+-        const celestial::TimeSample time{ms,ms,frame,queued || benchmark ? 1u : frame,scene.epoch,1,scene.paused,discontinuity};
++        const UINT64 session=queued || benchmark || denoise.reprojection || denoise.fixture ? 1u : frame;
++        const celestial::TimeSample time{ms,ms,frame,session,scene.epoch,1,scene.paused,discontinuity};
+         lastEpoch = scene.epoch;
+         const auto sun = !scene.fixSunFixture && (visualSmoke || dynamic || scene.replayDynamic) ? celestial::CaptureSun01(time) :
+             celestial::Capture(time,celestial::SolarSource::DirectionFixture,Direction(scene.sunElevation,scene.sunAzimuth));
+@@ -955,6 +960,8 @@ void ProbeSharedCloud(Renderer& renderer, ID3D12RootSignature* layout, const Sha
+             advection.Advance(2,std::max(elapsed-7200.0,0.0),{-.08,.25},false);
+             wind = advection.Snapshot();
+         }
++        wind.displacement.x += scene.denoiseLowSeconds * 6.0;
++        wind.displacement.z += scene.denoiseLowSeconds * 3.0;
+         auto cloud = scene.timeline ? SharedTimelineConstants(*scene.timeline,camera,width,height,wind) :
+             scene.mixed ? clouds::BuildTransitionCloudConstants(camera,clouds::LerpCloudParams(a,b,.5f),
+             a,b,.5f,width,height,wind,clouds::CloudDebugMode::Final) :
+@@ -970,6 +977,8 @@ void ProbeSharedCloud(Renderer& renderer, ID3D12RootSignature* layout, const Sha
+         if (scene.fixWeatherType)
+             cloud.weatherA.y += *scene.fixWeatherType;
+         const bool mixed = cloud.transitionParams.x > 1.5f;
++        const auto upperWind = clouds::FixedCloudAdvection(
++            wind.timeSeconds + scene.diversityHighWindSeconds + scene.denoiseHighSeconds,{12.0,-17.0});
+         const bool diversityActive = pipelines.diversity && (mixed || cloud.stormFrontParams2.w <= 0.5f);
+         if (diversityActive)
+         {
+@@ -988,7 +997,6 @@ void ProbeSharedCloud(Renderer& renderer, ID3D12RootSignature* layout, const Sha
+                 scaleLow(cloud.transitionTarget);
+                 scaleLow(cloud.transitionOuter);
+             }
+-            const auto upperWind = clouds::FixedCloudAdvection(wind.timeSeconds+scene.diversityHighWindSeconds,{12.0,-17.0});
+             cloud.referenceMacro3.z = float(std::fmod(upperWind.displacement.x,320000.0));
+             cloud.referenceMacro3.w = float(std::fmod(upperWind.displacement.z,320000.0));
+             cloud.visualFlags.z = zeroHigh ? 0.0f : DiversityCoverage(scene);
+@@ -1017,6 +1025,8 @@ void ProbeSharedCloud(Renderer& renderer, ID3D12RootSignature* layout, const Sha
+         {
+             projection = ground.mode ? GroundShadowProjection(width,height,yaw,pitch) :
+                 FixedPerspective(width,height,pipelines.projection);
++            projection.right.w *= scene.denoiseFovScale;
++            projection.up.w *= scene.denoiseFovScale;
+             projectionCb = upload(&projection,sizeof(projection),256);
+         }
+         ComPtr<ID3D12Resource> apInput;
+@@ -1054,16 +1064,22 @@ void ProbeSharedCloud(Renderer& renderer, ID3D12RootSignature* layout, const Sha
+             const Float4 bounds{(threeState ? cloud.transitionParams.z : cloud.cameraForwardLayerBottom.w-margin)*.001f,
+                 (threeState ? cloud.transitionParams.w : cloud.layerShape.x+margin)*.001f,cloud.shaping.y*.001f,
+                 cloud.cameraPositionTime.y*.001f};
++            const auto& position=cloud.cameraPositionTime;
++            const CloudMotionFrame motion{{position.x,position.y,position.z,0},bounds,projection,
++                light.sun,lunar.sun,light.irradiance,lunar.irradiance,CloudMotionWeather(scene),
++                wind.displacement,upperWind.displacement,scene.denoiseFrameSeconds};
++            const std::array<UINT64, 8> motionIdentity{time.session,time.timeEpoch,mediumGeneration,scene.sources,
++                scene.enabled,pipelines.projection,projection.mode,scene.paused};
+             frameDenoise->Prepare(width,height,scene.denoiseStep,scene.denoiseFault,!pipelines.projection,
+                 scene.denoiseMode==UINT_MAX ? denoise.mode : scene.denoiseMode,
+                 scene.denoiseSampling==UINT_MAX ? denoise.sampling : scene.denoiseSampling,bounds,
+-                identity,advection,inputs,cloud,projection,celestialOptions);
++                motion,motionIdentity,identity,advection,inputs,cloud,projection,celestialOptions);
+         }
+         else if (cloudHistory)
+             cloudHistory->Invalidate();
+         const UINT captureStep=scene.denoiseStep;
+         const bool captureDenoise=denoiseFixtures && !timestampsOnly &&
+-            (denoise.resetTest || count<=576 || captureStep==1 || captureStep==4 || captureStep==8 ||
++            (denoise.captureAll || denoise.resetTest || count<=576 || captureStep==1 || captureStep==4 || captureStep==8 ||
+              captureStep==16 || captureStep==32 || captureStep==denoise.frames);
+         UINT phaseCode=pipelines.frontend.phase;
+         bool historyReset=false;
+@@ -1435,7 +1451,7 @@ void ProbeSharedCloud(Renderer& renderer, ID3D12RootSignature* layout, const Sha
+             for (UINT pixel=0; pixel<count; ++pixel)
+             {
+                 if (frameDenoise)
+-                    std::memcpy(preview[pixel].data(),read+denoiseOffset+DenoiseResultStride*pixel+8*sizeof(float),3*sizeof(float));
++                    std::memcpy(preview[pixel].data(),read+denoiseOffset+frameDenoise->ResultStride()*pixel+8*sizeof(float),3*sizeof(float));
+                 else
+                 {
+                     const UINT64 plane=pipelines.projection ? 0 : 5*planeBytes;
+@@ -1451,6 +1467,17 @@ void ProbeSharedCloud(Renderer& renderer, ID3D12RootSignature* layout, const Sha
+         {
+             Write(directory/(name+".raw-medium.f32"),read+denoiseOffset,frameDenoise->RawBytes());
+             Write(directory/(name+".resolved.f32"),read+denoiseOffset+frameDenoise->RawBytes(),frameDenoise->ResultBytes());
++            if (denoise.reprojection)
++            {
++                const auto& motion=frameDenoise->MotionConstants();
++                Write(directory/(name+".motion"),&motion,sizeof(motion));
++                std::vector<Float4> gpuRays(count);
++                for (UINT pixel=0;pixel<count;++pixel)
++                    std::memcpy(&gpuRays[pixel],data.data()+4*planeBytes+UINT64(pixel)*sizeof(Diagnostic)+
++                        offsetof(Diagnostic,state),sizeof(Float4));
++                Write(directory/(name+".rays.f32"),gpuRays.data(),gpuRays.size()*sizeof(Float4));
++                Write(directory/(name+".projection"),&projection,sizeof(projection));
++            }
+         }
+         else if (captureDenoise)
+         {
+@@ -1676,6 +1703,13 @@ void ProbeSharedCloud(Renderer& renderer, ID3D12RootSignature* layout, const Sha
+                 << ',' << visual.sourceMix << ',' << wind.displacement.x << ',' << wind.displacement.z
+                 << ',' << state.moon.toMoon.y << ',' << (scene.groundMode==1 ? groundSteps : 0);
+         }
++        if (denoiseFixtures && denoise.fixture)
++        {
++            const float outer = cloud.transitionParams.x > 2.5f ? cloud.transitionAux.y : 0.0f;
++            const float inner = cloud.transitionParams.x > 2.5f ? cloud.transitionAux.x : cloud.transitionParams.y;
++            csv << ',' << cloud.transitionParams.x << ',' << (1.0f-outer)*(1.0f-inner)
++                << ',' << (1.0f-outer)*inner << ',' << outer;
++        }
+         csv << '\n';
+         if (viewCsv.is_open())
+         {
