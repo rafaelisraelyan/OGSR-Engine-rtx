@@ -14,6 +14,8 @@
 #include <vector>
 #include "GameDx12NativeFrame.h"
 #include "GameDx12HudContact.h"
+#include "GameDx12Hud.h"
+#include "GameDx12ObjectLighting.h"
 #include "GameDx12Lighting.h"
 #include "GameDx12PsoDiagnostics.h"
 #include "GameDx12ShadowFilterHlsl.h"
@@ -360,10 +362,15 @@ void RunBaseline(ID3D12Device& device, IDXGIAdapter3* adapter)
     std::puts("PASS isolated baseline PSO");
 }
 
+enum class HudProbe { None, Ambient, NearSun };
+
 void Run(Frame::Owner& owner, IDXGIAdapter3* adapter, IDXGIFactory6& factory, HWND window,
-    bool wrongDomain, bool kernelOnly, bool normalOnly)
+    bool wrongDomain, bool kernelOnly, bool normalOnly, HudProbe probe)
 {
     auto& device = owner.device;
+    const bool hudAmbient = probe == HudProbe::Ambient;
+    const bool hudSunNear = probe == HudProbe::NearSun;
+    normalOnly |= probe != HudProbe::None;
 #ifdef OGSR_TEST_HUD_CONTACT_PRODUCTION
     Check(!kernelOnly, "kernel-only witness requires the diagnostic binary");
     GameDx12ProductionPsoProbe production;
@@ -439,6 +446,11 @@ void Run(Frame::Owner& owner, IDXGIAdapter3* adapter, IDXGIFactory6& factory, HW
     CheckHr(frame.Initialize(window, factory, owner), "initialize isolated NativeFrame");
     frame.SetPresentationConfig({false, true, true, 0});
 
+    constexpr std::array ambientInput{.09f, .16f, .25f};
+    constexpr std::array hemiTint{.30f, .40f, .50f};
+    constexpr std::array hemiFaces{.125f, .0f, .50f, .0f, .0f, .0f};
+    constexpr uint32_t objectHemi = 8192u;
+    unsigned probeFrames = 0;
     for (const auto& test : cases)
     {
         Frame::Recording recording;
@@ -457,14 +469,29 @@ void Run(Frame::Owner& owner, IDXGIAdapter3* adapter, IDXGIFactory6& factory, HW
         SceneFrameConstants constants{};
         XMStoreFloat4x4(&constants.viewProjection, XMMatrixTranspose(perspective));
         XMStoreFloat4x4(&constants.inverseViewProjection, XMMatrixTranspose(XMMatrixInverse(nullptr, perspective)));
-        const float worldX = test.cameraX + receiverZ * (2.f * (test.receiver + .5f) / size - 1.f);
-        const float worldY = receiverZ * (1.f - 2.f * 32.5f / size);
+        const float receiverDepth = hudSunNear ? (probeFrames ? .26f : .12f) : receiverZ;
+        const float worldX = test.cameraX + receiverDepth * (2.f * (test.receiver + .5f) / size - 1.f);
+        const float worldY = receiverDepth * (1.f - 2.f * 32.5f / size);
         constants.ambient = {.09f, .09f, .09f, 0};
         constants.sunDirection = {-lightX, 0, -lightZ, 0};
         constants.sunColor = {.40f, .40f, .40f, 0};
         constants.lightingFlags[0] = 1;
         constants.lightingFlags[1] = !test.spot;
         constants.lightingFlags[2] = test.spot;
+        if (hudAmbient)
+        {
+            constants.ambient = {ambientInput[0], ambientInput[1], ambientInput[2], 0};
+            constants.hemiColor = {hemiTint[0], hemiTint[1], hemiTint[2], float(probeFrames)};
+            constants.lightingFlags[1] = constants.lightingFlags[2] = 0;
+        }
+        if (hudSunNear)
+        {
+            constants.sunCameraForward = {0, 0, 1, 1};
+            constants.sunCascadeData[0] = {.2f, 15.f, 12.f, .016f};
+            constants.lightingFlags[3] = 1;
+            constants.sunShadowResolution = 1;
+            XMStoreFloat4x4(&constants.sunShadowViewProjection[0], XMMatrixIdentity());
+        }
         const LocalLightGpu spot{{worldX + .2f * lightX, worldY, receiverZ + .2f * lightZ, .01f},
             {-lightX, 0.f, -lightZ, .7f}, {.40f, .40f, .40f, .95f}, {1, 0, 0, 0}};
         void* mapped = nullptr;
@@ -485,7 +512,7 @@ void Run(Frame::Owner& owner, IDXGIAdapter3* adapter, IDXGIFactory6& factory, HW
                 gameaux12::Vertex{{test.cameraX+3*z,-z,z},{lightX,0,lightZ},{.5f,.5f},{0,1},{.25f,.75f}}};
         };
         const auto occluder = makeTriangle(test.depth);
-        const auto receiver = makeTriangle(receiverZ);
+        const auto receiver = makeTriangle(receiverDepth);
         std::memcpy(static_cast<char*>(mapped) + vertexOffset, occluder.data(), sizeof(occluder));
         std::memcpy(static_cast<char*>(mapped) + vertexOffset + sizeof(occluder), receiver.data(), sizeof(receiver));
 #endif
@@ -503,6 +530,13 @@ void Run(Frame::Owner& owner, IDXGIAdapter3* adapter, IDXGIFactory6& factory, HW
         const UINT zeroGeometry[4]{};
         list.SetGraphicsRootDescriptorTable(1, gpu(0));
         list.SetGraphicsRoot32BitConstants(3, 16, zeroDraw, 0);
+        if (hudAmbient)
+        {
+            const auto binding = gamelight12::PackObjectLighting(0, false, 0.0f,
+                hemiFaces.data(), gamelight12::kR4HudHemi);
+            list.SetGraphicsRoot32BitConstants(3, static_cast<UINT>(binding.drawConstants.size()),
+                binding.drawConstants.data(), 0);
+        }
         list.SetGraphicsRootShaderResourceView(4, params->GetGPUVirtualAddress() + matrixOffset);
         list.SetGraphicsRoot32BitConstants(5, 4, zeroGeometry, 0);
         list.SetGraphicsRootDescriptorTable(6, gpu(2));
@@ -527,7 +561,7 @@ void Run(Frame::Owner& owner, IDXGIAdapter3* adapter, IDXGIFactory6& factory, HW
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         const auto draw = [&](ID3D12PipelineState& pso, D3D12_RECT rect, float z, UINT textureMode)
         {
-            struct { UINT mode, id, view; float alpha; } material{textureMode, 0, 0, .5f};
+            struct { UINT mode, id, view; float alpha; } material{textureMode, 0, hudSunNear ? 27u : 0u, .5f};
             list.SetPipelineState(&pso);
             list.RSSetScissorRects(1, &rect);
 #ifdef OGSR_TEST_HUD_CONTACT_PRODUCTION
@@ -557,7 +591,10 @@ void Run(Frame::Owner& owner, IDXGIAdapter3* adapter, IDXGIFactory6& factory, HW
         baselineViewport.TopLeftX = float(10 - test.receiver);
         list.RSSetViewports(1, &baselineViewport);
 #endif
-        draw(*regular, {10,32,11,33}, receiverZ, 0);
+        const uint32_t baseMode = hudAmbient ? objectHemi : hudSunNear ? 65536u : 0u;
+        draw(*regular, {10,32,11,33}, receiverDepth, baseMode);
+        if (probe != HudProbe::None)
+            draw(*regular, {11,32,12,33}, receiverDepth, baseMode | gamehud12::kStockHudLighting);
         if (!normalOnly)
             recording.SampleHudContactDepth(false);
         recording.EndHudDepth();
@@ -587,6 +624,54 @@ void Run(Frame::Owner& owner, IDXGIAdapter3* adapter, IDXGIFactory6& factory, HW
         std::fwrite(mapped, 1, size * readbackPitch, raw);
         std::fclose(raw);
         const int actual = row[test.receiver * 4], base = row[10 * 4];
+        if (hudSunNear)
+        {
+            // ViewMode 27 возвращает глубину в карте солнца. Для единичной
+            // матрицы это world Z, а magenta означает отказ выбора каскада.
+            const int projected = int(std::lround(255.f * receiverDepth));
+            const int hudPixel = row[11 * 4], hudGreen = row[11 * 4 + 1], legacyGreen = row[10 * 4 + 1];
+            std::printf("hud_sun_near slot=%u depth=%.3f hud=%d,%d legacy=%d,%d expected=%d\n",
+                recording.slot, receiverDepth, hudPixel, hudGreen, base, legacyGreen, projected);
+            Check(std::abs(hudPixel - projected) <= 1 && std::abs(hudGreen - projected) <= 1,
+                "HUD should select a containing sun cascade before and beyond the world near cutoff");
+            if (probeFrames == 0)
+                Check(base == 255 && legacyGreen == 0, "world near rejection negative control");
+            else
+                Check(std::abs(base - projected) <= 1 && std::abs(legacyGreen - projected) <= 1,
+                    "world receiver beyond near cutoff");
+        }
+        if (hudAmbient)
+        {
+            // hmodel R4: ambient и вклад среды смешиваются до SRGBToLinear.
+            // Постоянный tint из таблицы заменяет только выборку карты среды.
+            constexpr std::array albedo{.72f, .72f, .76f};
+            const float hemi = probeFrames ? lightX * hemiFaces[0] + lightZ * hemiFaces[2] : 0.0f;
+            for (size_t channel = 0; channel < albedo.size(); ++channel)
+            {
+                const float source = ambientInput[channel];
+                const float combined = std::pow(source + hemiTint[channel] * hemi, 2.2f);
+                const float legacy = source + combined - std::pow(source, 2.2f);
+                const int hudExpected = int(std::lround(255.f * Encoded(albedo[channel] * combined)));
+                const int legacyExpected = int(std::lround(255.f * Encoded(albedo[channel] * legacy)));
+                const int hudPixel = row[11 * 4 + channel];
+                const int legacyPixel = row[10 * 4 + channel];
+                std::printf("hud_ambient slot=%u hemi=%.3f channel=%zu hud=%d expected=%d legacy=%d expected_legacy=%d\n",
+                    recording.slot, hemi, channel, hudPixel, hudExpected, legacyPixel, legacyExpected);
+                Check(std::abs(hudPixel - hudExpected) <= 1 && std::abs(legacyPixel - legacyExpected) <= 1 &&
+                    std::abs(hudPixel - legacyPixel) > 5, "HUD ambient transfer and unchanged legacy negative control");
+            }
+        }
+        if (probe != HudProbe::None)
+        {
+            readback->Unmap(0, nullptr);
+            if (++probeFrames == Frame::kFrameCount)
+            {
+                std::puts(hudAmbient ? "PASS HUD ambient transfer" : "PASS HUD near sun receiver");
+                frame.Release();
+                return;
+            }
+            continue;
+        }
         const auto* gpuTicks = reinterpret_cast<const UINT64*>(static_cast<const unsigned char*>(mapped) + timestampOffset);
         const double gpuUs = timestampFrequency && gpuTicks[1] >= gpuTicks[0]
             ? double(gpuTicks[1] - gpuTicks[0]) * 1000000.0 / double(timestampFrequency) : 0.0;
@@ -684,11 +769,11 @@ int wmain(int argc, wchar_t** argv)
             CompileShaders(true);
             return 0;
         }
-        Check(argc >= 2 && argc <= 5, "test [warp|RTX] [normal|world-depth|baseline|normal-only] [kernel] [no-gbv]");
+        Check(argc >= 2 && argc <= 5, "test [warp|RTX] [normal|world-depth|baseline|normal-only|hud-ambient|hud-sun-near] [kernel] [no-gbv]");
         const std::wstring_view mode = argc >= 3 ? argv[2] : L"normal";
-        Check(mode == L"normal" || mode == L"world-depth" || mode == L"baseline" || mode == L"normal-only",
-            "unknown test mode");
-        if (mode == L"normal-only")
+        Check(mode == L"normal" || mode == L"world-depth" || mode == L"baseline" || mode == L"normal-only" ||
+            mode == L"hud-ambient" || mode == L"hud-sun-near", "unknown test mode");
+        if (mode == L"normal-only" || mode == L"hud-ambient" || mode == L"hud-sun-near")
             SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
         bool kernelOnly = false, gbv = true;
         for (int arg = 3; arg < argc; ++arg)
@@ -746,7 +831,10 @@ int wmain(int argc, wchar_t** argv)
         ShowWindow(window, SW_SHOWNOACTIVATE);
         uint64_t value = 0;
         Frame::Owner owner{*device.Get(), *queue.Get(), *fence.Get(), event, value};
-        Run(owner, memoryAdapter.Get(), *factory.Get(), window, mode == L"world-depth", kernelOnly, mode == L"normal-only");
+        const auto probe = mode == L"hud-ambient" ? HudProbe::Ambient :
+            mode == L"hud-sun-near" ? HudProbe::NearSun : HudProbe::None;
+        Run(owner, memoryAdapter.Get(), *factory.Get(), window,
+            mode == L"world-depth", kernelOnly, mode == L"normal-only", probe);
         DestroyWindow(window);
         CloseHandle(event);
         for (UINT64 i = 0; i < info->GetNumStoredMessages(); ++i)

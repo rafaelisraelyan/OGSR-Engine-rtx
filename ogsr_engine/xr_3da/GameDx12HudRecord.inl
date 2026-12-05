@@ -202,7 +202,8 @@ HRESULT GameDx12StaticScene12::RecordHudParts(const GameDx12NativeFrame12::Recor
                 (objectLighting.usesObjectHemi ? kObjectSkyHemi : 0u) |
                 (object.skinned ? kSkinnedMaterial : 0u) |
                 (m_solarProbePipeline ? kSolarProbeObjectMaterial : 0u) |
-                (selflight ? gamehud12::kSelflightMaterial : 0u);
+                (selflight ? gamehud12::kSelflightMaterial : 0u) |
+                (!selflight && !IsOverlay(mesh->surface) ? gamehud12::kStockHudLighting : 0u);
             const uint32_t material[] = {mode, object.id, bindings.materialView, std::bit_cast<uint32_t>(threshold)};
             const uint32_t drawGeometry[] = {0u,
                 std::bit_cast<uint32_t>(IsOverlay(mesh->surface) ? kWallmarkClipShift : 0.0f),

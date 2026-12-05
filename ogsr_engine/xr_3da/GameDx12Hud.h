@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -11,6 +12,9 @@ class IRenderVisual;
 
 namespace gamehud12
 {
+// Флаг TextureMode обычных HUD-материалов. Значение согласовано с Scene PS.
+inline constexpr uint32_t kStockHudLighting = 1u << 21;
+
 inline bool Enabled() noexcept
 {
     static const bool enabled = [] {

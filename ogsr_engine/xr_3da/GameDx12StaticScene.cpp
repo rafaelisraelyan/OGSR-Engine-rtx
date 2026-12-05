@@ -49,6 +49,7 @@
 #include <utility>
 
 bool GameDx12ReadR4DeferredAlphaSource(LPCSTR name, bool& blended);
+bool GameDx12UsesR4ForwardGlassBase(LPCSTR name);
 bool GameDx12ReadR4TreeAlphaSource(LPCSTR name, bool& cutout);
 bool GameDx12ReadR4TerrainSource(LPCSTR shader, LPCSTR baseTexture,
                                std::array<std::string, 4>& layerNames, float& detailScale);
@@ -1339,6 +1340,11 @@ struct SunSelection
     float fade;
 };
 
+bool UsesStockHudLighting()
+{
+    return (TextureMode & 2097152u) != 0;
+}
+
 SunSelection SelectSun(float3 position, float3 normal, float cosine)
 {
     SunSelection selected = (SunSelection)0;
@@ -1348,7 +1354,10 @@ SunSelection SelectSun(float3 position, float3 normal, float cosine)
         return selected;
     const bool useDepth = SunCameraForward.w != 0.0f;
     const float depth = dot(position - CameraPosition.xyz, SunCameraForward.xyz);
-    if (useDepth && (depth < SunCascadeData[0].x || depth > SunCascadeData[count - 1].y))
+    // У слоя оружия собственная ближняя плоскость. Его пиксели перед
+    // world near могут лежать внутри уже записанной карты солнца.
+    const bool beforeNear = UsesStockHudLighting() ? depth <= 0.0f : depth < SunCascadeData[0].x;
+    if (useDepth && (beforeNear || depth > SunCascadeData[count - 1].y))
         return selected;
     [loop]
     for (uint index = 0; index < count; ++index)
@@ -1707,6 +1716,13 @@ float3 DebugLocalShadow(float3 position, float3 normal, float3 planeNormal, uint
     return float3(0.12f, 0.0f, 0.12f);
 }
 
+float3 AmbientLighting()
+{
+    // hmodel R4 декодирует L_ambient перед сложением с линейным прямым
+    // светом. IndirectHemi ниже уже вычитает декодированный базовый вклад.
+    return UsesStockHudLighting() ? pow(max(0.0f, Ambient.rgb), 2.2f) : Ambient.rgb;
+}
+
 float3 IndirectHemi(float3 normal, float bakedHemi)
 {
     if (HemiColor.w <= 0.0f || (TextureMode & (512u | 1024u | 4096u | 8192u)) == 0)
@@ -2011,7 +2027,7 @@ float4 main(PSInput input, bool frontFace : SV_IsFrontFace) : SV_Target
     if (ViewMode == 19 || ViewMode == 20 || (ViewMode >= 26 && ViewMode <= 38))
         return float4(DebugSun(ViewMode, SelectSun(input.world, n, sunCosine), planeNormal, sunCosine), 1);
     if (ViewMode == 21)
-        return float4(ToDisplay(Ambient.rgb), 1);
+        return float4(ToDisplay(AmbientLighting()), 1);
     if (ViewMode == 22)
         return float4(ToDisplay(SunColor.rgb * sunCosine *
             SunVisibility(input.world, n, sunCosine, planeNormal)), 1);
@@ -2044,7 +2060,7 @@ float4 main(PSInput input, bool frontFace : SV_IsFrontFace) : SV_Target
     {
         if (LightingFlags.x != 0)
         {
-            light = Ambient.rgb + IndirectHemi(n, bakedHemi) + localLighting;
+            light = AmbientLighting() + IndirectHemi(n, bakedHemi) + localLighting;
             if (sunCosine > 0.0f)
             {
                 float visibility = SunVisibility(input.world, n, sunCosine, planeNormal);
