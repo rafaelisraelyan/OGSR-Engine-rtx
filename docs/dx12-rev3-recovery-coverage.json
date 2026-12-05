@@ -1,0 +1,526 @@
+{
+  "task": "OGSR Gameplay Recovery rev. 3 — Owner-Test Checkpoint & Recovery Coverage Matrix",
+  "status": "OWNER-TEST PARTIAL / PUBLISHED FOR INDEPENDENT REVIEW",
+  "ownerAcceptance": "PARTIAL (2026-12-05 on candidate b0324a654; gameplay recovery rev. 3 NOT fully accepted)",
+  "independentAcceptance": "PENDING",
+  "base": {
+    "repository": "https://github.com/rafaelisraelyan/OGSR-Engine-rtx",
+    "branch": "integration/dx12-unified-hud-world",
+    "integrationBase": "5e7eb051eef0818b87aa97d7895908603b898b12",
+    "integrationBaseTree": "8b0904b093ac30aefafc13a92e1e4bc026a85d77",
+    "ixray": "411442914a0d74b815a268dc8db2d849987faf20",
+    "rev2Checkpoint": "2040541378c32074128249fcda672c77d1c4edfc",
+    "previousCandidate": "4d31e6d8cbebb6e32f9e744f85ee3ddf65a1689e",
+    "handoverHead": "ce14f8f7fdcc1e252e78224e92a25da593fb39ae",
+    "handoverTree": "43bbe714ac4774b38398df876b2d882f8e1689d8",
+    "productionCommit": "9f2d045f946994db2840a9fe8c449435fe618750",
+    "productionTree": "b232a9db5b352470594b83c945eb1425408e7f76",
+    "testedCandidateHead": "b0324a654abb6e662bb90facdc1df7e6ec8a7bd3",
+    "testedCandidateTree": "5c0d5a34c770dece0ba6b5f09d2bc4f87e5227ee",
+    "engineSubtreeSha256": "87b398c1f7aa9bb4c292b4fd49d07ffb542fe9bd"
+  },
+  "applicableAdrs": [
+    "docs/dx12-modular-production-adr.md",
+    "docs/dx12-architecture-adr.md",
+    "docs/dx12-f3-5-architecture-adr.md",
+    "docs/dx12-unified-rendering-architecture.md"
+  ],
+  "ownerTestSummary": {
+    "date": "2026-12-05",
+    "candidateCommit": "b0324a654abb6e662bb90facdc1df7e6ec8a7bd3",
+    "verdicts": {
+      "waterWaves": "PASS",
+      "reflections": "PARTIAL",
+      "waterSplashes": "PARTIAL",
+      "stepAndImpactReaction": "PARTIAL",
+      "campfiresAndBurners": "PARTIAL",
+      "anomalies": "PARTIAL",
+      "artefactsAndLamps": "PARTIAL",
+      "detectorColdEquip": "PARTIAL",
+      "handsAndWeapon": "FAIL",
+      "flashlight": "PASS",
+      "shadows": "PARTIAL",
+      "fpsAndSmoothness": "PARTIAL"
+    },
+    "ownerObservations": [
+      "Square wave structure eliminated on visual inspection.",
+      "Water reaction to footsteps is present, but unstable.",
+      "Refraction occasionally distorts objects incorrectly.",
+      "Flame base is visually offset relative to the burner.",
+      "Weapon is over-brightened / overexposed.",
+      "Shadows on the weapon are unstable."
+    ]
+  },
+  "independentLogAnalysis": {
+    "scopeNote": "Both owner sessions ran Native DX12 with HUD Contact OFF. Controlled Native vs. R4 A/B comparison is absent. Diagnostic sample sums cover sampled windows only, not all frames.",
+    "runs": [
+      {
+        "runId": "cc8a55536be841e69b502aa6a2b2eb2f",
+        "logFile": "xray_gr_05-12-26_03-01-09.log",
+        "sha256": "d9e2de9cce227ce7b1cadc447d289d5fba0d1ef82b55476292d26363944c6307",
+        "meanFrameAttributionMs": 33.895,
+        "gameplayP50Ms": 33.3343,
+        "weightedGpuMeanMs": 7.075,
+        "presentMeanMs": 8.684,
+        "captureMeanMs": 9.006,
+        "ttapiWaitMeanMs": 8.120,
+        "gameplayMaxMs": 859.343
+      },
+      {
+        "runId": "8604ac015ec14b689e1b968af447e8dd",
+        "logFile": "xray_gr_05-12-26_03-20-06.log",
+        "sha256": "62339f9861ccb6847bf6a1754e034adc4aa6ecad220a1fc3e7dcf51fab8130e4",
+        "meanFrameAttributionMs": 34.146,
+        "gameplayP50Ms": 33.34745,
+        "weightedGpuMeanMs": 7.700,
+        "presentMeanMs": 7.743,
+        "captureMeanMs": 9.535,
+        "ttapiWaitMeanMs": 7.867,
+        "gameplayMaxMs": 766.752
+      }
+    ],
+    "totalSuccessfulGameplayPresents": 44041,
+    "framePacingSymptom": "Frame rate stabilizes around 30 FPS with zero gameplay limiter and sync_interval=0; root cause undetermined.",
+    "diagnosticSamples": {
+      "particles": {
+        "eligibleSamples": 312,
+        "samplesWithRecordedDraws": 171,
+        "samplesWithoutRecordedDraws": 141,
+        "mixedOrderRejectsTotal": 156,
+        "mixedOrderRejectDetail": "All 156 rejects: family=glass, texture=glas\\glas_dirt, registry=registered_color_route_not_deferred_translucent",
+        "frame21960": { "eligible": 6517, "emitters": 1006, "recorded": 0 }
+      },
+      "worldEmissive": {
+        "diagnosticSamples": 190,
+        "selectedSum": 1365,
+        "compatibleSum": 1365,
+        "recordedSum": 1365
+      },
+      "distortion": {
+        "selectedSum": 5031,
+        "compatibleSum": 4565,
+        "recordedSum": 4565
+      }
+    }
+  },
+  "geminiTechnicalVerification": {
+    "productionFixesCommit": "9f2d045f946994db2840a9fe8c449435fe618750",
+    "testHarnessCommit": "b0324a654abb6e662bb90facdc1df7e6ec8a7bd3",
+    "verifiedSuites": [
+      "tools/dx12/test-f45-detector-selflight-cpu.cpp (models_selflight_det & models_selflightl -> HudSelflightOnly, unknown shader reject)",
+      "tools/dx12/test-f45-distortion-cache.cpp (both slots, grow/shrink/re-grow, Reset/Quarantine/retry, GPU Record, WARP GBV=1 & RTX GBV=1 PASS)",
+      "tools/dx12/test-f43-production-pso.ps1 (static/static & -WorldOrder RTX GBV=1 & WARP GBV=0 PASS with OGSR_DX12_GAME_WATER=1; tolerance 3 LSB justified)",
+      "tools/dx12/test-f45-world-hud-gr.cpp (OGSR_DX12_GAME_GR_WORKERS=0 mask=0x1 & workers=3 mask=0xf PASS)",
+      "tools/dx12/test-f43-r3-water-warp.cpp (SSR ViewMode 49 WARP GBV=0 & RTX GBV=1 PASS)",
+      "tools/dx12/run-f45-hud-contact.ps1 (-Production -Adapters RTX PASS; expected negative world-depth fail)"
+    ],
+    "skippedPreExisting": "tools/dx12/test-f44-particle-cache.cpp (pre-existing stale 4-arg stub)"
+  },
+  "knownDeliberateDifferences": [
+    "Sky compatibility uses the Native LDR route. R4 HDR post, velocity and NVG are outside the current sky pass.",
+    "Distance fog is integrated with existing forward shading and surface visibility. R4 combine sky-cubic alpha and optional screen-space height fog remain open.",
+    "IX-Ray was used as behavioral reference at pinned revision 411442914a0d74b815a268dc8db2d849987faf20. No game assets or external renderer code were copied."
+  ],
+  "rows": [
+    {
+      "id": "START-1",
+      "family": "Startup & manual load",
+      "applicability": "Standard path",
+      "ownerSymptom": "Auto-start previously yielded 0 gameplay Presents.",
+      "r4Producer": "CApplication KERNEL:start -> CGamePersistent::start_logo_intro -> CMainMenu::Activate / Level seqFrame",
+      "nativeProducer": "CCameraManager::ApplyDevice / GameDx12Bridge_BeginFrameCapture",
+      "nativeRecorder": "GameDx12NativeFrame12 / first_gameplay_present",
+      "implementationStatus": "IMPLEMENTED",
+      "technicalGate": "PlanOnly 6/6 PASS for b0324a654.",
+      "ownerStatus": "VERIFIED PRESENT (44,041 combined Presents across two Native runs; controlled R4 A/B absent)",
+      "historicalTechnicalGate": "CPU PASS Native / feature-off; live NOT RUN",
+      "historicalOwnerStatus": "PASS rev. 2 — menu, -start and exit"
+    },
+    {
+      "id": "FX-1",
+      "family": "Admission World/HUD",
+      "applicability": "Standard path",
+      "ownerSymptom": "63,679 prior admission rejections.",
+      "implementationStatus": "IMPLEMENTED",
+      "technicalGate": "TECHNICAL PASS (production GR fixed workers=0 mask=0x1 & workers=3 mask=0xf, fail/drain/retry).",
+      "ownerStatus": "PARTIAL (312 eligible samples: 171 recorded, 141 without recorded draws; frame 21960 recorded=0)",
+      "historicalTechnicalGate": "Viewport CPU, GR serial/parallel/verify and targeted RTX selected World/HUD particles PASS",
+      "historicalOwnerStatus": "Rev. 2 admission PASS; Present on frame 565"
+    },
+    {
+      "id": "FX-2",
+      "family": "Mixed transparency & glass route",
+      "applicability": "Standard path",
+      "ownerSymptom": "Particles missing or rejected on mixed glass/translucent scenes.",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "CPU exact negative controls & WorldOrder RTX GBV=1 PASS.",
+      "ownerStatus": "PARTIAL — glass material route blocker confirmed (156 mixed-order rejects: family=glass, texture=glas\\glas_dirt, registry=registered_color_route_not_deferred_translucent)",
+      "blocker": "Glass material route registered_color_route_not_deferred_translucent drops mixed-order entries; live owner visual parity incomplete.",
+      "historicalOwnerStatus": "NOT RUN"
+    },
+    {
+      "id": "FX-ATTACH-01",
+      "family": "Campfires & burner flame attachment",
+      "applicability": "Standard path",
+      "ownerSymptom": "Flame base is visually offset relative to the burner model.",
+      "implementationStatus": "FAIL",
+      "technicalGate": "NOT RUN in standalone asset fixture.",
+      "ownerStatus": "FAIL (2026-12-05 visual check: flame base displaced relative to burner; campfires & burners overall PARTIAL)",
+      "blocker": "Exact root cause of flame base offset not yet established."
+    },
+    {
+      "id": "FX-CAMPFIRE",
+      "family": "Campfires, smoke, sparks, dust",
+      "applicability": "Standard path",
+      "ownerSymptom": "Owner saw campfire without fire / displaced burner flame.",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "Mixed-route glass blocker & FX-ATTACH-01 open.",
+      "ownerStatus": "PARTIAL (2026-12-05)",
+      "historicalOwnerStatus": "NOT RUN"
+    },
+    {
+      "id": "FX-COMBAT",
+      "family": "Muzzle flash, smoke, impacts & blood",
+      "applicability": "Standard path",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "Stand-alone GR/PSO suites PASS; combat/wallmark live trace open.",
+      "ownerStatus": "PARTIAL"
+    },
+    {
+      "id": "FX-ANOMALY",
+      "family": "Anomalies, explosions & emitters",
+      "applicability": "Standard path",
+      "ownerSymptom": "Visual completeness partial under owner gameplay.",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "Distortion & mixed-order standalone gates PASS.",
+      "ownerStatus": "PARTIAL (2026-12-05 Owner Test: Anomalies = PARTIAL)"
+    },
+    {
+      "id": "FX-DISTORT",
+      "family": "SET, distortion, heat/vision, particle caster",
+      "applicability": "Standard path",
+      "ownerSymptom": "Visual anomalies/refraction partial.",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "test-f45-distortion-cache (Slot 0/1, grow/shrink/re-grow, Reset/Quarantine/retry, GPU Record) WARP GBV=1 & RTX GBV=1 PASS.",
+      "ownerStatus": "PARTIAL — runtime recording confirmed (distortion selectedSum=5031, compatibleSum=4565, recordedSum=4565 in diagnostic samples); visual PARTIAL"
+    },
+    {
+      "id": "CROW-1",
+      "family": "Crows & render-dependent callbacks",
+      "applicability": "Standard path",
+      "implementationStatus": "IMPLEMENTED",
+      "technicalGate": "NOT RUN rev. 3",
+      "ownerStatus": "PENDING — rev. 3; historical PASS rev. 2",
+      "historicalOwnerStatus": "PASS rev. 2 — owner scenarios"
+    },
+    {
+      "id": "ATTACH-1",
+      "family": "NPC equipment & attachment membership",
+      "applicability": "Standard path",
+      "implementationStatus": "IMPLEMENTED",
+      "technicalGate": "NOT RUN rev. 3",
+      "ownerStatus": "PENDING — rev. 3; historical PASS rev. 2",
+      "historicalOwnerStatus": "PASS rev. 2 — owner scenarios"
+    },
+    {
+      "id": "OGF-2W",
+      "family": "Weighted meshes (Freezer, SPAS-12)",
+      "applicability": "Standard path",
+      "implementationStatus": "IMPLEMENTED",
+      "technicalGate": "CPU OGF weighted tests PASS.",
+      "ownerStatus": "PENDING",
+      "historicalTechnicalGate": "Stock asset CPU positive and negative PASS"
+    },
+    {
+      "id": "TORCH-LIGHT",
+      "family": "Flashlight spot/omni",
+      "applicability": "Standard path",
+      "ownerSymptom": "Flashlight usability & visibility in dark areas.",
+      "implementationStatus": "PASS",
+      "technicalGate": "Light capture & shadow tests PASS.",
+      "ownerStatus": "PASS (2026-12-05 Owner Test: Flashlight = PASS)"
+    },
+    {
+      "id": "TORCH-FX",
+      "family": "Flashlight cone & selflight/lightplanes glow",
+      "applicability": "Standard path",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "Static/model forward suites PASS; third-person long-triangle/beam parity open.",
+      "ownerStatus": "PARTIAL (retained historical coverage item)"
+    },
+    {
+      "id": "HUD-RET",
+      "family": "Crosshair, target info & aim",
+      "applicability": "Standard path",
+      "implementationStatus": "IMPLEMENTED",
+      "technicalGate": "RTX standalone UI GBV PASS.",
+      "ownerStatus": "PENDING",
+      "historicalOwnerStatus": "PASS rev. 2 — owner scenarios"
+    },
+    {
+      "id": "HUD-LIGHT",
+      "family": "Hands & weapon lighting/shadows",
+      "applicability": "Standard path",
+      "ownerSymptom": "Hands and weapon visual failure: weapon over-brightened / overexposed; shadows on weapon unstable.",
+      "implementationStatus": "FAIL",
+      "technicalGate": "Standalone HUD contact RTX normal/depth-reject PASS; live exposure & HUD shadow stability FAIL.",
+      "ownerStatus": "FAIL (2026-12-05 Owner Test: Hands & weapon = FAIL)",
+      "blocker": "Weapon overexposure vs R4 Hemi/direct lighting balance and unstable weapon shadowing require root-cause fix."
+    },
+    {
+      "id": "HUD-DET",
+      "family": "Detector cold equip & selflight screen",
+      "applicability": "Standard path",
+      "ownerSymptom": "Detector models_selflight_det formerly rejected; cold equip still partial in live play.",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "PASS (commit 9f2d045f9 classifies models_selflight_det -> HudSelflightOnly; verified by test-f45-detector-selflight-cpu.cpp and test-f45-hud-selflight RTX/WARP GBV=1).",
+      "ownerStatus": "PARTIAL (2026-12-05 Owner Test: Detector cold equip = PARTIAL)"
+    },
+    {
+      "id": "HUD-DET-02",
+      "family": "Detector & hands visual artifacts",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "Selflight CPU/GPU suites PASS.",
+      "ownerStatus": "PARTIAL (linked to HUD-LIGHT & HUD-DET)"
+    },
+    {
+      "id": "HUD-DET-PERF",
+      "family": "First-equip latency on Detector",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "Detector cold/warm cache PASS in isolated fixture; live cold equip latency PARTIAL.",
+      "ownerStatus": "PARTIAL"
+    },
+    {
+      "id": "UI",
+      "family": "Menu, loading, HUD2D, PDA, inventory, fonts",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "UI command/material CPU suites PASS.",
+      "ownerStatus": "PENDING (historical rev. 2 PASS)"
+    },
+    {
+      "id": "LIVE-TEX",
+      "family": "ui_common, live textures, video",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "Historical UI texture BGRA checks preserved; rev. 3 NOT RUN.",
+      "ownerStatus": "PENDING"
+    },
+    {
+      "id": "SCOPE-3DSS",
+      "family": "Scope and optional 3DSS/PiP",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "NOT RUN rev. 3.",
+      "ownerStatus": "PENDING"
+    },
+    {
+      "id": "MAT-1",
+      "family": "World materials summary",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "14 source-derived CPU oracle PASS; full material parity open.",
+      "ownerStatus": "PARTIAL"
+    },
+    {
+      "id": "MAT-SELF",
+      "family": "World emissive (artefacts, lamps, models\\selflight)",
+      "applicability": "Standard path",
+      "ownerSymptom": "Artefacts and lamps visual parity partial.",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "World emissive recording & shaders verified.",
+      "ownerStatus": "PARTIAL — runtime recording confirmed (190 diagnostic samples, sum selected=1365, compatible=1365, recorded=1365); visual PARTIAL"
+    },
+    {
+      "id": "MAT-XDIST",
+      "family": "models\\xdistort and models\\xdistortcolor",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "Distortion renderer & index cache verified; live asset visual parity PARTIAL.",
+      "ownerStatus": "PARTIAL"
+    },
+    {
+      "id": "MAT-LPLANES",
+      "family": "models\\lightplanes",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "Targeted forward RTX/WARP GBV PASS.",
+      "ownerStatus": "PARTIAL"
+    },
+    {
+      "id": "MAT-ARTEFACT",
+      "family": "models\\pautina, artefact, artefact2",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "Material classification verified; owner visual check PARTIAL.",
+      "ownerStatus": "PARTIAL"
+    },
+    {
+      "id": "MAT-FUR",
+      "family": "models\\model_fur",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "WARP GBV depth cutout PASS; livefur visual open.",
+      "ownerStatus": "PENDING"
+    },
+    {
+      "id": "MAT-ANOMALY",
+      "family": "models\\xanomaly",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "Depth-writing mask verified; live monster/anomaly check PARTIAL.",
+      "ownerStatus": "PARTIAL"
+    },
+    {
+      "id": "ENV-1",
+      "family": "Sky, weather blending & fog",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "NOT RUN rev. 3.",
+      "ownerStatus": "PENDING"
+    },
+    {
+      "id": "ENV-2",
+      "family": "Sky, horizon & radial fog composition",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "NOT RUN rev. 3.",
+      "ownerStatus": "PENDING"
+    },
+    {
+      "id": "WATER-WAVE",
+      "family": "Water wave structure & animation",
+      "applicability": "Standard path",
+      "ownerSymptom": "Square wave tiling pattern observed in earlier builds.",
+      "implementationStatus": "PASS",
+      "technicalGate": "Strict SSR ViewMode 49 WARP GBV=0 & RTX GBV=1 PASS.",
+      "ownerStatus": "PASS (scoped OWNER PASS 2026-12-05: square wave structure eliminated)"
+    },
+    {
+      "id": "WATER-REFLECT-REFRACT",
+      "family": "Water reflections & refraction",
+      "applicability": "Standard path",
+      "ownerSymptom": "Refraction occasionally distorts objects improperly; reflections partial.",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "Strict SSR ViewMode 49 & WorldOrder RTX GBV=1 PASS.",
+      "ownerStatus": "PARTIAL (2026-12-05 Owner Test: Reflections = PARTIAL; refraction distortion artifact reported)"
+    },
+    {
+      "id": "WATER-IMPACT",
+      "family": "Water splashes & bullet impacts",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "CPU/VFS tests PASS.",
+      "ownerStatus": "PARTIAL (2026-12-05 Owner Test: Water splashes = PARTIAL)"
+    },
+    {
+      "id": "WATER-STEP",
+      "family": "Water footstep & hit ripples",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "CPU tests PASS.",
+      "ownerStatus": "PARTIAL (2026-12-05 Owner Test: step reaction present but unstable)"
+    },
+    {
+      "id": "WATER-TEMP",
+      "family": "Water temporal stability",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "Fixed-time readback equal; live dynamic camera stability PARTIAL.",
+      "ownerStatus": "PARTIAL"
+    },
+    {
+      "id": "WATER-2",
+      "family": "Water spatial effects umbrella",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "Water waves PASS; reflections/refraction/steps PARTIAL.",
+      "ownerStatus": "PARTIAL"
+    },
+    {
+      "id": "WATER-GLASS-PUDDLES",
+      "family": "Water, glass & puddles",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "Production PSO water+puddle PASS (RTX GBV=1, WARP GBV=0).",
+      "ownerStatus": "PARTIAL"
+    },
+    {
+      "id": "WEATHER-RAIN",
+      "family": "Rain, wetness, flares, lightning",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "Stock wet/dry controls PASS; live weather effects open.",
+      "ownerStatus": "PENDING"
+    },
+    {
+      "id": "SHADOW-TEMP-01",
+      "family": "Shadow temporal stability (CSM / local / HUD weapon)",
+      "applicability": "Standard path",
+      "ownerSymptom": "Unstable shadows reported (including shadows on weapon in 2026-12-05 test).",
+      "implementationStatus": "OPEN",
+      "technicalGate": "CPU/adaptive/page descriptor standalone suites PASS; live temporal stability OPEN.",
+      "ownerStatus": "PARTIAL (2026-12-05 Owner Test: Shadows = PARTIAL; weapon shadows unstable)"
+    },
+    {
+      "id": "PERF-01",
+      "family": "Frame pacing, TTAPI critical path & 30 FPS plateau",
+      "applicability": "Standard path",
+      "ownerSymptom": "FPS stabilizes near 30 FPS at zero gameplay limiter and sync_interval=0; P50 ~33.34 ms; max spikes 766-859 ms.",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "Per-frame heap allocations removed in 9f2d045f9; controlled Native/R4 A/B missing.",
+      "ownerStatus": "PARTIAL — frame pacing investigation required",
+      "blocker": "Cause of ~30 FPS stabilization at sync_interval=0 and TTAPI ~8 ms wait not yet identified."
+    },
+    {
+      "id": "PERF-02",
+      "family": "Details & GR preparation performance",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "GR fixed worker invocation verified (workers=0/3).",
+      "ownerStatus": "PARTIAL"
+    },
+    {
+      "id": "PERF-03",
+      "family": "Applicability of existing caches & batching",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "Optimization toggles remain disabled in FULL profile.",
+      "ownerStatus": "PARTIAL"
+    },
+    {
+      "id": "LIFE-01",
+      "family": "Level teardown & device refcount",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "Reset/Quarantine lifecycle tests PASS.",
+      "ownerStatus": "PENDING"
+    },
+    {
+      "id": "FULL",
+      "family": "Unified Native DX12 FULL baseline",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "ReleaseTracyProfiler build, 6 PlanOnly checks, RTX GBV=1 suites PASS.",
+      "ownerStatus": "PARTIAL (2026-12-05 Owner Test complete with open PASS/PARTIAL/FAIL items)"
+    },
+    {
+      "id": "WARP",
+      "family": "Combined WARP DebugLayer + GBV",
+      "applicability": "Validation gate",
+      "ownerSymptom": "WARP GBV=1 crashes inside d3d10warp.dll / ntdll.dll across 4 independent fixtures (10.0.26100.9818).",
+      "implementationStatus": "FAIL",
+      "technicalGate": "FAIL / investigation HOLD (SUSPECTED_EXTERNAL_RUNTIME_DEFECT; WARP GBV=0 & RTX GBV=1 pass; dbg_capture exit propagation fixed).",
+      "ownerStatus": "HOLD"
+    },
+    {
+      "id": "BODY-1",
+      "family": "First-person legs",
+      "applicability": "External asset dependency",
+      "implementationStatus": "ASSET BLOCKED",
+      "technicalGate": "ASSET BLOCKED",
+      "ownerStatus": "ASSET BLOCKED"
+    },
+    {
+      "id": "ARCH-8",
+      "family": "Overall architectural integration & merge gate",
+      "applicability": "Merge gate",
+      "implementationStatus": "HOLD",
+      "technicalGate": "HOLD pending independent Tech Lead review and defect resolution.",
+      "ownerStatus": "HOLD"
+    },
+    {
+      "id": "F4.4",
+      "family": "Particles & UI integration phase",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "Standalone GPU/GR tests PASS; FX-2 glass route blocker & FX-ATTACH-01 open.",
+      "ownerStatus": "PARTIAL"
+    },
+    {
+      "id": "F4.5",
+      "family": "HUD world/order/contact/selflight phase",
+      "implementationStatus": "PARTIAL",
+      "technicalGate": "Standalone selflight_det & contact suites PASS; HUD-LIGHT & Detector cold equip open.",
+      "ownerStatus": "PARTIAL"
+    }
+  ]
+}
