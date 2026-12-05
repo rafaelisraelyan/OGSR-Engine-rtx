@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -82,6 +83,7 @@ struct TestFrameConstants
     XMFLOAT4 fogColor;
 };
 static_assert(sizeof(TestFrameConstants) == 768);
+static_assert(offsetof(TestFrameConstants, waterWeather) == 30 * sizeof(XMFLOAT4));
 
 struct TestMaterialConstants
 {
@@ -865,6 +867,36 @@ struct WarpScene
         createSrv(11, nullptr, DXGI_FORMAT_R8G8B8A8_UNORM);
     }
 
+    void SetRefractionInputs(const std::vector<uint32_t>& colors, const std::vector<float>& depths)
+    {
+        auto color = CreateTexture2D(kWidth, kHeight, 1, DXGI_FORMAT_R8G8B8A8_TYPELESS);
+        auto depth = CreateTexture2D(kWidth, kHeight, 1, DXGI_FORMAT_R32_FLOAT);
+        Require(allocator->Reset(), "Reset refraction input allocator");
+        Require(list->Reset(allocator.Get(), nullptr), "Reset refraction input list");
+        std::vector<ComPtr<ID3D12Resource>> staging;
+        UploadTexture2D(color.Get(), kWidth, kHeight, DXGI_FORMAT_R8G8B8A8_UNORM,
+            colors.data(), kWidth * sizeof(uint32_t), staging);
+        UploadTexture2D(depth.Get(), kWidth, kHeight, DXGI_FORMAT_R32_FLOAT,
+            depths.data(), kWidth * sizeof(float), staging);
+        Require(list->Close(), "Close refraction input list");
+        ID3D12CommandList* lists[] = {list.Get()};
+        queue->ExecuteCommandLists(1, lists);
+        WaitGpu();
+
+        const auto start = srvHeap->GetCPUDescriptorHandleForHeapStart().ptr;
+        const auto stride = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+        view.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+        view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        view.Texture2D.MipLevels = 1;
+        device->CreateShaderResourceView(color.Get(), &view, {start + 4ull * stride});
+        view.Format = DXGI_FORMAT_R32_FLOAT;
+        device->CreateShaderResourceView(depth.Get(), &view, {start + 5ull * stride});
+        opaqueColorTex = std::move(color);
+        opaqueDepthTex = std::move(depth);
+    }
+
     ComPtr<ID3D12PipelineState> CreateWaterPso(ID3DBlob& vs, ID3DBlob& ps)
     {
         const D3D12_INPUT_ELEMENT_DESC layout[] = {
@@ -1092,7 +1124,8 @@ int main(int argc, char** argv)
         const std::string vsSource = R"(
 cbuffer FrameCB : register(b0)
 {
-    float4x4 ViewProjection;
+    float4x4 ViewProjection : packoffset(c0);
+    float4 WaterWeather : packoffset(c30);
 };
 struct PSInput
 {
@@ -1115,7 +1148,7 @@ PSInput vsMain(float3 position : POSITION, float3 normal : NORMAL, float2 uv : T
     o.uv = uv;
     o.hemi = 1.0f;
     o.lmapUv = uv;
-    o.waterWaveUv = float4(uv * 6.0f, uv * 6.6f);
+    o.waterWaveUv = float4(uv * 6.0f, uv * 6.6f) + WaterWeather.x * float4(0.13f, -0.07f, -0.16f, 0.11f);
     o.waterTangent = float3(-1.0f, 0.0f, 0.0f);
     o.waterBinormal = float3(0.0f, 0.0f, 1.0f);
     return o;
@@ -1309,6 +1342,141 @@ PSInput vsMain(float3 position : POSITION, float3 normal : NORMAL, float2 uv : T
                     mutatedRight.avgR, mutatedRight.minR, mutatedRight.maxR);
         Check(mutatedRight.minR < 0.70 && mutatedRight.avgR < 0.85,
               "Negative mutation did not distort ViewMode 45 as expected");
+
+        doubleFogPso.Reset();
+        mutatedPso.Reset();
+        // Диагностический PSO исполняет тот же путь ViewMode 46, но исключает прочие
+        // режимы при компиляции. Это ограничивает размер GBV-инструментированных вариантов.
+        constexpr uint32_t skipTexelDepth = 1u << 17;
+        constexpr uint32_t disableOffset = 1u << 18;
+        constexpr uint32_t reportDepth = 1u << 19;
+        constexpr uint32_t reportUvWeight = 1u << 20;
+        auto probeSource = psSource;
+        ReplaceOnce(probeSource, "float4 ShadeWater(PSInput input)",
+            "#define ViewMode 46u\nfloat4 ShadeWater(PSInput input)");
+        ReplaceOnce(probeSource, "if (depth < waterDepth)",
+            "if (depth < waterDepth && (TextureMode & 131072u) == 0u)");
+        ReplaceOnce(probeSource, "lerp(screenUv, distortedUv, refractionWeight)",
+            "(TextureMode & 262144u) != 0u ? screenUv : lerp(screenUv, distortedUv, refractionWeight)");
+        if (readbacks)
+        {
+            ReplaceOnce(probeSource, "return float4(ToDisplay(transmitted), 1.0f);", R"hlsl(
+    {
+        if ((TextureMode & 1048576u) != 0u)
+        {
+            const uint2 uv = uint2(round(saturate(refractionUv) * 4095.0f));
+            return float4(float3(uv.x >> 4, uv.y >> 4, (uv.x & 15u) | ((uv.y & 15u) << 4)) /
+                          255.0f, refractionWeight);
+        }
+        if ((TextureMode & 524288u) != 0u)
+        {
+            const OpaqueDepthSample shifted = ReadOpaqueDepth(distortedUv, dimensions);
+            const uint waterEyeZ = uint(round(saturate(WaterEyeDepth(screenUv, input.position.z) / 160.0f) * 65535.0f));
+            const uint shiftedEyeZ = uint(round(saturate(WaterEyeDepth(shifted.uv, shifted.depth) / 160.0f) * 65535.0f));
+            return float4(waterEyeZ >> 8, waterEyeZ & 255u, shiftedEyeZ >> 8, shiftedEyeZ & 255u) / 255.0f;
+        }
+        return float4(ToDisplay(transmitted), 1.0f);
+    }
+)hlsl");
+        }
+        const auto probeBlob = CompileShader(probeSource, "waterMain", "ps_5_0");
+        const auto probePso = scene.CreateWaterPso(*vsBlob.Get(), *probeBlob.Get());
+
+        for (const bool moved : {false, true})
+        {
+            const XMVECTOR camera = moved ? XMVectorSet(1.0f, 4.2f, -6.0f, 1.0f)
+                                         : XMVectorSet(0.0f, 3.8f, -5.0f, 1.0f);
+            const float nearPlane = moved ? 0.1f : 0.5f;
+            const float farPlane = moved ? 160.0f : 80.0f;
+            const auto view = XMMatrixLookAtLH(camera, XMVectorSet(0.0f, 0.0f, 6.0f, 1.0f),
+                                              XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f));
+            const auto projection = XMMatrixPerspectiveFovLH(XM_PIDIV4, 1.0f, nearPlane, farPlane);
+            const auto viewProjection = view * projection;
+            const auto inverseViewProjection = XMMatrixInverse(nullptr, viewProjection);
+            XMStoreFloat4x4(&scene.frameData.viewProjection, XMMatrixTranspose(viewProjection));
+            XMStoreFloat4x4(&scene.frameData.inverseViewProjection, XMMatrixTranspose(inverseViewProjection));
+            XMStoreFloat4(&scene.frameData.cameraPosition, camera);
+            scene.frameData.waterWeather.x = moved ? 1.5f : 0.0f;
+            uploadFrameConstants();
+
+            // Красный есть только на переднем плане. Подводная шахматная текстура
+            // отличает правильное преломление от полной отмены смещения.
+            constexpr uint32_t foreground = 0xff0000ffu;
+            std::vector<uint32_t> colors(kWidth * kHeight);
+            std::vector<float> depths(kWidth * kHeight);
+            for (uint32_t y = 0; y < kHeight; ++y)
+            {
+                for (uint32_t x = 0; x < kWidth; ++x)
+                {
+                    const auto index = y * kWidth + x;
+                    const float ndcX = 2.0f * (float(x) + 0.5f) / kWidth - 1.0f;
+                    const float ndcY = 1.0f - 2.0f * (float(y) + 0.5f) / kHeight;
+                    const auto rayNear = XMVector3TransformCoord(XMVectorSet(ndcX, ndcY, 0.0f, 1.0f),
+                                                                 inverseViewProjection);
+                    const auto rayFar = XMVector3TransformCoord(XMVectorSet(ndcX, ndcY, 1.0f, 1.0f),
+                                                                inverseViewProjection);
+                    const auto ray = XMVectorSubtract(rayFar, rayNear);
+                    const float dy = XMVectorGetY(ray);
+                    const float t = dy < 0.0f ? -XMVectorGetY(rayNear) / dy : 2.0f;
+                    if (t <= 0.0f || t >= 1.0f)
+                    {
+                        colors[index] = 0xff90b000u;
+                        depths[index] = 1.0f;
+                        continue;
+                    }
+                    const auto water = XMVectorMultiplyAdd(ray, XMVectorReplicate(t), rayNear);
+                    const float waterEyeZ = XMVectorGetZ(XMVector3TransformCoord(water, view));
+                    const uint32_t stripe = x % 19;
+                    const bool aboveWater = stripe == 0 || (stripe == 6 && y < kHeight * 3 / 4) ||
+                        (stripe >= 11 && stripe <= 13 && y >= kHeight * 5 / 8);
+                    const float sceneEyeZ = waterEyeZ + (aboveWater ? -0.75f : stripe == 5 ? 0.025f : 0.8f);
+                    colors[index] = aboveWater ? foreground :
+                        ((x / 3 + y / 3) % 2 ? 0xff409000u : 0xffb03000u);
+                    depths[index] = farPlane / (farPlane - nearPlane) * (1.0f - nearPlane / sceneEyeZ);
+                }
+            }
+
+            scene.SetRefractionInputs(colors, depths);
+            const auto refractView = gamewater12::kViewModeWaterRefraction;
+            const auto actual = scene.RenderAndReadback(pso.Get(), refractView);
+            const auto unguarded = scene.RenderAndReadback(probePso.Get(), refractView, 128u | skipTexelDepth);
+            const auto original = scene.RenderAndReadback(probePso.Get(), refractView, 128u | disableOffset);
+            const auto composed = scene.RenderAndReadback(pso.Get(), 0u);
+
+            uint32_t leaks = 0, unguardedLeaks = 0, displaced = 0;
+            for (uint32_t y = 125; y < 225; ++y)
+            {
+                for (uint32_t x = 45; x < 210; ++x)
+                {
+                    const auto index = y * kWidth + x;
+                    const auto offset = index * 4;
+                    const bool outsideWater = original[offset] == 128 && original[offset + 1] == 0 &&
+                        original[offset + 2] == 128;
+                    if (colors[index] == foreground || outsideWater)
+                        continue;
+                    leaks += actual[offset] > 4;
+                    unguardedLeaks += unguarded[offset] > 4;
+                    displaced += std::abs(int(actual[offset + 1]) - int(original[offset + 1])) > 8;
+                }
+            }
+            std::printf("Water foreground rejection %s: leaked=%u unguarded=%u displaced=%u\n",
+                        moved ? "moved" : "base", leaks, unguardedLeaks, displaced);
+            Check(leaks == 0, "Water refraction must not pull foreground color into water");
+            Check(unguardedLeaks >= 80, "Water refraction negative control must pull foreground color");
+            Check(displaced >= 500, "Water refraction must displace valid underwater color");
+
+            if (readbacks)
+            {
+                const auto depthReadback = scene.RenderAndReadback(probePso.Get(), refractView, 128u | reportDepth);
+                const auto uvReadback = scene.RenderAndReadback(probePso.Get(), refractView, 128u | reportUvWeight);
+                WriteEnvironmentCrop(moved ? "refraction-moved-depth.rgba" : "refraction-fixed-depth.rgba", depthReadback);
+                WriteEnvironmentCrop(moved ? "refraction-moved-uv-weight.rgba" : "refraction-fixed-uv-weight.rgba", uvReadback);
+                WriteEnvironmentCrop(moved ? "refraction-moved.rgba" : "refraction-fixed.rgba", actual);
+                WriteEnvironmentCrop(moved ? "refraction-moved-unsafe.rgba" : "refraction-fixed-unsafe.rgba", unguarded);
+                WriteEnvironmentCrop(moved ? "refraction-moved-original.rgba" : "refraction-fixed-original.rgba", original);
+                WriteEnvironmentCrop(moved ? "refraction-moved-composite.rgba" : "refraction-fixed-composite.rgba", composed);
+            }
+        }
 
         scene.AssertNoDebugErrors();
         std::puts("PASS: all R04 water WARP checks and negative mutation verification succeeded.");

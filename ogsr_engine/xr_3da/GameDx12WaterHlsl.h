@@ -63,6 +63,50 @@ float3 SampleOpaqueColorFiltered(float2 uv, float2 dimensions)
     return center * 0.5f + (left + right + down + up) * 0.125f;
 }
 
+// SV_Position.z линейно интерполируется по экрану в пределах треугольника.
+// Сохраняем ограничение R4 по исходной точке воды и проверяем плоскость в точке выборки.
+float WaterOcclusionDepth(float2 samplePixel, float3 waterPosition, float2 depthGradient)
+{
+    return max(waterPosition.z, waterPosition.z + dot(samplePixel - waterPosition.xy, depthGradient));
+}
+
+float WaterEyeDepth(float2 uv, float depth)
+{
+    const float4 clip = float4(uv * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), depth, 1.0f);
+    // Деление на однородную w исходной перспективной проекции даёт view-space z.
+    return rcp(max(mul(clip, InverseViewProjection).w, 1.0e-6f));
+}
+
+float3 SampleWaterTransmission(float2 uv, int2 size, float3 waterPosition, float2 depthGradient)
+{
+    const float2 texelPosition = uv * float2(size) - 0.5f;
+    const int2 first = int2(floor(texelPosition));
+    const float2 blend = frac(texelPosition);
+    float3 color = 0.0f;
+    float totalWeight = 0.0f;
+    [unroll]
+    for (int y = 0; y < 2; ++y)
+    {
+        [unroll]
+        for (int x = 0; x < 2; ++x)
+        {
+            const int2 pixel = clamp(first + int2(x, y), int2(0, 0), size - 1);
+            const float depth = OpaqueDepth.Load(int3(pixel, 0));
+            const float waterDepth = WaterOcclusionDepth(float2(pixel) + 0.5f, waterPosition, depthGradient);
+            if (depth < waterDepth)
+                continue;
+            const float weight = (x ? blend.x : 1.0f - blend.x) * (y ? blend.y : 1.0f - blend.y);
+            color += OpaqueColor.Load(int3(pixel, 0)).rgb * weight;
+            totalWeight += weight;
+        }
+    }
+    // У границы силуэта перенормируем только открытые тексели. Если все закрыты,
+    // возвращаем цвет видимого исходного пикселя без смещения и фильтрации.
+    if (totalWeight > 1.0e-5f)
+        return color / totalWeight;
+    return OpaqueColor.Load(int3(int2(waterPosition.xy), 0)).rgb;
+}
+
 float3 WaterEnvironmentColor(float3 direction, bool puddle)
 {
     if (WaterEnvironmentResident == 0u)
@@ -271,20 +315,26 @@ float4 ShadeWater(PSInput input)
     const float shore = saturate(thickness * (puddle ? 100.0f : 3.0f));
     const float2 refractionNormal = SafeDirection(float3(wave.xy * 0.05f, wave.z)).xy;
     const float2 distortedUv = screenUv + shore * (puddle ? wave.xy * 0.004f : refractionNormal);
+    const float2 waterDepthGradient = float2(ddx_fine(input.position.z), ddy_fine(input.position.z));
     float refractionWeight = 0.0f;
     if (all(distortedUv > 0.0f) && all(distortedUv < 1.0f))
     {
         const OpaqueDepthSample displaced = ReadOpaqueDepth(distortedUv, dimensions);
-        const float depthBehindWater = displaced.depth - input.position.z;
-        const float depthBehindSurface = displaced.depth - opaque.depth;
-        const float edgeMask = saturate(min(min(distortedUv.x, 1.0f - distortedUv.x),
-                                            min(distortedUv.y, 1.0f - distortedUv.y)) * 32.0f);
-        refractionWeight = smoothstep(0.0f, 0.0008f, depthBehindWater) *
-                           smoothstep(-0.0004f, 0.0002f, depthBehindSurface) *
-                           edgeMask;
+        const float waterDepth = WaterOcclusionDepth(displaced.uv * dimensions, input.position.xyz, waterDepthGradient);
+        if (displaced.depth >= waterDepth)
+        {
+            // Clear depth относится к небу. Для геометрии переход имеет ширину 5 см
+            // в пространстве камеры, независимо от near/far и расстояния до воды.
+            const float clearance = displaced.depth >= 1.0f ? 1.0f :
+                WaterEyeDepth(displaced.uv, displaced.depth) - WaterEyeDepth(displaced.uv, waterDepth);
+            const float edgeMask = saturate(min(min(distortedUv.x, 1.0f - distortedUv.x),
+                                                min(distortedUv.y, 1.0f - distortedUv.y)) * 32.0f);
+            refractionWeight = smoothstep(0.0f, 0.05f, clearance) * edgeMask;
+        }
     }
     const float2 refractionUv = lerp(screenUv, distortedUv, refractionWeight);
-    const float3 transmitted = SampleOpaqueColorFiltered(refractionUv, dimensions);
+    const float3 transmitted = SampleWaterTransmission(refractionUv, int2(width, height),
+        input.position.xyz, waterDepthGradient);
     if (ViewMode == 46)
         return float4(ToDisplay(transmitted), 1.0f);
 
