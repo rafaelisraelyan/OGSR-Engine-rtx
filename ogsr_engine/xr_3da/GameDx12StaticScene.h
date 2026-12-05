@@ -295,7 +295,7 @@ public:
 
     bool RegisterMeshes(const GameDx12StaticSceneOwner12& owner,
                         std::span<const gameaux12::Mesh* const> sources,
-                        std::vector<uint32_t>& handles, std::string& reason);
+                        std::vector<uint32_t>& handles, std::string& reason, bool requireAll = false);
     void SetPuddles(std::vector<gamewater12::Puddle> puddles) { m_puddles.swap(puddles); }
     const AuxStats& AuxResources() const noexcept { return m_auxResources; }
     uint64_t TextureFootprintBytes(std::span<const uint32_t> meshes) const;

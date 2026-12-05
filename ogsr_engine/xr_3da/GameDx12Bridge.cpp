@@ -3823,6 +3823,17 @@ void LoadFullStaticScene(BridgeStateData& state)
     if (gamewater12::PuddlesEnabled())
         state.staticScene.SetPuddles(gamewater12::CaptureLevelPuddles());
 
+    try
+    {
+        state.gameVisuals.PrewarmStockDetector(state.staticScene, owner);
+    }
+    catch (const std::exception& error)
+    {
+        Msg("ph_dx12_hud_native_prewarm: status=deferred reason='%s'", error.what());
+    }
+    if (state.staticScene.GpuCompletionUnknown())
+        return;
+
     state.staticSceneBound = true;
     state.staticSceneSession = state.levelSession;
     state.staticSceneEpoch = state.captureEpoch;

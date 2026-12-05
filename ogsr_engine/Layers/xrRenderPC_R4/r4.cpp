@@ -442,29 +442,36 @@ void GameDx12CaptureHudEmissiveSources(IRenderVisual& visual, uint64_t visible,
     }
 }
 
-void GameDx12CollectStockDetectorSelflight(std::vector<gamehud12::EmissiveSource>& sources)
+const char* GameDx12ConfiguredStockDetectorHudModel()
 {
     extern BOOL ENGINE_API g_bRendering;
     if (!Device.OnMainThread() || g_bRendering || !pSettings || !g_pGamePersistent || !RImplementation.Models)
-        return;
+        return nullptr;
 
     // Ограниченный prefetch только штатного Detector 1 из действующего VFS.
     constexpr char section[] = "detector_simple";
-    constexpr char model[] = "dynamics\\devices\\dev_detector_1\\dev_detector_1_hud";
+    static constexpr char model[] = "dynamics\\devices\\dev_detector_1\\dev_detector_1_hud";
     constexpr char modelFile[] = "dynamics\\devices\\dev_detector_1\\dev_detector_1_hud.ogf";
     if (!pSettings->line_exist(section, "hud"))
-        return;
+        return nullptr;
     const auto hudSection = pSettings->r_string(section, "hud");
     if (!hudSection || !pSettings->section_exist(hudSection))
-        return;
+        return nullptr;
     const auto field = pSettings->line_exist(hudSection, "visual") ? "visual" : "item_visual";
     if (!pSettings->line_exist(hudSection, field))
-        return;
+        return nullptr;
     const auto configured = pSettings->r_string(hudSection, field);
     if (!configured || (_stricmp(configured, model) != 0 && _stricmp(configured, modelFile) != 0) ||
         (!FS.exist(fsgame::level, modelFile) && !FS.exist(fsgame::game_meshes, modelFile)))
-        return;
+        return nullptr;
+    return model;
+}
 
+void GameDx12CollectStockDetectorSelflight(std::vector<gamehud12::EmissiveSource>& sources)
+{
+    const char* model = GameDx12ConfiguredStockDetectorHudModel();
+    if (!model)
+        return;
     IRenderVisual* visual = nullptr;
     {
         const bool priorHud = RImplementation.shader_option_hud_loading();

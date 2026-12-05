@@ -4216,7 +4216,7 @@ bool GameDx12StaticScene12::PrepareLegacySky(const GameDx12StaticSceneOwner12& o
 bool GameDx12StaticScene12::RegisterMeshes(
     const GameDx12StaticSceneOwner12& owner,
     std::span<const gameaux12::Mesh* const> sources,
-    std::vector<uint32_t>& handles, std::string& reason)
+    std::vector<uint32_t>& handles, std::string& reason, bool requireAll)
 {
     handles.assign(sources.size(), gameaux12::kInvalidMesh);
     if (!m_loaded || !m_uploadConfirmed || m_gpuUnknown)
@@ -4269,16 +4269,45 @@ bool GameDx12StaticScene12::RegisterMeshes(
         pending.push_back({static_cast<uint32_t>(i), requiredBones, mesh.indexWindows});
         bytes += meshBytes;
     }
+    if (requireAll && pending.size() != sources.size())
+        return Fail(reason, "required mesh rejected");
     if (pending.empty())
         return true;
+
+    const auto textureIndex = [&](const PendingMesh& candidate)
+    {
+        const auto key = m_textureKeys.find(sources[candidate.source]->texture);
+        return (key != m_textureKeys.end() && key->second < m_textures.size() && m_textures[key->second].image)
+            ? key->second : UINT32_MAX;
+    };
+    const auto allTexturesReady = [&]()
+    {
+        return std::all_of(pending.begin(), pending.end(),
+            [&](const PendingMesh& candidate) { return textureIndex(candidate) != UINT32_MAX; });
+    };
     if (!textureNames.empty())
     {
         std::vector<GameDx12SceneTexture12> textures;
         GameDx12TextureReadStats12 stats;
         GameDx12J2ABatch_ReadTextureNames(textureNames, textures, stats,
             kMaxAuxTextureBytes - m_auxResources.textureBytes);
-        if (textures.size() != textureNames.size())
+        if (textures.size() != textureNames.size() || (requireAll && stats.decoded != textureNames.size()))
             return Fail(reason, "additional texture read failed");
+        const auto textureStart = m_textures.size();
+        const auto texturesBefore = m_auxResources.texturesUploaded;
+        const auto bytesBefore = m_auxResources.textureBytes;
+        const auto rollbackRequiredTextures = [&]()
+        {
+            // До публикации mesh handles новые дескрипторы никому не принадлежат.
+            // При неизвестном fence Scene сохранит ресурсы в карантине.
+            if (!requireAll || m_gpuUnknown)
+                return;
+            for (const auto& name : textureNames)
+                m_textureKeys.erase(name);
+            m_textures.resize(textureStart);
+            m_auxResources.texturesUploaded = texturesBefore;
+            m_auxResources.textureBytes = bytesBefore;
+        };
         if (FAILED(owner.allocator->Reset()) ||
             FAILED(owner.list->Reset(owner.allocator, nullptr)))
             return Fail(reason, "additional texture list reset failed");
@@ -4291,17 +4320,31 @@ bool GameDx12StaticScene12::RegisterMeshes(
         {
             if (!m_gpuUnknown)
                 (void)owner.list->Close();
+            rollbackRequiredTextures();
             throw;
         }
         if (!m_gpuUnknown)
         {
             const HRESULT close = owner.list->Close();
             if (uploaded && FAILED(close))
+            {
+                rollbackRequiredTextures();
                 return Fail(reason, "additional texture list close failed");
+            }
         }
         if (!uploaded)
+        {
+            rollbackRequiredTextures();
             return false;
+        }
+        if (requireAll && !allTexturesReady())
+        {
+            rollbackRequiredTextures();
+            return Fail(reason, "required mesh texture not resident");
+        }
     }
+    else if (requireAll && !allTexturesReady())
+        return Fail(reason, "required mesh texture not resident");
 
     // Вместе храним VB и IB всех новых моделей. Редкие загрузки не
     // инвалидируют адреса уже записанных кадров или существующие дескрипторы.
@@ -4325,14 +4368,12 @@ bool GameDx12StaticScene12::RegisterMeshes(
     {
         const uint32_t i = candidate.source;
         const auto& source = *sources[i];
-        const auto textureKey = m_textureKeys.find(source.texture);
-        if (textureKey == m_textureKeys.end() || textureKey->second >= m_textures.size() ||
-            m_textures[textureKey->second].image == nullptr)
+        const uint32_t texture = textureIndex(candidate);
+        if (texture == UINT32_MAX)
         {
             ++m_auxResources.missingMaterial;
             continue;
         }
-        const uint32_t texture = textureKey->second;
         const uint32_t vbBytes = static_cast<uint32_t>(
             source.vertices.size() * sizeof(gameaux12::Vertex));
         const uint32_t ibBytes = static_cast<uint32_t>(

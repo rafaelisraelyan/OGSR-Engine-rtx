@@ -17,6 +17,8 @@ class IGame_Level;
 
 namespace gameaux12
 {
+struct SkeletalModelSource;
+
 // Игровые указатели доступны только в Prepare на потоке игры до seqFrameMT.
 class GameVisuals
 {
@@ -30,6 +32,7 @@ public:
                  const GameDx12StaticSceneOwner12& owner, std::string& reason,
                  float hudHorizontalScale, std::span<const gamehud12::OwnerDraw> hud,
                  std::span<const WorldDraw> world);
+    void PrewarmStockDetector(GameDx12StaticScene12& scene, const GameDx12StaticSceneOwner12& owner);
     void Reset();
     void InvalidateFrame(uint64_t epoch);
     const Frame& Snapshot() const { return m_frame; }
@@ -46,6 +49,9 @@ private:
         uint32_t identity = 0;
         uint32_t boneCount = 0;
     };
+    void PrepareMeshBounds(size_t capacity);
+    void PublishModelParts(GameDx12StaticScene12& scene, Model& model, SkeletalModelSource& source,
+                           std::span<const uint32_t>& handles);
     struct Counts
     {
         uint32_t supported = 0;

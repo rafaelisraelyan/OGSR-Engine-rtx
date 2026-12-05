@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -269,6 +270,97 @@ void GameVisuals::FinalizePoses(uint32_t& finalized, bool sample)
     m_frame.objectMeshes.resize(meshes);
     m_rawBones.clear();
     finalized = write;
+}
+
+void GameVisuals::PrepareMeshBounds(size_t capacity)
+{
+    m_meshBoneBounds.reserve(capacity);
+    m_meshBoneBoundSpans.reserve(capacity);
+    m_meshBoneBounds.resize(capacity);
+    m_meshBoneBoundSpans.resize(capacity);
+}
+
+void GameVisuals::PublishModelParts(GameDx12StaticScene12& scene, Model& model, SkeletalModelSource& source,
+                                   std::span<const uint32_t>& handles)
+{
+    for (size_t i = 0; i < source.parts.size(); ++i)
+    {
+        auto& part = source.parts[i];
+        if (!part.materialRejection.empty())
+            continue;
+        const uint32_t handle = handles.front();
+        handles = handles.subspan(1);
+        if (handle == kInvalidMesh)
+            continue;
+        model.parts[i] = {handle, scene.AuxMeshRequiredBones(handle)};
+        m_meshBoneBounds[handle] = std::move(part.mesh.boneBounds);
+        m_meshBoneBoundSpans[handle] = m_meshBoneBounds[handle];
+        model.reason.clear();
+    }
+}
+
+void GameVisuals::PrewarmStockDetector(GameDx12StaticScene12& scene, const GameDx12StaticSceneOwner12& owner)
+{
+    if (!gamehud12::Enabled())
+        return;
+    const char* name = GameDx12ConfiguredStockDetectorHudModel();
+    if (!name || !scene.IsLoaded() || scene.GpuCompletionUnknown())
+        return;
+
+    using Clock = std::chrono::steady_clock;
+    using Ms = std::chrono::duration<double, std::milli>;
+    const auto start = Clock::now();
+    std::string reason;
+    SkeletalModelSource source;
+    if (!ReadSkeletalModel(name, true, source, reason))
+    {
+        Msg("ph_dx12_hud_native_prewarm: model='%s' status=deferred phase=ogf reason='%s'", name, reason.c_str());
+        return;
+    }
+
+    // Сохраняем те же маршруты и границы, что используются штатной записью HUD.
+    // Модели с другим контрактом остаются на обычном пути загрузки.
+    std::vector<const Mesh*> meshes;
+    meshes.reserve(source.parts.size());
+    for (const auto& part : source.parts)
+    {
+        const auto surface = part.mesh.surface;
+        if (!part.materialRejection.empty() ||
+            (surface != SurfaceMode::Opaque && surface != SurfaceMode::Cutout && surface != SurfaceMode::HudSelflightOnly))
+            return;
+        meshes.push_back(&part.mesh);
+    }
+    if (meshes.empty())
+        return;
+
+    if (m_frame.session != scene.LevelSession() || m_frame.epoch != scene.LevelEpoch())
+        Reset();
+    m_frame.session = scene.LevelSession();
+    m_frame.epoch = scene.LevelEpoch();
+    auto& ready = m_models[true];
+    if (ready.contains(name) || m_modelIdentity >= kMaxAssets)
+        return;
+    ready.reserve(ready.size() + 1);
+    ModelMap staged;
+    auto& model = staged.try_emplace(name).first->second;
+    model.identity = m_modelIdentity + 1;
+    model.boneCount = source.boneCount;
+    model.reason = "mesh_or_material_unavailable";
+    model.parts.resize(meshes.size());
+    PrepareMeshBounds(scene.AuxMeshCount() + meshes.size());
+    std::vector<uint32_t> handles;
+    const auto registrationStart = Clock::now();
+    if (!scene.RegisterMeshes(owner, meshes, handles, reason, true))
+    {
+        Msg("ph_dx12_hud_native_prewarm: model='%s' status=deferred phase=registry reason='%s'", name, reason.c_str());
+        return;
+    }
+    std::span<const uint32_t> registered(handles);
+    PublishModelParts(scene, model, source, registered);
+    ready.merge(staged);
+    ++m_modelIdentity;
+    Msg("ph_dx12_hud_native_prewarm: model='%s' status=ready parts=%zu ogf_ms=%.3f register_ms=%.3f",
+        name, meshes.size(), Ms(registrationStart - start).count(), Ms(Clock::now() - registrationStart).count());
 }
 
 bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12StaticScene12& scene,
@@ -712,11 +804,7 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
                         sources.push_back(&part.mesh);
 
 
-            const size_t boundCapacity = scene.AuxMeshCount() + sources.size();
-            m_meshBoneBounds.reserve(boundCapacity);
-            m_meshBoneBoundSpans.reserve(boundCapacity);
-            m_meshBoneBounds.resize(boundCapacity);
-            m_meshBoneBoundSpans.resize(boundCapacity);
+            PrepareMeshBounds(scene.AuxMeshCount() + sources.size());
             std::vector<uint32_t> handles;
             const bool registerPending = !sources.empty();
             if (registerPending)
@@ -727,22 +815,9 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
                 registerMeshesMs += regTimer.ElapsedMs();
             }
 
-            size_t next = 0;
+            std::span<const uint32_t> registered(handles);
             for (auto& entry : pendingLoads)
-            {
-                auto& model = *entry.model;
-                for (size_t i = 0; i < entry.source.parts.size(); ++i)
-                {
-                    auto& part = entry.source.parts[i];
-                    const uint32_t handle = part.materialRejection.empty() ? handles[next++] : kInvalidMesh;
-                    if (handle == kInvalidMesh)
-                        continue;
-                    model.parts[i] = {handle, scene.AuxMeshRequiredBones(handle)};
-                    m_meshBoneBounds[handle] = std::move(part.mesh.boneBounds);
-                    m_meshBoneBoundSpans[handle] = m_meshBoneBounds[handle];
-                    model.reason.clear();
-                }
-            }
+                PublishModelParts(scene, *entry.model, entry.source, registered);
         }
         for (size_t kind = 0; kind < newModels.size(); ++kind)
             m_models[kind].merge(newModels[kind]);
