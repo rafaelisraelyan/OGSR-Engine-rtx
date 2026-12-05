@@ -17,7 +17,7 @@
     "productionTree": "b232a9db5b352470594b83c945eb1425408e7f76",
     "testedCandidateHead": "b0324a654abb6e662bb90facdc1df7e6ec8a7bd3",
     "testedCandidateTree": "5c0d5a34c770dece0ba6b5f09d2bc4f87e5227ee",
-    "engineSubtreeSha256": "87b398c1f7aa9bb4c292b4fd49d07ffb542fe9bd"
+    "engineSubtreeGitSha": "87b398c1f7aa9bb4c292b4fd49d07ffb542fe9bd"
   },
   "applicableAdrs": [
     "docs/dx12-modular-production-adr.md",
@@ -121,6 +121,83 @@
     "Distance fog is integrated with existing forward shading and surface visibility. R4 combine sky-cubic alpha and optional screen-space height fog remain open.",
     "IX-Ray was used as behavioral reference at pinned revision 411442914a0d74b815a268dc8db2d849987faf20. No game assets or external renderer code were copied."
   ],
+  "technicalFollowup": {
+    "baselineCommit": "60aab771e336d0b6cea91f62ca3d61ead3bf276b",
+    "baselineTree": "cc8b92f0631d69b1e8c1fb75c029c06208e1a400",
+    "ownerAcceptance": "PENDING для обновлённого исходного снимка",
+    "items": [
+      {
+        "id": "MAT-GLASS-01",
+        "technicalStatus": "PASS SCOPED",
+        "evidence": "Owner save и stock levels.db0 связывают объект 1926 с Jupiter brkbl#28, child 0, 65 вершин и 144 индекса. Объект 1937 связан с brkbl#39. Оба используют models/window + glas/glas_dirt. Stock shaders.xr подтверждает MODELEbB Alpha-Blend и sky/sky_cube_weapons. Производственный парсер подтвердил оба OGF; модельные тесты различают models_xmonolith, другие штатные семейства и ошибочный маршрут WorldDistortionOnly."
+      },
+      {
+        "id": "MAT-GLASS-02",
+        "technicalStatus": "PASS SCOPED",
+        "evidence": "Stock Forward записывает отдельные static и pose варианты model_env_lq с выбранными s_base/s_env, sampler, raster, depth и blend. В стенде readback различает cubemap, отражение, alpha, туман, смешивание, пропущенный цвет и неверный порядок. Связанный GPU draw использует синтетическую геометрию; игровые OGF и shader bindings исследованы отдельно."
+      },
+      {
+        "id": "FX-2",
+        "technicalStatus": "PASS SCOPED",
+        "evidence": "Exact identity и полное покрытие ranges проверяются в транзакции. Для ожидающего read-only ресурса стекла публикуется отдельный partial status. Для неподдержанного прохода сохраняется отказ. Water/Glass/Particles прошли на обоих слотах в проверенной конфигурации."
+      },
+      {
+        "id": "FX-ATTACH-01",
+        "technicalStatus": "OPEN",
+        "evidence": "R4 и Native копируют мировые вершины одного ParticleRenderStream. Нужна синхронная запись фактической камеры, вершин, параметров fade, depth и alpha конкретного эмиттера в игровом кадре."
+      },
+      {
+        "id": "HUD-LIGHT",
+        "technicalStatus": "PASS SCOPED",
+        "evidence": "Исправлен домен L_ambient для обычного HUD. RTX GBV подтвердил два сценария production skeletal PSO. Полное сравнение штатного BRDF, light probe, tangent-space normal/gloss и игровых материалов остаётся открытым."
+      },
+      {
+        "id": "HUD-SHADOW",
+        "technicalStatus": "PASS SCOPED",
+        "evidence": "Адресное исправление near receiver для HUD. RTX GBV отличает действительную CSM-проекцию при 0,120 м от прежнего отсечения и сохраняет поведение при 0,260 м. Временная стабильность в игре остаётся открытой."
+      },
+      {
+        "id": "WATER-REFRACT",
+        "technicalStatus": "PASS SCOPED",
+        "evidence": "На RTX GBV и WARP Debug Layer оба сценария дали 0 пикселей утечки переднего плана, отрицательный контроль дал 1466–1625. Проверка displacement и строгий SSR ViewMode 49 прошли."
+      },
+      {
+        "id": "WATER-IMPACT/WATER-STEP/WATER-TEMP",
+        "technicalStatus": "OPEN",
+        "evidence": "Для причинности нужны связанные timestamps/IDs пары материалов контакта, постановки эффекта, эмиттера, selected range и GPU draw. Старые агрегаты не содержат этого соответствия."
+      },
+      {
+        "id": "FX-DISTORT / MAT-SELF",
+        "technicalStatus": "PARTIAL",
+        "evidence": "Штатные существующие consumers сохранены. В пяти stock-уровнях не найден scoped статический визуал с подтверждённым E[4] writer. Свежая визуальная приёмка artifact/lamps/anomaly и glass color+distortion ждёт игрового сравнения."
+      },
+      {
+        "id": "HUD-DET-PERF",
+        "technicalStatus": "SOURCE FIX / OWNER PENDING",
+        "evidence": "Для stock detector_simple подготовка Native OGF, texture и geometry registry перенесена в загрузку уровня. Существующая подготовка R4/PSO остаётся отдельной. Применён точный asset gate. Сравнение cold/warm и стоимость загрузки требуют новой телеметрии."
+      },
+      {
+        "id": "PERF-PACING",
+        "technicalStatus": "NEEDS RUNTIME EVIDENCE",
+        "evidence": "44 041 принятый gameplay Present. Медианы frame-start 33,338 и 33,346 мс. Лимиты двигателя нулевые. Для атрибуции нужны PresentMon ETW с swapchain и режимом presentation, display/dropped события и парный CPU timeline."
+      },
+      {
+        "id": "PERF-TTAPI",
+        "technicalStatus": "PASS SCOPED",
+        "evidence": "Статический уровень кэширует visual ID до unload; synthetic C++ A/B на 20 880 visual проверил совпадение lookup, дубликаты, отсутствие и смену уровня. GR Serial/Parallel/Verify прошли. Порядок живых TTAPI callbacks сохранён из-за зависимостей от simulation/physics/sound/VFS."
+      },
+      {
+        "id": "PERF-03",
+        "technicalStatus": "PASS CPU / INTEGRATION OPEN",
+        "evidence": "Оптимизации SC1/SC2, SB1, SCU1 и CL1 проверены на существующих CPU стендах. Выпуск с изменёнными флагами требует контролируемого runtime/GPU сравнения по одному режиму."
+      },
+      {
+        "id": "WARP",
+        "technicalStatus": "FAIL / INVESTIGATION HOLD",
+        "evidence": "Исторический Combined WARP GBV остаётся FAIL/HOLD. RTX GBV и WARP Debug Layer проверяются отдельными scoped fixtures."
+      }
+    ]
+  },
   "rows": [
     {
       "id": "START-1",
