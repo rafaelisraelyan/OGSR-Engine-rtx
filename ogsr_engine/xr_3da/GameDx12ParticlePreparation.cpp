@@ -210,15 +210,29 @@ std::optional<gameparticle12::RenderInput> CaptureNativeParticles(uint64_t sessi
             }
             LogAdmission(result, viewport, snapshot, *captured, hudCapture);
             if (!submitted)
-                captured.reset();
+            {
+                if ((result != Admission::Ready && result != Admission::Disabled) || captured->surfaces.empty())
+                    captured.reset();
+            }
             else if (result != Admission::Ready && result != Admission::Empty &&
                 result != Admission::Disabled && result != Admission::FirstFrameAfterReset)
                 return std::nullopt;
             if (submitted && diagnostics)
                 CaptureNativeParticles(session, epoch, frame, sceneGeneration, false, true, false, viewport);
         }
+        const auto surfacesOnly = [&]() -> std::optional<RenderInput>
+        {
+            if (!captured)
+                return std::nullopt;
+            RenderInput output;
+            output.inventory.session = output.geometry.session = session;
+            output.inventory.epoch = output.geometry.epoch = epoch;
+            output.inventory.frame = output.geometry.frame = frame;
+            output.submitted = std::move(captured);
+            return output;
+        };
         if (!render && !diagnostics)
-            return std::nullopt;
+            return surfacesOnly();
         if (!submitted)
         {
             if (!g_pGamePersistent)
@@ -267,7 +281,7 @@ std::optional<gameparticle12::RenderInput> CaptureNativeParticles(uint64_t sessi
         MaterialInventory inventory;
         const auto resolve = [&](size_t index, const std::string& shader, ClassicMaterialSource& source)
         {
-            if (captured)
+            if (submitted)
             {
                 source = captured->particles[index].material;
                 return true;
@@ -308,7 +322,7 @@ std::optional<gameparticle12::RenderInput> CaptureNativeParticles(uint64_t sessi
                 output.worldSoft = surface;
             }
             output.keys = BuildKeys(snapshot, inventory,
-                captured ? std::span<const SelectedDraw>(captured->particles) : std::span<const SelectedDraw>());
+                submitted ? std::span<const SelectedDraw>(captured->particles) : std::span<const SelectedDraw>());
             if (hud)
                 output.hud = PrepareHud(*hud, captured->frame, parallel, verify);
             output.counts = c;
@@ -376,6 +390,7 @@ std::optional<gameparticle12::RenderInput> CaptureNativeParticles(uint64_t sessi
                 binding.source.blendId, binding.source.priority, binding.source.clamp ? 1u : 0u,
                 binding.source.strictSorting ? 1u : 0u, ddsReady ? 1u : 0u);
         }
+        return surfacesOnly();
     }
     catch (const std::bad_alloc&)
     {

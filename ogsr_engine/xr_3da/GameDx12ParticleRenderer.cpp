@@ -314,9 +314,10 @@ HRESULT Renderer::BuildPipelines(ID3D12Device& device, DXGI_FORMAT color, DXGI_F
 HRESULT Renderer::Prepare(ID3D12Device& device, uint32_t slot, uint64_t registry,
     const RenderInput& source, std::span<const TextureBinding> textures, RenderFrame& frame)
 {
+    const auto* selectedParticles = source.worldSoft && source.submitted ? &*source.submitted : nullptr;
     return PrepareDomain(device, slot, registry, gameorder12::Domain::World, source.geometry, source.inventory,
-        source.keys, source.submitted ? &source.submitted->frame : nullptr,
-        source.submitted ? std::span<const SelectedDraw>(source.submitted->particles) : std::span<const SelectedDraw>{},
+        source.keys, selectedParticles ? &selectedParticles->frame : nullptr,
+        selectedParticles ? std::span<const SelectedDraw>(selectedParticles->particles) : std::span<const SelectedDraw>{},
         textures, frame);
 }
 

@@ -147,8 +147,13 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
     if (input.geometry.packets.empty() && !hud && stockNames.empty())
         return m_particleRenderer.Prepare(device, recording.slot, Generation(), input, bindings, frame);
 
-    auto hr = m_particleRenderer.Initialize(device, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_D32_FLOAT, input.worldSoft.has_value());
-    if (FAILED(hr)) return hr;
+    HRESULT hr = S_OK;
+    if (!input.geometry.packets.empty() || hud)
+    {
+        hr = m_particleRenderer.Initialize(device, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_D32_FLOAT, input.worldSoft.has_value());
+        if (FAILED(hr))
+            return hr;
+    }
 
     m_particleUploadSlot = recording.slot;
     transfer.first = transfer.end = m_textures.size();

@@ -6347,7 +6347,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             ++auxStats.tracedDraws;
     };
 
-    const auto* stockSubmissions = particles && particles->submitted && particles->worldSoft &&
+    const auto* stockSubmissions = particles && particles->submitted &&
         particles->submitted->frame.scene == Generation() &&
         particles->submitted->frame.session == LevelSession() &&
         particles->submitted->frame.epoch == LevelEpoch() &&
@@ -6425,7 +6425,9 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     if (stockSubmissions)
     {
         const auto& selected = *stockSubmissions;
-        const auto& batches = particleFrame.plan.batches;
+        // Legacy-частицы записываются своим порядком; selected ranges принадлежат только soft-пути R4.
+        const auto batches = worldSoft ? std::span<const gameparticle12::DrawBatch>(particleFrame.plan.batches) :
+            std::span<const gameparticle12::DrawBatch>{};
         const char* joinRejection = selected.unmatchedTransparency ? "unsupported_selected_pass" : nullptr;
         std::vector<gameorder12::NativeSurface> native;
         native.reserve(selected.surfaces.size());
@@ -6915,8 +6917,9 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     uint32_t recordedStock = 0;
     const auto recordDeferred = [&](const DeferredDraw& entry, const gameaux12::IndexWindow* selected = nullptr)
     {
-        // Стекло записывается только с полным набором привязок выбранного model_env_lq.
-        if (entry.transparency == gameaux12::TransparentMaterial::Glass)
+        // Для выбранного стекла требуется полный набор привязок model_env_lq.
+        // В кадре без снимка R4 остаётся прежняя прозрачность Native.
+        if (stockSubmissions && entry.transparency == gameaux12::TransparentMaterial::Glass)
             return;
         if (!drewPuddlePass && entry.surface == SurfaceMode::Translucent)
         {
@@ -6980,7 +6983,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     };
     if (hasVerifiedOrder)
     {
-        if (kSoftParticleDepthFirst + frameSlot >= m_screenDescriptorFirst)
+        if (worldSoft && kSoftParticleDepthFirst + frameSlot >= m_screenDescriptorFirst)
             return Fail(reason, "soft particle depth descriptor range");
         for (const auto& entry : deferred)
             if (entry.surface != SurfaceMode::Translucent)

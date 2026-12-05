@@ -626,8 +626,6 @@ gameparticle12::Admission CRender::CaptureParticleSubmissions(gameparticle12::Sn
     if (auto* distortion = gamedistortion12::Capture::Current(); distortion && o.distortion_enabled)
         CaptureWorldDistortion(*distortion, source.frame, graph.mapDistort, drawParticles,
             [&](float ssa) { return calcLOD(ssa); });
-    if (!captureParticles)
-        return disabled ? Admission::Disabled : Admission::Ready;
     if (drawParticles && graph.malformedParticleGroup)
         return Admission::MalformedGroup;
 

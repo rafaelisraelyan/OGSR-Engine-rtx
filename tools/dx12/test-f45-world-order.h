@@ -14,7 +14,7 @@ constexpr std::array<float, 16> Identity{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
 enum View : uint32_t { GlassBase, WaterBase, ParticleBase, Sun, NullWater, ActiveWater = 7,
                        Hemi = 11, Terrain, ParticleDepth = 20, StaleWater = 21, GlassEnv = 26, Local = 31 };
 enum class Mutation { None, EarlyCopy, BaseTexture, StrictTie, NoCube, WrongReflection, HighAlpha, NoFog,
-                      WrongBlend, NoGlass };
+                      WrongBlend, NoGlass, SurfaceOnly };
 
 void Check(bool ok, const char* reason)
 {
@@ -104,6 +104,7 @@ FrameSample Record(ID3D12Device& device, ID3D12RootSignature& root, ID3D12Pipeli
 {
     Msg("record begin: %s fixture slot=%u", output, beforeWater ? 1u : 0u);
     using namespace gameparticle12;
+    const bool surfaceOnly = mutation == Mutation::SurfaceOnly;
     auto desc = Image(Size, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
     D3D12_CLEAR_VALUE colorClear{};
     colorClear.Format = desc.Format;
@@ -405,15 +406,22 @@ FrameSample Record(ID3D12Device& device, ID3D12RootSignature& root, ID3D12Pipeli
     Snapshot snapshot;
     snapshot.session = snapshot.epoch = snapshot.frame = 1;
     snapshot.mode = CaptureMode::Submitted;
+    constexpr WorldSoftSurface soft{{1,0,0,1},{0,0,0,1}};
     RenderInput input;
     input.inventory.session = input.inventory.epoch = input.inventory.frame = 1;
-    input.inventory.names = {"particle_atlas"};
+    if (!surfaceOnly)
+    {
+        input.worldSoft = soft;
+        input.inventory.names = {"particle_atlas"};
+    }
     auto& submitted = input.submitted.emplace();
     submitted.frame = {1, 1, 1, 1, Domain::World, Identity};
     submitted.surfaces.assign(source.begin(), source.end());
     const gamepass12::Sampler sampler;
     const Pixel particleColors[]{Red, Blue};
-    for (const auto& range : particles)
+    const auto particleRanges = surfaceOnly ? std::span<const ParticleRange>{} :
+        std::span<const ParticleRange>(particles);
+    for (const auto& range : particleRanges)
     {
         const uint32_t emitter = static_cast<uint32_t>(snapshot.emitters.size());
         const auto& rgba = particleColors[emitter];
@@ -428,7 +436,8 @@ FrameSample Record(ID3D12Device& device, ID3D12RootSignature& root, ID3D12Pipeli
         submitted.particles.push_back({range.draw, material, sampler});
     }
     const std::array<uint8_t, 2> valid{1, 1};
-    Check(BuildPackets(snapshot, 1, 1, valid, input.geometry), "production particle packets");
+    Check(BuildPackets(snapshot, 1, 1, std::span<const uint8_t>(valid).first(particleRanges.size()), input.geometry),
+        "production particle packets");
     const TextureBinding texture{Residency::Ready, ParticleBase, 21, DXGI_FORMAT_R8G8B8A8_UNORM};
     const LiveTextureBindings live{&texture, [](const void* context, uint32_t descriptor) noexcept
     {
@@ -436,17 +445,18 @@ FrameSample Record(ID3D12Device& device, ID3D12RootSignature& root, ID3D12Pipeli
         return value.descriptor == descriptor ? value : TextureBinding{};
     }};
     Renderer renderer;
-    Require(renderer.Initialize(device, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_D32_FLOAT, true));
+    if (!surfaceOnly)
+        Require(renderer.Initialize(device, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_D32_FLOAT, true));
     RenderFrame prepared;
-    Require(renderer.Prepare(device, beforeWater ? 1u : 0u, 1, input, std::span(&texture, 1), prepared));
-    Check(prepared.plan.batches.size() == 2, "prepared production particle draw order");
-    constexpr WorldSoftSurface soft{{1,0,0,1},{0,0,0,1}};
+    Require(renderer.Prepare(device, beforeWater ? 1u : 0u, 1, input,
+        std::span(&texture, surfaceOnly ? 0u : 1u), prepared));
+    Check(prepared.plan.batches.size() == particleRanges.size(), "prepared production particle draw order");
     std::vector<Step> steps;
     const char* rejection = nullptr;
-    if (!Build(submitted.surfaces, native, particles, steps, &rejection, StaticMembership::Exact,
+    if (!Build(submitted.surfaces, native, particleRanges, steps, &rejection, StaticMembership::Exact,
         nullptr, prepared.plan.batches.size()))
         throw std::runtime_error(rejection ? rejection : "ordered draw plan refused");
-    Check(steps.size() == (beforeWater ? 5u : 4u), "selected water/glass identity and complete particle coverage");
+    Check(steps.size() == source.size() + particleRanges.size(), "selected water/glass identity and complete particle coverage");
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT layout{};
     UINT64 readBytes = 0;
     device.GetCopyableFootprints(&desc, 0, 1, 0, &layout, nullptr, nullptr, &readBytes);
@@ -569,6 +579,10 @@ bool DrawWorldOrder(ID3D12Device& device, ID3D12RootSignature& root, ID3D12Pipel
         }
         Check(sample.cut == Background && sample.blocked == Background, "original scissor and D32 after interleave");
     }
+    const auto surfaceOnly = Record(device, root, water, pages, false, Mutation::SurfaceOnly, "glass-no-particles.rgba");
+    Check(Matches(surfaceOnly.steps.back(), GlassReference(WaterReference(Background))),
+        "Glass Forward with no prepared particles");
+    Msg("PASS production glass without soft-particle preparation");
     const auto copyMutated = Record(device, root, water, pages, true, Mutation::EarlyCopy, "stale-copy.rgba");
     auto stale = WaterReference(Background);
     const auto afterParticle = Blend(stale, Red);
