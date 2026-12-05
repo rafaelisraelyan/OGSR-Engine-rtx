@@ -9,7 +9,8 @@ namespace gamestockforward12
 {
 enum class Family : uint8_t
 {
-    None, LightmapEnvironment, Lightplanes, VertexColor, DynamicLightplanes, DistortionColor, DistortionAlpha
+    None, LightmapEnvironment, Lightplanes, VertexColor, DynamicLightplanes, DistortionColor, DistortionAlpha,
+    StaticGlass, DynamicGlass
 };
 
 inline constexpr bool IsDistortionColor(Family family) noexcept
@@ -17,9 +18,21 @@ inline constexpr bool IsDistortionColor(Family family) noexcept
     return family == Family::DistortionColor || family == Family::DistortionAlpha;
 }
 
+inline constexpr bool IsGlass(Family family) noexcept
+{
+    return family == Family::StaticGlass || family == Family::DynamicGlass;
+}
+
+inline constexpr uint32_t TextureCount(Family family) noexcept
+{
+    if (family == Family::LightmapEnvironment)
+        return 4;
+    return IsGlass(family) ? 2 : 1;
+}
+
 inline constexpr bool IsDynamic(Family family) noexcept
 {
-    return family == Family::DynamicLightplanes || IsDistortionColor(family);
+    return family == Family::DynamicLightplanes || family == Family::DynamicGlass || IsDistortionColor(family);
 }
 
 inline constexpr bool IsLightplanes(Family family) noexcept
@@ -93,7 +106,7 @@ inline bool ReadPipelineKey(Family family, const gamepass12::State& state, Pipel
         state.blend.AlphaToCoverageEnable || state.blend.IndependentBlendEnable ||
         !b.BlendEnable || b.RenderTargetWriteMask != D3D11_COLOR_WRITE_ENABLE_ALL ||
         (b.SrcBlend != D3D11_BLEND_SRC_ALPHA && (!distortion || b.SrcBlend != D3D11_BLEND_SRC_COLOR)) ||
-        b.DestBlend != dst || (distortion && state.alphaReference != 0) ||
+        b.DestBlend != dst || ((distortion || IsGlass(family)) && state.alphaReference != 0) ||
         b.BlendOp != D3D11_BLEND_OP_ADD || b.BlendOpAlpha != D3D11_BLEND_OP_ADD ||
         !alphaFactor(b.SrcBlendAlpha) || !alphaFactor(b.DestBlendAlpha) ||
         !gamepass12::ConvertSampler(state.sampler, key.base))
@@ -122,6 +135,8 @@ struct Pass
     gamedistortion12::Program distortionVertex = gamedistortion12::Program::Particle;
     // Base хранится у SelectedSurface. Остальные имена получены из selected SPass.
     std::array<std::string, 3> lightmapHemiEnv;
+    std::array<float, 2> glassLight{}; // Масштабы L_material.x/y из R4.
+    std::array<float, 4> glassHeightPlane{};
 };
 
 struct Constants
@@ -129,6 +144,7 @@ struct Constants
     std::array<float, 16> viewProjection{};
     std::array<float, 4> camera{}, fogPlane{}, fogColor{}, ambient{}, hemi{}, sunColor{}, sunDirection{};
     std::array<uint32_t, 4> options{}; // bit 0: CS/CoP lightmap channel
+    std::array<float, 4> glassLight{}, glassHeightPlane{};
 };
-static_assert(sizeof(Constants) == 48 * sizeof(uint32_t));
+static_assert(sizeof(Constants) == 56 * sizeof(uint32_t));
 }

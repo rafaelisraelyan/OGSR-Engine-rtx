@@ -142,18 +142,108 @@ inline constexpr std::string_view WaterBaseTexture(std::string_view canonicalSha
     return {};
 }
 
+// Привязка стекла определяется парой выбранных программ. Имена Lua-модулей
+// используются при регистрации; состояние и текстуры читаются из выбранного SPass.
+inline constexpr TransparentMaterial ClassifySelectedTransparency(bool matchingProgram, std::string_view pixelProgram)
+{
+    if (!matchingProgram)
+        return TransparentMaterial::None;
+    if (pixelProgram == "model_env_lq")
+        return TransparentMaterial::Glass;
+    if (pixelProgram == "water_regular" || pixelProgram == "water_studen" ||
+        pixelProgram == "water_ryaska" || pixelProgram == "water_underground")
+        return TransparentMaterial::Water;
+    return TransparentMaterial::None;
+}
+
+enum class StockDynamicColor : uint8_t
+{
+    None,
+    HudSelflight,
+    WorldEmissive,
+    Lightplanes,
+    DistortionAssociated,
+};
+
+struct StockMaterialPasses
+{
+    SurfaceMode baseSurface = SurfaceMode::Auto;
+    TransparentMaterial transparency = TransparentMaterial::None;
+    std::string_view baseTexture;
+    StockDynamicColor dynamicColor = StockDynamicColor::None;
+    bool distortion = false;
+};
+
+// Обычный color pass и специальный distortion pass независимы. В частности,
+// models_xmonolith использует model_env_lq в normal и particle_distort в l_special.
+inline constexpr StockMaterialPasses ResolveStockMaterial(std::string_view canonical, bool enableTransparency)
+{
+    if (canonical == "models_transparent" || canonical == "models_xwindows" || canonical == "models_xmonolith")
+        return {SurfaceMode::Translucent, enableTransparency ? ClassifySelectedTransparency(true, "model_env_lq") :
+            TransparentMaterial::None, {}, StockDynamicColor::None, true};
+    if (enableTransparency)
+    {
+        const auto waterTexture = WaterBaseTexture(canonical);
+        if (!waterTexture.empty())
+            return {SurfaceMode::Translucent, TransparentMaterial::Water, waterTexture};
+        if (canonical == "effects_water_puddles")
+            return {SurfaceMode::Unsupported};
+    }
+
+    if (canonical == "models_selflightl" || canonical == "models_selflight_det")
+        return {SurfaceMode::Auto, TransparentMaterial::None, {}, StockDynamicColor::HudSelflight};
+    if (canonical == "models_selflight")
+        return {SurfaceMode::Auto, TransparentMaterial::None, {}, StockDynamicColor::WorldEmissive};
+    if (canonical == "models_lightplanes")
+        return {SurfaceMode::Auto, TransparentMaterial::None, {}, StockDynamicColor::Lightplanes};
+    if (canonical == "models_xanomaly")
+        return {SurfaceMode::Auto, TransparentMaterial::None, {}, StockDynamicColor::DistortionAssociated, true};
+    if (canonical == "models_pautina" || canonical == "models_xdistort" || canonical == "models_xdistortcolor" ||
+        canonical == "models_xdistortinv" || canonical == "models_xdistortcolorl" || canonical == "models_xdistortcolorlinv")
+        return {SurfaceMode::Unsupported, TransparentMaterial::None, {}, StockDynamicColor::DistortionAssociated, true};
+    if (canonical == "models_selflight_det_3_aref" || canonical.starts_with("models_xdistort"))
+        return {SurfaceMode::Unsupported};
+
+    if (canonical == "effects_wallmark" || canonical == "effects_wallmarkmult")
+        return {SurfaceMode::OverlayMultiply};
+    if (canonical == "effects_wallmarkblend" || canonical == "effects_wallmark_blood")
+        return {SurfaceMode::OverlayBlend};
+    if (canonical == "effects_wallmarkset")
+        return {SurfaceMode::OverlayOpaque};
+    if (canonical == "models_model" || canonical == "models_model_pn")
+        return {SurfaceMode::Opaque};
+    if (canonical == "models_model_aref" || canonical == "models_model_aref_pn" ||
+        canonical == "details_blend" || canonical == "details_set")
+        return {SurfaceMode::Cutout};
+
+    // Для других deferred-материалов сведения о текущем VFS добавляет загрузчик.
+    if ((canonical.starts_with("def_shaders_") || canonical.starts_with("flora_")) &&
+        (canonical.ends_with("_aref") || canonical.find("_aref_") != std::string_view::npos))
+        return {SurfaceMode::Cutout};
+    return {};
+}
+
+inline constexpr SurfaceMode DynamicRegistrationSurface(const StockMaterialPasses& passes)
+{
+    switch (passes.dynamicColor)
+    {
+    case StockDynamicColor::HudSelflight: return SurfaceMode::HudSelflightOnly;
+    case StockDynamicColor::WorldEmissive: return SurfaceMode::WorldEmissiveOnly;
+    case StockDynamicColor::Lightplanes: return SurfaceMode::WorldForwardOnly;
+    case StockDynamicColor::DistortionAssociated: return SurfaceMode::WorldDistortionOnly;
+    case StockDynamicColor::None: return passes.baseSurface;
+    }
+    return SurfaceMode::Unsupported;
+}
+
 inline TransparentMaterial ClassifyTransparentMaterial(std::string_view shader)
 {
-    if (!TransparencyEnabled())
-        return TransparentMaterial::None;
+    return ResolveStockMaterial(CanonicalShaderName(shader), TransparencyEnabled()).transparency;
+}
 
-    const auto name = CanonicalShaderName(shader);
-    // Порядок групп соответствует sorting(2, false) и sorting(3, true) R4.
-    if (!WaterBaseTexture(name).empty())
-        return TransparentMaterial::Water;
-    if (name == "models_transparent" || name == "models_xwindows")
-        return TransparentMaterial::Glass;
-    return TransparentMaterial::None;
+inline SurfaceMode ClassifySurface(std::string_view shader)
+{
+    return ResolveStockMaterial(CanonicalShaderName(shader), TransparencyEnabled()).baseSurface;
 }
 
 inline bool UsesWallmarkClamp(std::string_view shader)
@@ -161,49 +251,6 @@ inline bool UsesWallmarkClamp(std::string_view shader)
     const auto name = CanonicalShaderName(shader);
     return name == "effects_wallmark" || name == "effects_wallmarkmult" ||
            name == "effects_wallmarkblend" || name == "effects_wallmarkset";
-}
-
-inline bool HasStockDistortionWriter(std::string_view canonical)
-{
-    return canonical == "models_pautina" || canonical == "models_xdistort" || canonical == "models_xdistortcolor" ||
-        canonical == "models_xdistortinv" || canonical == "models_xdistortcolorl" ||
-        canonical == "models_xdistortcolorlinv" || canonical == "models_xanomaly" ||
-        canonical == "models_xmonolith" || canonical == "models_transparent" || canonical == "models_xwindows";
-}
-
-inline SurfaceMode ClassifySurface(std::string_view shader)
-{
-    const auto name = CanonicalShaderName(shader);
-
-    // ResourceManager_Scripting переводит имена шейдеров в имена Lua-модулей.
-    // Здесь используются состояния прохода normal из одноимённых скриптов R4.
-    if (name == "effects_wallmark" || name == "effects_wallmarkmult")
-        return SurfaceMode::OverlayMultiply;
-    if (name == "effects_wallmarkblend" || name == "effects_wallmark_blood")
-        return SurfaceMode::OverlayBlend;
-    if (name == "effects_wallmarkset")
-        return SurfaceMode::OverlayOpaque;
-    if (name == "models_transparent" || name == "models_xwindows" ||
-        (TransparencyEnabled() && !WaterBaseTexture(name).empty()))
-        return SurfaceMode::Translucent;
-    if (name == "models_pautina" || name == "models_selflight_det_3_aref" ||
-        name.starts_with("models_xdistort") ||
-        (TransparencyEnabled() && name == "effects_water_puddles"))
-        return SurfaceMode::Unsupported;
-
-    if (name == "models_model" || name == "models_model_pn")
-        return SurfaceMode::Opaque;
-    if (name == "models_model_aref" || name == "models_model_aref_pn" ||
-        name == "details_blend" || name == "details_set")
-        return SurfaceMode::Cutout;
-
-    // R4 различает ветви alpha reference и alpha blend. Учитываем явный
-    // идентификатор aref для штатных семейств уровня и растительности.
-    if ((name.starts_with("def_shaders_") || name.starts_with("flora_")) &&
-        (name.ends_with("_aref") || name.find("_aref_") != std::string::npos))
-        return SurfaceMode::Cutout;
-
-    return SurfaceMode::Auto;
 }
 
 inline constexpr const char* SurfaceModeName(SurfaceMode mode)
@@ -268,14 +315,13 @@ inline std::string CanonicalBaseTextureName(std::string_view textures)
     return name;
 }
 
+inline std::string SurfaceBaseTextureName(const StockMaterialPasses& material, std::string_view textures)
+{
+    return material.baseTexture.empty() ? CanonicalBaseTextureName(textures) : std::string(material.baseTexture);
+}
+
 inline std::string SurfaceBaseTextureName(std::string_view shader, std::string_view textures)
 {
-    if (TransparencyEnabled())
-    {
-        const auto waterTexture = WaterBaseTexture(CanonicalShaderName(shader));
-        if (!waterTexture.empty())
-            return std::string(waterTexture);
-    }
-    return CanonicalBaseTextureName(textures);
+    return SurfaceBaseTextureName(ResolveStockMaterial(CanonicalShaderName(shader), TransparencyEnabled()), textures);
 }
 }

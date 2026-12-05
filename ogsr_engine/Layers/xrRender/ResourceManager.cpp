@@ -100,6 +100,22 @@ bool GameDx12UsesR4DeferredWeaponBase(LPCSTR name)
     return resources && resources->UsesDeferredWeaponBase(name);
 }
 
+bool CResourceManager::UsesForwardGlassBase(LPCSTR name)
+{
+    const auto found = m_blenders.find(name);
+    if (found == m_blenders.end())
+        return false;
+    const auto* blender = dynamic_cast<const CBlender_Model_EbB*>(found->second);
+    // В Compile флаг Alpha-Blend выбирает model_env_lq. Lua заменяет blender целиком.
+    return blender && !blender->UsesDeferredBase() && !_lua_HasShader(name);
+}
+
+bool GameDx12UsesR4ForwardGlassBase(LPCSTR name)
+{
+    auto* resources = Device.m_pRender ? dxRenderDeviceRender::Instance().Resources : nullptr;
+    return resources && resources->UsesForwardGlassBase(name);
+}
+
 bool CResourceManager::ReadDeferredSkeletalModelSource(LPCSTR name, bool& cutout)
 {
     const auto found = m_blenders.find(name);

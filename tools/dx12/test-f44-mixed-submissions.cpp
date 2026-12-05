@@ -32,6 +32,14 @@ int main()
     std::vector<Step> result;
     if (!Build(selected, native, particles, result) || result.size() != 5)
         return 1;
+    const char* coverageFailure = nullptr;
+    if (Build(selected, native, std::span(particles).first(2), result,
+            &coverageFailure, StaticMembership::Exact, nullptr, 6) ||
+        !coverageFailure || std::string_view(coverageFailure) != "particle_batch_coverage" || !result.empty())
+        return 21;
+    if (!Build(selected, native, particles, result, &coverageFailure, StaticMembership::Exact, nullptr, 6) ||
+        coverageFailure || result.size() != 5)
+        return 22;
     const std::array<std::pair<bool, size_t>, 5> expected{{{false, 8}, {true, 0},
         {true, 2}, {false, 5}, {true, 3}}};
     for (size_t i = 0; i < result.size(); ++i)

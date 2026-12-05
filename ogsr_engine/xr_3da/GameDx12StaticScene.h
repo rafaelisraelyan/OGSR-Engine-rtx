@@ -544,6 +544,7 @@ private:
     bool SubmitAndWait(const GameDx12StaticSceneOwner12& owner, std::string& reason);
     void ReleaseGpu();
     HRESULT EnsureSharedTextureHeap(ID3D12Device& device, bool pageSampling);
+    const char* BindStockTexture(const std::string& name, bool cube, uint32_t& descriptor) const;
     static uint32_t RawSceneTextureDescriptor(uint32_t textureIndex) noexcept;
     void CompleteScreenUploads(GameDx12NativeFrame12::ParticleUploadOutcome outcome) noexcept;
     void QuarantineGpu() noexcept;

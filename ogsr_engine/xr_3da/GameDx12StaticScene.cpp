@@ -4326,7 +4326,7 @@ bool GameDx12StaticScene12::RegisterMeshes(
         mesh.surface = ResolveSurface(source.surface,
                                      source.cutout || m_textures[texture].alphaTest);
         mesh.wallmarkClamp = gameaux12::UsesWallmarkClamp(source.shader);
-        mesh.transparency = gameaux12::ClassifyTransparentMaterial(source.shader);
+        mesh.transparency = source.transparency;
         mesh.indexWindows = std::move(candidate.indexWindows);
         mesh.childOrdinal = source.childOrdinal;
         mesh.indices = mesh.indexWindows.empty()
@@ -6303,6 +6303,23 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     bool hasVerifiedOrder = false;
     using StockDraw = gamestockforward12::Draw;
     std::vector<StockDraw> stockDraws;
+    const auto bindStockTextures = [&](const gameorder12::SelectedSurface& selection,
+                                       const gamestockforward12::Pass& pass, StockDraw& draw) -> const char*
+    {
+        const bool glass = gamestockforward12::IsGlass(pass.pipeline.family);
+        const std::array<const std::string*, 4> names{&selection.image,
+            &pass.lightmapHemiEnv[glass ? 2 : 0], &pass.lightmapHemiEnv[1], &pass.lightmapHemiEnv[2]};
+        draw.textureCount = gamestockforward12::TextureCount(pass.pipeline.family);
+        for (uint32_t slot = 0; slot < draw.textureCount; ++slot)
+        {
+            const bool cube = slot == 3 || (glass && slot == 1);
+            if (const char* rejected = BindStockTexture(*names[slot], cube, draw.textures[slot]))
+                return rejected;
+        }
+        draw.glassLight = pass.glassLight;
+        draw.glassHeightPlane = pass.glassHeightPlane;
+        return nullptr;
+    };
     const auto prepareStock = [&](const gameorder12::SelectedSurface& selection,
                                   const gamestockforward12::Pass& pass, StockDraw& output) -> const char*
     {
@@ -6326,26 +6343,16 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         if (pass.window != expected || !vb.resource || !ib.resource)
             return "stock_static_index_window";
         auto key = pass.pipeline;
+        if ((selection.surface == gameorder12::Surface::Glass) != (key.family == gamestockforward12::Family::StaticGlass))
+            return "stock_static_family";
         key.packedLightmap = visual.layout == xraylevel12::VertexLayout12::UvAt24;
         if ((key.family == gamestockforward12::Family::LightmapEnvironment &&
                 !HasPackedLightmapUv(visual, m_poolRefs)) ||
             (key.family == gamestockforward12::Family::VertexColor && key.packedLightmap))
             return "stock_vertex_layout";
-        std::array<const std::string*, 4> names{&selection.image, &pass.lightmapHemiEnv[0],
-            &pass.lightmapHemiEnv[1], &pass.lightmapHemiEnv[2]};
         StockDraw draw{};
-        draw.textureCount = key.family == gamestockforward12::Family::LightmapEnvironment ? 4u : 1u;
-        for (uint32_t slot = 0; slot < draw.textureCount; ++slot)
-        {
-            const auto found = m_textureKeys.find(*names[slot]);
-            if (found == m_textureKeys.end() || found->second >= m_textures.size())
-                return "stock_texture_pending";
-            const auto& texture = m_textures[found->second];
-            if (!texture.image || texture.sceneKey != *names[slot] ||
-                texture.image->GetDesc().DepthOrArraySize != (slot == 3 ? 6 : 1))
-                return "stock_texture_identity";
-            draw.textures[slot] = texture.hudRawDescriptor ? texture.hudRawDescriptor : found->second + 1;
-        }
+        if (const char* rejected = bindStockTextures(selection, pass, draw))
+            return rejected;
         const HRESULT result = m_stockForwardPipelines.Resolve(*recording.device, key,
             kStaticInputLayouts[key.packedLightmap ? 1 : 0], draw.binding);
         if (FAILED(result))
@@ -6362,8 +6369,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     {
         const auto& selected = *stockSubmissions;
         const auto& batches = particleFrame.plan.batches;
-        const char* particleOrderRejection = selected.unmatchedTransparency ? "unsupported_selected_pass" : nullptr;
-        const char* joinRejection = nullptr;
+        const char* joinRejection = selected.unmatchedTransparency ? "unsupported_selected_pass" : nullptr;
         std::vector<gameorder12::NativeSurface> native;
         native.reserve(selected.surfaces.size());
         orderedSurfaces.reserve(selected.surfaces.size());
@@ -6375,7 +6381,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         {
             const auto& entry = selected.surfaces[i];
             const auto exactKey = gameorder12::Key(entry);
-            if (entry.surface == gameorder12::Surface::StockForward && !entry.dynamic)
+            if (entry.surface != gameorder12::Surface::Water && !entry.dynamic)
             {
                 const auto pass = selected.stockPasses.find(entry.draw.ordinal);
                 StockDraw stock{};
@@ -6461,16 +6467,24 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 visible = usePrepared ? prepared.statics[draw - m_draws.data()] != 0 :
                     cameraVisibility.Includes(draw->center, draw->radius);
             }
-            if (entry.surface == gameorder12::Surface::StockForward)
+            if (entry.surface != gameorder12::Surface::Water)
             {
+                using gamestockforward12::Family;
                 const auto pass = selected.stockPasses.find(entry.draw.ordinal);
-                if (!mesh || !object || !frameBindings.transforms || pass == selected.stockPasses.end() ||
-                    (mesh->surface != SurfaceMode::WorldForwardOnly && mesh->surface != SurfaceMode::WorldDistortionOnly) ||
-                    (mesh->surface == SurfaceMode::WorldDistortionOnly ?
-                        !gamestockforward12::IsDistortionColor(pass->second.pipeline.family) :
-                        pass->second.pipeline.family != gamestockforward12::Family::DynamicLightplanes))
+                if (!mesh || !object || !frameBindings.transforms || pass == selected.stockPasses.end())
                 {
-                    excluded[i] = "stock_dynamic_geometry_or_family";
+                    excluded[i] = "stock_dynamic_geometry_or_pass";
+                    continue;
+                }
+                const auto family = pass->second.pipeline.family;
+                const bool validRoute = entry.surface == gameorder12::Surface::Glass ?
+                    family == Family::DynamicGlass && mesh->surface == SurfaceMode::Translucent &&
+                        mesh->transparency == gameaux12::TransparentMaterial::Glass :
+                    (mesh->surface == SurfaceMode::WorldForwardOnly && family == Family::DynamicLightplanes) ||
+                    (mesh->surface == SurfaceMode::WorldDistortionOnly && gamestockforward12::IsDistortionColor(family));
+                if (!validRoute)
+                {
+                    excluded[i] = "stock_dynamic_material_route";
                     continue;
                 }
                 const gameorder12::NativeDynamicSurface dynamic{exactKey, mesh->indexWindows,
@@ -6480,19 +6494,17 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                     excluded[i] = "stock_dynamic_index_window";
                     continue;
                 }
-                const auto texture = m_textureKeys.find(entry.image);
-                if (texture == m_textureKeys.end() || texture->second >= m_textures.size())
+                if (std::memcmp(entry.draw.placement.data(), &object->world, sizeof(object->world)) != 0)
                 {
-                    excluded[i] = "stock_texture_pending";
-                    continue;
-                }
-                const auto& registered = m_textures[texture->second];
-                if (!registered.image || registered.sceneKey != entry.image || registered.image->GetDesc().DepthOrArraySize != 1)
-                {
-                    excluded[i] = "stock_texture_identity";
+                    excluded[i] = "stock_dynamic_placement";
                     continue;
                 }
                 StockDraw stock{};
+                if (const char* rejected = bindStockTextures(entry, pass->second, stock))
+                {
+                    excluded[i] = rejected;
+                    continue;
+                }
                 if (FAILED(m_stockForwardPipelines.Resolve(*recording.device, pass->second.pipeline, kAuxInputLayout, stock.binding)))
                 {
                     excluded[i] = "stock_forward_pso";
@@ -6500,8 +6512,6 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 }
                 stock.vb = mesh->vb;
                 stock.ib = mesh->ib;
-                stock.textures[0] = registered.hudRawDescriptor ? registered.hudRawDescriptor : texture->second + 1;
-                stock.textureCount = 1;
                 stock.indexCount = entry.dynamic->window.geometry.indexCount;
                 stock.firstIndex = entry.dynamic->window.geometry.firstIndex;
                 stock.poseBuffer = frameBindings.transforms + uint64_t{object->poseOffset} * sizeof(DirectX::XMFLOAT4X4);
@@ -6518,13 +6528,11 @@ bool GameDx12StaticScene12::RecordNativeFrame(
 
             const auto surface = mesh ? mesh->surface : draw->surface;
             const auto material = mesh ? mesh->transparency : draw->transparency;
-            if (surface != SurfaceMode::Translucent || material == gameaux12::TransparentMaterial::None)
+            if (surface != SurfaceMode::Translucent || material != gameaux12::TransparentMaterial::Water)
             {
-                excluded[i] = "registered_color_route_not_deferred_translucent";
+                excluded[i] = "registered_color_route_not_water";
                 continue;
             }
-            const auto kind = material == gameaux12::TransparentMaterial::Water ?
-                gameorder12::Surface::Water : gameorder12::Surface::Glass;
             const uint32_t descriptor = mesh ? mesh->descriptor : draw->descriptor;
             std::string_view image;
             if (descriptor > 0 && descriptor <= m_textures.size() && m_textures[descriptor - 1].image)
@@ -6536,7 +6544,7 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             }
             visibleCandidates += visible;
             recoveredCulling += !visible;
-            auto& candidate = native.emplace_back(entry.draw.levelVisualId, kind, image, orderedSurfaces.size());
+            auto& candidate = native.emplace_back(entry.draw.levelVisualId, entry.surface, image, orderedSurfaces.size());
             orderedSurfaces.push_back({draw, mesh, object, surface, material, 0});
             if (mesh)
             {
@@ -6549,25 +6557,30 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                 std::memcpy(candidate.placement.data(), draw->world, sizeof(draw->world));
         }
 
-        // Эти выбранные color passes ещё не имеют опубликованного ресурса.
-        // Они не пишут глубину и не имеют резервного Native draw, поэтому
-        // исключение не меняет относительный порядок оставшихся участников.
+        // Пропуск только при ожидаемой публикации ресурсов поддержанного
+        // read-only color pass: для него нет Native fallback, а порядок всех
+        // остальных проходов остаётся порядком захвата R4.
         std::vector<gameorder12::SelectedSurface> readySelection;
         std::vector<size_t> readyIndices;
         size_t unavailableDistortionColor = 0;
+        size_t unavailableGlassColor = 0;
         for (size_t i = 0; i < selected.surfaces.size(); ++i)
         {
             const auto& surface = selected.surfaces[i];
             const std::string_view unavailable = excluded[i] ? excluded[i] : "";
-            if (surface.dynamic && surface.surface == gameorder12::Surface::StockForward &&
-                (unavailable == "stock_texture_pending" || unavailable == "object_generation_not_published" ||
-                    unavailable == "child_geometry_or_pose_not_published"))
+            const bool awaitingTexture = unavailable == "stock_texture_pending";
+            const bool glassPending = surface.surface == gameorder12::Surface::Glass && awaitingTexture;
+            const bool distortionPending = surface.dynamic && surface.surface == gameorder12::Surface::StockForward &&
+                (awaitingTexture || unavailable == "object_generation_not_published" ||
+                    unavailable == "child_geometry_or_pose_not_published");
+            if (glassPending || distortionPending)
             {
                 const auto pass = selected.stockPasses.find(surface.draw.ordinal);
-                if (pass != selected.stockPasses.end() && gamestockforward12::IsDistortionColor(pass->second.pipeline.family) &&
-                    !pass->second.pipeline.depthWrite)
+                if (pass != selected.stockPasses.end() && !pass->second.pipeline.depthWrite &&
+                    ((glassPending && gamestockforward12::IsGlass(pass->second.pipeline.family)) ||
+                        (distortionPending && gamestockforward12::IsDistortionColor(pass->second.pipeline.family))))
                 {
-                    if (unavailableDistortionColor++ == 0)
+                    if (unavailableDistortionColor + unavailableGlassColor == 0)
                     {
                         readySelection.reserve(selected.surfaces.size() - 1);
                         readyIndices.reserve(selected.surfaces.size() - 1);
@@ -6577,20 +6590,25 @@ bool GameDx12StaticScene12::RecordNativeFrame(
                             readyIndices.push_back(ready);
                         }
                     }
+                    if (glassPending)
+                        ++unavailableGlassColor;
+                    else
+                        ++unavailableDistortionColor;
                     continue;
                 }
             }
-            if (unavailableDistortionColor)
+            if (unavailableDistortionColor || unavailableGlassColor)
             {
                 readySelection.push_back(surface);
                 readyIndices.push_back(i);
             }
         }
-        const auto orderedSelection = unavailableDistortionColor ? std::span<const gameorder12::SelectedSurface>(readySelection) :
+        const bool someColorPending = unavailableDistortionColor || unavailableGlassColor;
+        const auto orderedSelection = someColorPending ? std::span<const gameorder12::SelectedSurface>(readySelection) :
             std::span<const gameorder12::SelectedSurface>(selected.surfaces);
         uint32_t rejectedEmitter = UINT32_MAX;
         std::vector<gameorder12::ParticleRange> ranges;
-        for (size_t i = 0; !joinRejection && !particleOrderRejection && i < batches.size();)
+        for (size_t i = 0; !joinRejection && i < batches.size();)
         {
             const auto emitter = batches[i].emitter;
             if (emitter >= selected.particles.size())
@@ -6606,21 +6624,19 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             i = end;
         }
         gameorder12::RejectedSurface rejection;
-        if (!joinRejection && particleOrderRejection && selected.stockPasses.empty())
-            joinRejection = particleOrderRejection;
         hasVerifiedOrder = !joinRejection && gameorder12::Build(orderedSelection, native, ranges, mixedOrder,
-            &joinRejection, gameorder12::StaticMembership::SelectedVisibility, &rejection);
+            &joinRejection, gameorder12::StaticMembership::SelectedVisibility, &rejection, batches.size());
         if (hasVerifiedOrder)
             for (const auto& surface : selected.surfaces)
-                if (surface.surface == gameorder12::Surface::StockForward && !surface.dynamic)
+                if (surface.surface != gameorder12::Surface::Water && !surface.dynamic)
                     verifiedStockVisuals.insert(surface.draw.levelVisualId);
 
         static uint64_t reportedOrderEpoch = 0;
-        if ((!hasVerifiedOrder || particleOrderRejection || recoveredCulling || unavailableDistortionColor) &&
+        if ((!hasVerifiedOrder || recoveredCulling || someColorPending) &&
             (reportedOrderEpoch != lighting.levelEpoch || lighting.frame % 120 == 0))
         {
             reportedOrderEpoch = lighting.levelEpoch;
-            const auto failedIndex = !unavailableDistortionColor ? rejection.selected :
+            const auto failedIndex = !someColorPending ? rejection.selected :
                 rejection.selected < readyIndices.size() ? readyIndices[rejection.selected] : SIZE_MAX;
             const auto* failed = failedIndex < selected.surfaces.size() ? &selected.surfaces[failedIndex] : nullptr;
             const auto stock = failed ? selected.stockPasses.find(failed->draw.ordinal) : selected.stockPasses.end();
@@ -6632,17 +6648,18 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             Msg("ph_dx12_particles: capture=ready draw=%s reason=mixed_transparency_order batches=%zu "
                 "domain=world join_reject=%s frame=%llu session=%llu epoch=%llu scene=%llu "
                 "r4_unmatched=%llu selected_surfaces=%zu native_visible_surfaces=%zu indexed_surfaces=%zu "
-                "recovered_culling=%zu unavailable_distortion_color=%zu selected_emitters=%zu rejected_emitter=%u "
+                "recovered_culling=%zu unavailable_distortion_color=%zu unavailable_glass_color=%zu "
+                "selected_emitters=%zu rejected_emitter=%u "
                 "object_id=%u object_generation=%llu level_visual=%u child=%u selected_ordinal=%llu phase=%u "
                 "family='%s' texture='%s' window=%u first_index=%u index_count=%u vertices=%u "
                 "registry='%s' native_candidate=%zu native_texture='%.*s'",
-                hasVerifiedOrder && !particleOrderRejection ? "ordered" : "unavailable", batches.size(),
-                joinRejection ? joinRejection : particleOrderRejection ? particleOrderRejection : "none",
+                hasVerifiedOrder ? (someColorPending ? "ordered_pending_color" : "ordered") : "unavailable", batches.size(),
+                joinRejection ? joinRejection : "none",
                 static_cast<unsigned long long>(lighting.frame),
                 static_cast<unsigned long long>(lighting.levelSession), static_cast<unsigned long long>(lighting.levelEpoch),
                 static_cast<unsigned long long>(selected.frame.scene), static_cast<unsigned long long>(selected.unmatchedTransparency),
                 selected.surfaces.size(), visibleCandidates, native.size(), recoveredCulling,
-                unavailableDistortionColor, selected.particles.size(), rejectedEmitter, rejection.key.objectId,
+                unavailableDistortionColor, unavailableGlassColor, selected.particles.size(), rejectedEmitter, rejection.key.objectId,
                 static_cast<unsigned long long>(rejection.key.objectGeneration),
                 rejection.key.objectId == UINT32_MAX ? rejection.key.part : UINT32_MAX,
                 rejection.key.objectId == UINT32_MAX ? UINT32_MAX : rejection.key.part,
@@ -6841,6 +6858,9 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     uint32_t recordedStock = 0;
     const auto recordDeferred = [&](const DeferredDraw& entry, const gameaux12::IndexWindow* selected = nullptr)
     {
+        // Стекло записывается только с полным набором привязок выбранного model_env_lq.
+        if (entry.transparency == gameaux12::TransparentMaterial::Glass)
+            return;
         if (!drewPuddlePass && entry.surface == SurfaceMode::Translucent)
         {
             drawPuddles();
@@ -7413,19 +7433,29 @@ void GameDx12StaticScene12_ResolveMaterials(
     const auto resolve = [&](std::string_view shader, std::string_view textures)
     {
         GameDx12StaticMaterial12 material;
-        material.surface = gameaux12::ClassifySurface(shader);
+        const bool transparencyEnabled = gameaux12::TransparencyEnabled();
+        const auto stock = gameaux12::ResolveStockMaterial(gameaux12::CanonicalShaderName(shader), transparencyEnabled);
+        material.surface = stock.baseSurface;
+        material.transparency = stock.transparency;
         static const bool sourceAlphaTest = []
         {
             const char* disabled = std::getenv("OGSR_DX12_GAME_SOURCE_ALPHA_TEST");
             return !disabled || std::strcmp(disabled, "0") != 0;
         }();
-        if (sourceAlphaTest && !shader.empty() && shader.size() < 256)
+        if (!shader.empty() && shader.size() < 256)
         {
             const std::string sourceShader(shader);
             bool blended = false;
-            if (GameDx12ReadR4TreeAlphaSource(sourceShader.c_str(), blended))
+            if (transparencyEnabled && material.surface == SurfaceMode::Auto &&
+                GameDx12UsesR4ForwardGlassBase(sourceShader.c_str()))
+            {
+                material.surface = SurfaceMode::Translucent;
+                material.transparency = gameaux12::ClassifySelectedTransparency(true, "model_env_lq");
+            }
+            else if (sourceAlphaTest && GameDx12ReadR4TreeAlphaSource(sourceShader.c_str(), blended))
                 material.surface = blended ? SurfaceMode::Cutout : SurfaceMode::Opaque;
-            else if (material.surface == SurfaceMode::Auto && GameDx12ReadR4DeferredAlphaSource(sourceShader.c_str(), blended))
+            else if (sourceAlphaTest && material.surface == SurfaceMode::Auto &&
+                GameDx12ReadR4DeferredAlphaSource(sourceShader.c_str(), blended))
             {
                 if (blended)
                     material.checkAlphaCoverage = true;
@@ -7450,10 +7480,9 @@ void GameDx12StaticScene12_ResolveMaterials(
             }
         }
         material.wallmarkClamp = gameaux12::UsesWallmarkClamp(shader);
-        material.transparency = gameaux12::ClassifyTransparentMaterial(shader);
         if (material.surface != SurfaceMode::Unsupported)
         {
-            const std::string texture = gameaux12::SurfaceBaseTextureName(shader, textures);
+            const std::string texture = gameaux12::SurfaceBaseTextureName(stock, textures);
             material.textureIndex = registerTexture(texture);
             static const bool terrainDetail = []
             {

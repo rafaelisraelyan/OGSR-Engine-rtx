@@ -233,6 +233,9 @@ void CRender::level_Unload()
     Lights.Unload();
 
     //*** Visuals
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+    m_dx12LevelVisualIds.clear();
+#endif
     for (I = 0; I < Visuals.size(); I++)
     {
         Visuals[I]->Release();
@@ -352,6 +355,9 @@ void CRender::LoadBuffers(CStreamReader* base_fs, BOOL _alternative)
 
 void CRender::LoadVisuals(IReader* fs)
 {
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+    m_dx12LevelVisualIds.clear();
+#endif
     u32 index = 0;
     dxRender_Visual* V = nullptr;
     ogf_header H;

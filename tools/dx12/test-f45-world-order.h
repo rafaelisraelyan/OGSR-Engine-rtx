@@ -5,12 +5,16 @@ using Pixel = std::array<uint8_t, 4>;
 constexpr UINT Size = 32;
 constexpr Pixel Background{30, 50, 70, 255}, Glass{40, 200, 120, 128}, Water{110, 85, 25, 200};
 constexpr Pixel Red{235, 20, 30, 160}, Blue{24, 80, 225, 96};
+constexpr Pixel GlassBackFace{180, 90, 50, 255}, GlassFrontFace{40, 30, 210, 255};
+constexpr Pixel GlassFog{10, 25, 45, 255}, GlassHighAlpha{Glass[0], Glass[1], Glass[2], 220};
+constexpr float GlassVisibility = .86f;
 constexpr float WaterZ = 0.35f, ClearZ = 0.97f;
 constexpr std::array<float, 16> Identity{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
 
 enum View : uint32_t { GlassBase, WaterBase, ParticleBase, Sun, NullWater, ActiveWater = 7,
-                       Hemi = 11, Terrain, ParticleDepth = 20, StaleWater = 21, Local = 31 };
-enum class Mutation { None, EarlyCopy, BaseTexture, StrictTie };
+                       Hemi = 11, Terrain, ParticleDepth = 20, StaleWater = 21, GlassEnv = 26, Local = 31 };
+enum class Mutation { None, EarlyCopy, BaseTexture, StrictTie, NoCube, WrongReflection, HighAlpha, NoFog,
+                      WrongBlend, NoGlass };
 
 void Check(bool ok, const char* reason)
 {
@@ -59,6 +63,21 @@ Pixel Blend(Pixel dst, Pixel src, bool writeAlpha = true)
     return dst;
 }
 
+Pixel GlassReference(Pixel dst, const Pixel& base = Glass, const Pixel& cube = GlassBackFace,
+    double visibility = GlassVisibility)
+{
+    const double alpha = base[3] / 255.0;
+    const double weight = alpha * visibility * visibility;
+    for (size_t c = 0; c < 3; ++c)
+    {
+        const double lit = std::lerp(double(cube[c]), double(base[c]), alpha);
+        const double fogged = std::lerp(double(GlassFog[c]), lit, visibility);
+        dst[c] = static_cast<uint8_t>(std::lround(std::lerp(double(dst[c]), fogged, weight)));
+    }
+    dst[3] = static_cast<uint8_t>(std::lround(std::lerp(double(dst[3]), 255 * weight, weight)));
+    return dst;
+}
+
 // Независимый расчёт для плоского цвета, постоянной normal map и геометрии
 // с единичной проекцией. В записанных точках нет SSR, локального/прямого
 // света, заметного преломления координат и берегового перехода.
@@ -81,7 +100,7 @@ struct FrameSample
 };
 
 FrameSample Record(ID3D12Device& device, ID3D12RootSignature& root, ID3D12PipelineState& water,
-    ID3D12PipelineState& glass, bool pages, bool beforeWater, Mutation mutation, const char* output)
+    bool pages, bool beforeWater, Mutation mutation, const char* output)
 {
     Msg("record begin: %s fixture slot=%u", output, beforeWater ? 1u : 0u);
     using namespace gameparticle12;
@@ -157,7 +176,8 @@ FrameSample Record(ID3D12Device& device, ID3D12RootSignature& root, ID3D12Pipeli
     Require(device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)));
     Require(device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr, IID_PPV_ARGS(&list)));
     Require(device.CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)));
-    constexpr UINT depthOffset = 8192, depthRowPitch = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;
+    constexpr UINT cubeOffset = 8192, depthOffset = 12288;
+    constexpr UINT depthRowPitch = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;
     constexpr UINT uploadBytes = depthOffset + depthRowPitch * Size;
     const auto upload = Resource(device, D3D12_HEAP_TYPE_UPLOAD, Buffer(uploadBytes), D3D12_RESOURCE_STATE_GENERIC_READ);
     SceneFrameConstants scene{};
@@ -183,6 +203,24 @@ FrameSample Record(ID3D12Device& device, ID3D12RootSignature& root, ID3D12Pipeli
     static_assert(sizeof(Vertex) == 32);
     const Vertex vertices[] = {{{-1,-1,WaterZ},0xff80ff80},{{-1,3,WaterZ},0xff80ff80},{{3,-1,WaterZ},0xff80ff80}};
     std::memcpy(bytes + 2048, vertices, sizeof(vertices));
+    Vertex glassVertices[std::size(vertices)]{};
+    std::copy(std::begin(vertices), std::end(vertices), std::begin(glassVertices));
+    const bool wrongDirection = mutation == Mutation::WrongReflection;
+    for (auto& vertex : glassVertices)
+        vertex.nh = wrongDirection ? 0xffff8080 : 0xff8080ff;
+    std::memcpy(bytes + 2240, glassVertices, sizeof(glassVertices));
+    std::array<gameaux12::Vertex, std::size(vertices)> glassSkinned{};
+    for (size_t i = 0; i < glassSkinned.size(); ++i)
+    {
+        auto& vertex = glassSkinned[i];
+        std::ranges::copy(vertices[i].position, vertex.position);
+        vertex.normal[wrongDirection ? 0 : 2] = 1;
+        vertex.weights[0] = 1;
+    }
+    std::memcpy(bytes + 2432, glassSkinned.data(), sizeof(glassSkinned));
+    std::memcpy(bytes + 2688, Identity.data(), sizeof(Identity));
+    constexpr uint16_t indices[]{0, 1, 2};
+    std::memcpy(bytes + 2816, indices, sizeof(indices));
     const auto makeTexel = [&](const void* pixel, size_t length, UINT offset, DXGI_FORMAT physical, DXGI_FORMAT format)
     {
         std::memcpy(bytes + offset, pixel, length);
@@ -204,13 +242,39 @@ FrameSample Record(ID3D12Device& device, ID3D12RootSignature& root, ID3D12Pipeli
         return makeTexel(p.data(), p.size(), 4096 + i * 512,
             DXGI_FORMAT_R8G8B8A8_TYPELESS, DXGI_FORMAT_R8G8B8A8_UNORM);
     };
-    const auto glassImage = material(Glass, GlassBase);
+    const auto glassImage = material(mutation == Mutation::HighAlpha ? GlassHighAlpha : Glass, GlassBase);
     const auto waterImage = material(Water, WaterBase);
     const auto atlas = material(white, ParticleBase);
     const auto normal = makeTexel(neutralNormal.data(), sizeof(neutralNormal), 4096 + 3 * 512,
         DXGI_FORMAT_R32G32B32A32_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT);
+    auto cubeDesc = Image(1, DXGI_FORMAT_R8G8B8A8_UNORM);
+    cubeDesc.DepthOrArraySize = 6;
+    auto cube = Resource(device, D3D12_HEAP_TYPE_DEFAULT, cubeDesc, D3D12_RESOURCE_STATE_COPY_DEST);
+    for (UINT face = 0; face < 6; ++face)
+    {
+        const auto offset = cubeOffset + face * D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
+        const auto& texel = face == 5 ? GlassBackFace : GlassFrontFace;
+        std::memcpy(bytes + offset, texel.data(), texel.size());
+        D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
+        dst.pResource = cube.Get();
+        dst.SubresourceIndex = face;
+        dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        src.pResource = upload.Get();
+        src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        src.PlacedFootprint = {offset, {cubeDesc.Format, 1, 1, 1, 256}};
+        list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    }
+    Transition(*list.Get(), cube.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    D3D12_SHADER_RESOURCE_VIEW_DESC cubeView{};
+    cubeView.Format = cubeDesc.Format;
+    cubeView.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    cubeView.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+    cubeView.TextureCube.MipLevels = 1;
+    const auto cubeCpu = heap->GetCPUDescriptorHandleForHeapStart();
+    device.CreateShaderResourceView(mutation == Mutation::NoCube ? nullptr : cube.Get(), &cubeView,
+        {cubeCpu.ptr + SIZE_T(GlassEnv) * stride});
     upload->Unmap(0, nullptr);
-    write(GlassBase, glassImage.Get(), DXGI_FORMAT_R8G8B8A8_UNORM_SRGB);
+    write(GlassBase, glassImage.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);
     write(WaterBase, waterImage.Get(), DXGI_FORMAT_R8G8B8A8_UNORM_SRGB);
     write(ParticleBase, atlas.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);
     D3D12_TEXTURE_COPY_LOCATION depthDst{}, depthSrc{};
@@ -275,6 +339,30 @@ FrameSample Record(ID3D12Device& device, ID3D12RootSignature& root, ID3D12Pipeli
     };
     bindFrame();
 
+    gamestockforward12::Pipelines stock;
+    gamestockforward12::PipelineKey glassKey{};
+    glassKey.family = beforeWater ? gamestockforward12::Family::DynamicGlass : gamestockforward12::Family::StaticGlass;
+    glassKey.cull = D3D12_CULL_MODE_NONE;
+    glassKey.srcAlpha = mutation == Mutation::WrongBlend ? D3D12_BLEND_ONE : D3D12_BLEND_SRC_ALPHA;
+    glassKey.dstAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+    gamestockforward12::Draw pane{};
+    Require(stock.Resolve(device, glassKey, beforeWater ? kAuxInputLayout : kStaticInputLayouts[0], pane.binding));
+    pane.textures = {GlassBase, GlassEnv};
+    pane.textureCount = 2;
+    const auto vb = upload->GetGPUVirtualAddress();
+    pane.vb = beforeWater ?
+        D3D12_VERTEX_BUFFER_VIEW{vb + 2432, sizeof(glassSkinned), sizeof(glassSkinned[0])} :
+        D3D12_VERTEX_BUFFER_VIEW{vb + 2240, sizeof(glassVertices), sizeof(glassVertices[0])};
+    pane.ib = {vb + 2816, sizeof(indices), DXGI_FORMAT_R16_UINT};
+    pane.indexCount = std::size(indices);
+    pane.poseBuffer = beforeWater ? vb + 2688 : 0;
+    gamestockforward12::Constants glassFrame{};
+    glassFrame.viewProjection = Identity;
+    glassFrame.camera = {0, 0, -8, 1};
+    glassFrame.ambient = {.5f, .5f, .5f, 0};
+    glassFrame.fogPlane[3] = mutation == Mutation::NoFog ? 1.0f : GlassVisibility;
+    glassFrame.fogColor = {GlassFog[0] / 255.0f, GlassFog[1] / 255.0f, GlassFog[2] / 255.0f, 0};
+
     using namespace gameorder12;
     const auto selected = [](uint32_t id, uint64_t ordinal, Phase phase, uint32_t pass)
     {
@@ -301,6 +389,14 @@ FrameSample Record(ID3D12Device& device, ID3D12RootSignature& root, ID3D12Pipeli
     {
         source.push_back({selected(53, 3, Phase::ForwardStatic, 101), Surface::Water, "water\\water_water"});
         native.push_back({53, Surface::Water, "water\\water_water", WaterBase, Identity});
+        auto& selectedGlass = source[1];
+        selectedGlass.draw.objectId = 1926;
+        selectedGlass.draw.instance = 9;
+        selectedGlass.draw.levelVisualId = UINT32_MAX;
+        selectedGlass.dynamic = SelectedDynamicSurface{58, 0, {0, {0, 3, 3}}};
+        auto& nativeGlass = native[0];
+        nativeGlass.visualId = UINT32_MAX;
+        nativeGlass.dynamic = NativeDynamicSurface{Key(selectedGlass), {}, 3, 3};
     }
     const std::array particles{
         // Синтетическая ordinary static подача проверяет новый copy между двумя водными секциями.
@@ -346,8 +442,11 @@ FrameSample Record(ID3D12Device& device, ID3D12RootSignature& root, ID3D12Pipeli
     Check(prepared.plan.batches.size() == 2, "prepared production particle draw order");
     constexpr WorldSoftSurface soft{{1,0,0,1},{0,0,0,1}};
     std::vector<Step> steps;
-    Check(Build(submitted.surfaces, native, particles, steps) &&
-        steps.size() == (beforeWater ? 5u : 4u), "selected water/glass identity");
+    const char* rejection = nullptr;
+    if (!Build(submitted.surfaces, native, particles, steps, &rejection, StaticMembership::Exact,
+        nullptr, prepared.plan.batches.size()))
+        throw std::runtime_error(rejection ? rejection : "ordered draw plan refused");
+    Check(steps.size() == (beforeWater ? 5u : 4u), "selected water/glass identity and complete particle coverage");
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT layout{};
     UINT64 readBytes = 0;
     device.GetCopyableFootprints(&desc, 0, 1, 0, &layout, nullptr, nullptr, &readBytes);
@@ -366,21 +465,24 @@ FrameSample Record(ID3D12Device& device, ID3D12RootSignature& root, ID3D12Pipeli
             rec.SetParticleDepthSampling(false);
             bindFrame();
         }
-        else
+        else if (step.first == WaterBase)
         {
-            const bool isWater = step.first == WaterBase;
-            if (isWater)
-                gamewater12::BeginSection(rec, mutation == Mutation::EarlyCopy && step.draw.levelVisualId == 53 ?
-                    staleViews : activeViews);
-            list->SetPipelineState(isWater ? &water : &glass);
-            list->SetGraphicsRootDescriptorTable(1, gpu(isWater && mutation == Mutation::BaseTexture ? GlassBase : step.first));
-            const uint32_t materialConstants[]{1u | 8u | (isWater ? 128u : 0u), step.draw.levelVisualId, 0, 0};
-            const uint32_t geometry[]{0, 0, isWater ? 1u : 0u, 0};
+            gamewater12::BeginSection(rec, mutation == Mutation::EarlyCopy && step.draw.levelVisualId == 53 ?
+                staleViews : activeViews);
+            list->SetPipelineState(&water);
+            list->SetGraphicsRootDescriptorTable(1, gpu(mutation == Mutation::BaseTexture ? GlassBase : WaterBase));
+            const uint32_t materialConstants[]{1u | 8u | 128u, step.draw.levelVisualId, 0, 0};
+            const uint32_t geometry[]{0, 0, 1u, 0};
             list->SetGraphicsRoot32BitConstants(2, 4, materialConstants, 0);
             list->SetGraphicsRoot32BitConstants(5, 4, geometry, 0);
             list->DrawInstanced(3, 1, 0, 0);
-            if (isWater)
-                gamewater12::EndSection(rec, gpu(NullWater));
+            gamewater12::EndSection(rec, gpu(NullWater));
+        }
+        else if (mutation != Mutation::NoGlass)
+        {
+            Check(gamestockforward12::Record(*list.Get(), pane, glassFrame, gpu(0), stride),
+                "production glass recording");
+            bindFrame();
         }
         // Сохраняем полный снимок после каждого шага, не меняя scissor.
         list->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
@@ -445,19 +547,18 @@ bool Matches(const Pixel& lhs, const Pixel& rhs)
 }
 }
 
-bool DrawWorldOrder(ID3D12Device& device, ID3D12RootSignature& root, ID3D12PipelineState& water,
-    ID3D12PipelineState& glass, bool pages)
+bool DrawWorldOrder(ID3D12Device& device, ID3D12RootSignature& root, ID3D12PipelineState& water, bool pages)
 {
     using namespace worldorder;
     for (bool before : {false, true})
     {
         const auto output = before ? "particle-before-water.rgba" : "particle-after-water.rgba";
-        const auto sample = Record(device, root, water, glass, pages, before, Mutation::None, output);
+        const auto sample = Record(device, root, water, pages, before, Mutation::None, output);
         std::vector<Pixel> expected{WaterReference(Background)};
         expected.push_back(Blend(expected.back(), Red));
         if (before)
             expected.push_back(WaterReference(expected.back()));
-        expected.push_back(Blend(expected.back(), Glass, false));
+        expected.push_back(GlassReference(expected.back()));
         expected.push_back(Blend(expected.back(), Blue));
         for (size_t i = 0; i < expected.size(); ++i)
         {
@@ -468,20 +569,39 @@ bool DrawWorldOrder(ID3D12Device& device, ID3D12RootSignature& root, ID3D12Pipel
         }
         Check(sample.cut == Background && sample.blocked == Background, "original scissor and D32 after interleave");
     }
-    const auto copyMutated = Record(device, root, water, glass, pages, true, Mutation::EarlyCopy, "stale-copy.rgba");
+    const auto copyMutated = Record(device, root, water, pages, true, Mutation::EarlyCopy, "stale-copy.rgba");
     auto stale = WaterReference(Background);
     const auto afterParticle = Blend(stale, Red);
     stale[3] = afterParticle[3];
     Check(Matches(copyMutated.steps[2], stale) &&
         !Matches(copyMutated.steps[2], WaterReference(afterParticle)), "stale color copy control");
     Msg("PASS stale-current-color mutation rejected by composition oracle");
-    const auto wrongBase = Record(device, root, water, glass, pages, false, Mutation::BaseTexture, "wrong-base.rgba");
+    const auto wrongBase = Record(device, root, water, pages, false, Mutation::BaseTexture, "wrong-base.rgba");
     Check(!Matches(wrongBase.steps[0], WaterReference(Background)), "wrong base SRV control");
     Msg("PASS wrong base SRV mutation rejected by composition oracle");
-    const auto wrongTie = Record(device, root, water, glass, pages, false, Mutation::StrictTie, "wrong-strict-order.rgba");
+    const auto wrongTie = Record(device, root, water, pages, false, Mutation::StrictTie, "wrong-strict-order.rgba");
     const auto afterRed = Blend(WaterReference(Background), Red);
-    Check(Matches(wrongTie.steps.back(), Blend(Blend(afterRed, Blue), Glass, false)) &&
-        !Matches(wrongTie.steps.back(), Blend(Blend(afterRed, Glass, false), Blue)), "wrong strict tie order control");
+    const auto correctGlass = GlassReference(afterRed);
+    Check(Matches(wrongTie.steps.back(), GlassReference(Blend(afterRed, Blue))) &&
+        !Matches(wrongTie.steps.back(), Blend(correctGlass, Blue)), "wrong strict tie order control");
     Msg("PASS strict tie order mutation rejected by composition oracle");
+
+    enum { GlassStep = 2 };
+    for (const auto& [mutation, label, reference] : {
+        std::tuple{Mutation::NoCube, "glass-no-cube.rgba", GlassReference(afterRed, Glass, {})},
+        std::tuple{Mutation::WrongReflection, "glass-reflected-wrong-face.rgba", GlassReference(afterRed, Glass, GlassFrontFace)},
+        std::tuple{Mutation::HighAlpha, "glass-wrong-base-alpha.rgba", GlassReference(afterRed, GlassHighAlpha)},
+        std::tuple{Mutation::NoFog, "glass-no-fog.rgba", GlassReference(afterRed, Glass, GlassBackFace, 1.0)},
+        std::tuple{Mutation::NoGlass, "glass-missing-color.rgba", afterRed}})
+    {
+        const auto read = Record(device, root, water, pages, false, mutation, label).steps[GlassStep];
+        Check(Matches(read, reference) && !Matches(read, correctGlass), label);
+        Msg("PASS glass negative control %s", label);
+    }
+    const auto wrongBlend = Record(device, root, water, pages, false, Mutation::WrongBlend, "glass-wrong-blend.rgba");
+    const auto& wrong = wrongBlend.steps[GlassStep];
+    Check(!Matches(wrong, correctGlass) && std::equal(wrong.begin(), wrong.begin() + 3, correctGlass.begin(),
+        [](uint8_t a, uint8_t b) { return std::abs(int(a) - b) <= 3; }), "glass wrong alpha blend control");
+    Msg("PASS glass negative control glass-wrong-blend.rgba");
     return true;
 }

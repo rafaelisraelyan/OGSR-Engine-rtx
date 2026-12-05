@@ -40,6 +40,25 @@ gameparticle12::TextureBinding GameDx12StaticScene12::ParticleTextureBinding(uin
     return {Residency::Ready, descriptor, entry.particleVersion ? entry.particleVersion : descriptor, entry.srvFormat};
 }
 
+const char* GameDx12StaticScene12::BindStockTexture(const std::string& name, bool cube, uint32_t& descriptor) const
+{
+    const auto found = m_textureKeys.find(name);
+    if (found == m_textureKeys.end())
+        return "stock_texture_pending";
+    const auto index = found->second;
+    if (index == missingTexture)
+        return "stock_texture_missing";
+    if (index == unsupportedTexture)
+        return "stock_texture_unsupported";
+    if (index >= m_textures.size())
+        return "stock_texture_identity";
+    const auto& texture = m_textures[index];
+    if (!texture.image || texture.sceneKey != name || texture.image->GetDesc().DepthOrArraySize != (cube ? 6 : 1))
+        return "stock_texture_identity";
+    descriptor = texture.hudRawDescriptor ? texture.hudRawDescriptor : index + 1;
+    return nullptr;
+}
+
 gameparticle12::LiveTextureBindings GameDx12StaticScene12::LiveParticleTextures() const noexcept
 {
     return {this, [](const void* owner, uint32_t descriptor) noexcept
@@ -111,7 +130,7 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
         if (input.submitted)
             for (const auto& surface : input.submitted->surfaces)
             {
-                if (surface.surface != gameorder12::Surface::StockForward)
+                if (surface.surface == gameorder12::Surface::Water)
                     continue;
                 const auto pass = input.submitted->stockPasses.find(surface.draw.ordinal);
                 if (pass == input.submitted->stockPasses.end())

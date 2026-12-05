@@ -75,6 +75,7 @@ ComPtr<ID3D12DescriptorHeap> Heap(ID3D12Device& device, D3D12_DESCRIPTOR_HEAP_TY
 }
 
 #ifdef OGSR_TEST_WORLD_ORDER
+#include <tuple>
 #include "test-f45-world-order.h"
 #endif
 
@@ -235,7 +236,6 @@ struct GameDx12ProductionPsoProbe
         }
         Msg("Production PSOs ready; page_table=%d", scene.m_shadowPageSampling);
         return DrawWorldOrder(device, *scene.m_rootSignature.Get(), *scene.m_waterPipelines[0].Get(),
-            *scene.m_deferredPipelines[0].states[GameDx12StaticScene12::DeferredPipelines::Translucent].Get(),
             scene.m_shadowPageSampling);
 #else
         if (std::getenv("OGSR_DX12_PSO_REFLECT_PROBE"))

@@ -44,6 +44,7 @@ struct Mesh
     // Окна с абсолютными смещениями в исходном индексном буфере, начиная с LOD0.
     std::vector<IndexWindow> indexWindows;
     uint32_t childOrdinal = UINT32_MAX;
+    TransparentMaterial transparency = TransparentMaterial::None;
 };
 
 struct Part

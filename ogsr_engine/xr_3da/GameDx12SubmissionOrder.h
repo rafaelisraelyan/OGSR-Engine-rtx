@@ -155,7 +155,8 @@ struct RejectedSurface
 // Native frustum образует набор кандидатов, а рисуются выбранные R4 листья.
 inline bool Build(std::span<const SelectedSurface> selected, std::span<const NativeSurface> native,
     std::span<const ParticleRange> particles, std::vector<Step>& out, const char** rejection = nullptr,
-    StaticMembership membership = StaticMembership::Exact, RejectedSurface* failed = nullptr)
+    StaticMembership membership = StaticMembership::Exact, RejectedSurface* failed = nullptr,
+    std::optional<size_t> expectedParticleBatches = {})
 {
     const auto reject = [rejection, failed](const char* reason, RejectedSurface detail = {})
     {
@@ -237,6 +238,8 @@ inline bool Build(std::span<const SelectedSurface> selected, std::span<const Nat
         nextBatch += entry.count;
         result.push_back({entry.draw, entry.first, entry.count, true, {}});
     }
+    if (expectedParticleBatches && nextBatch != *expectedParticleBatches)
+        return reject("particle_batch_coverage");
     std::sort(result.begin(), result.end(), [](const Step& a, const Step& b) { return Precedes(a.draw, b.draw); });
     for (size_t i = 1; i < result.size(); ++i)
     {

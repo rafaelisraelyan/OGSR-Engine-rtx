@@ -8,7 +8,7 @@
 
 namespace gamestockforward12
 {
-// Штатные forward equations для LDR-секции: r3/lmape, vert, base_lplanes.
+// Штатные формулы LDR-проходов r3: lmape, vert, base_lplanes, model_env_lq.
 // Форматы входа совпадают с dx10BufferUtils (D3DCOLOR -> RGBA8_UNORM).
 inline constexpr char Shader[] = R"(
 cbuffer Frame : register(b0)
@@ -16,6 +16,7 @@ cbuffer Frame : register(b0)
     row_major float4x4 vp;
     float4 camera, fogPlane, fogColor, ambient, hemi, sunColor, sunDirection;
     uint4 options;
+    float4 glassLight, glassHeightPlane;
 };
 Texture2D baseImage : register(t0);
 Texture2D lightmapImage : register(t1);
@@ -68,12 +69,12 @@ Varyings planesVS(Input i)
     return o;
 }
 
-Varyings dynamicPlanesVS(float3 position : POSITION, float3 normal : NORMAL, float2 uv : TEXCOORD0,
-    uint4 bones : BLENDINDICES, float4 weights : BLENDWEIGHT)
+// Поза Native уже включает placement объекта. UV из OGF хранится в float.
+void skinToWorld(float3 position, float3 normal, uint4 bones, float4 weights,
+    out float3 worldPosition, out float3 worldNormal)
 {
-    // Поза Native уже включает placement объекта. UV из OGF хранится в float.
-    float3 worldPosition = 0.0;
-    float3 worldNormal = 0.0;
+    worldPosition = 0.0;
+    worldNormal = 0.0;
     [unroll]
     for (uint index = 0; index < 4; ++index)
     {
@@ -85,6 +86,13 @@ Varyings dynamicPlanesVS(float3 position : POSITION, float3 normal : NORMAL, flo
             worldNormal += weights[index] * mul(normal, (float3x3)world);
         }
     }
+}
+
+Varyings dynamicPlanesVS(float3 position : POSITION, float3 normal : NORMAL, float2 uv : TEXCOORD0,
+    uint4 bones : BLENDINDICES, float4 weights : BLENDWEIGHT)
+{
+    float3 worldPosition, worldNormal;
+    skinToWorld(position, normal, bones, weights, worldPosition, worldNormal);
     Varyings o = (Varyings)0;
     o.position = mul(float4(worldPosition, 1.0), vp);
     o.uv = uv;
@@ -127,6 +135,49 @@ Varyings lightmapVS(Input i)
     o.light = hemi.xyz * (0.5 + 0.5 * n.y);
     o.sun = sunColor.xyz * dot(n, -sunDirection.xyz);
     return o;
+}
+
+Varyings glassVertex(float3 position, float3 normal, float2 uv, float objectHeight)
+{
+    Varyings o = (Varyings)0;
+    const float4 world = float4(position, 1);
+    o.position = mul(world, vp);
+    o.uv = uv;
+    o.reflection = reflect(normalize(position - camera.xyz), normalize(normal));
+    // В model_env_lq нормаль освещения направлена вверх, отражение использует нормаль вершин.
+    o.light = ambient.xyz + glassLight.x * hemi.xyz +
+        glassLight.y * sunColor.xyz * saturate(-sunDirection.y);
+    o.visibility = saturate(dot(world, fogPlane));
+    if (options.y != 0)
+    {
+        const float h = 1.0 - smoothstep(-8.0, 8.0, objectHeight);
+        const float fog = 1.0 - o.visibility;
+        o.visibility = 1.0 - saturate(fog + h * fog * 1.3);
+    }
+    return o;
+}
+
+Varyings staticGlassVS(Input i)
+{
+    const float2 uv = (float2(i.tc.xy) + float2(i.tangent.w, i.binormal.w)) * (32.0 / 32768.0);
+    return glassVertex(i.position, 2.0 * i.nh.zyx - 1.0, uv, i.position.y);
+}
+
+Varyings dynamicGlassVS(float3 position : POSITION, float3 normal : NORMAL, float2 uv : TEXCOORD0,
+    uint4 bones : BLENDINDICES, float4 weights : BLENDWEIGHT)
+{
+    float3 worldPosition, worldNormal;
+    skinToWorld(position, normal, bones, weights, worldPosition, worldNormal);
+    return glassVertex(worldPosition, worldNormal, uv, dot(float4(worldPosition, 1), glassHeightPlane));
+}
+
+float4 glassPS(Varyings i) : SV_Target
+{
+    // Как в Stock Forward R4, цвета текстур читаются через raw SRV для LDR-композиции.
+    const float4 base = baseImage.Sample(baseSampler, i.uv);
+    const float3 environment = envImage.Sample(lightingSampler, i.reflection).rgb;
+    const float3 color = 2.0 * i.light * lerp(environment, base.rgb, base.a);
+    return float4(lerp(fogColor.rgb, color, i.visibility), base.a * i.visibility * i.visibility);
 }
 
 float4 planesPS(Varyings i) : SV_Target
@@ -179,17 +230,21 @@ public:
     {
         ID3D12RootSignature* root = nullptr;
         ID3D12PipelineState* pipeline = nullptr;
+        uint32_t textureCount = 0;
         bool needsPose = false;
+        bool glass = false;
     };
 
     HRESULT Resolve(ID3D12Device& device, const PipelineKey& key,
         D3D12_INPUT_LAYOUT_DESC layout, Binding& binding)
     {
         const bool dynamic = IsDynamic(key.family);
+        const bool glass = IsGlass(key.family);
+        const uint32_t textureCount = TextureCount(key.family);
         for (const auto& entry : entries_)
             if (entry.key == key)
             {
-                binding = {entry.root.Get(), entry.pso.Get(), dynamic};
+                binding = {entry.root.Get(), entry.pso.Get(), textureCount, dynamic, glass};
                 return S_OK;
             }
 
@@ -197,8 +252,11 @@ public:
         if (family == 0 || family > shaders_.size())
             return E_INVALIDARG;
         auto& bytecode = shaders_[family - 1];
-        constexpr const char* vs[] = {"lightmapVS", "planesVS", "vertVS", "dynamicPlanesVS", "dynamicPlanesVS", "dynamicPlanesVS"};
-        constexpr const char* ps[] = {"lightmapPS", "planesPS", "vertPS", "planesPS", "distortionColorPS", "distortionAlphaPS"};
+        constexpr const char* vs[] = {"lightmapVS", "planesVS", "vertVS", "dynamicPlanesVS", "dynamicPlanesVS",
+            "dynamicPlanesVS", "staticGlassVS", "dynamicGlassVS"};
+        constexpr const char* ps[] = {"lightmapPS", "planesPS", "vertPS", "planesPS", "distortionColorPS",
+            "distortionAlphaPS", "glassPS", "glassPS"};
+        static_assert(std::size(vs) == static_cast<unsigned>(Family::DynamicGlass) && std::size(ps) == std::size(vs));
         if (!bytecode[0] || !bytecode[1])
         {
             Blob vertex, pixel;
@@ -216,23 +274,24 @@ public:
         parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
         parameters[0].Constants.Num32BitValues = sizeof(Constants) / sizeof(uint32_t);
         D3D12_DESCRIPTOR_RANGE ranges[4]{};
-        for (UINT i = 0; i < (lightmap ? 4u : 1u); ++i)
+        for (UINT i = 0; i < textureCount; ++i)
         {
-            ranges[i] = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, i, 0, 0};
+            ranges[i] = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, glass && i == 1 ? 3u : i, 0, 0};
             parameters[i + 1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
             parameters[i + 1].DescriptorTable = {1, &ranges[i]};
             parameters[i + 1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
         }
         if (dynamic)
         {
-            parameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
-            parameters[2].Descriptor.ShaderRegister = 4;
-            parameters[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+            auto& pose = parameters[textureCount + 1];
+            pose.ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+            pose.Descriptor.ShaderRegister = 4;
+            pose.ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
         }
         auto lightingSampler = key.lightmap.Static();
         lightingSampler.ShaderRegister = 1;
         const D3D12_STATIC_SAMPLER_DESC samplers[]{key.base.Static(), lightingSampler};
-        const D3D12_ROOT_SIGNATURE_DESC signature{lightmap ? 5u : dynamic ? 3u : 2u, parameters, lightmap ? 2u : 1u,
+        const D3D12_ROOT_SIGNATURE_DESC signature{1u + textureCount + uint32_t{dynamic}, parameters, lightmap || glass ? 2u : 1u,
             samplers, D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
         Blob encoded;
         auto hr = D3D12SerializeRootSignature(&signature, D3D_ROOT_SIGNATURE_VERSION_1,
@@ -271,7 +330,7 @@ public:
         desc.SampleDesc.Count = 1;
         hr = device.CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(entry.pso.GetAddressOf()));
         if (FAILED(hr)) return hr;
-        binding = {entry.root.Get(), entry.pso.Get(), dynamic};
+        binding = {entry.root.Get(), entry.pso.Get(), textureCount, dynamic, glass};
         entries_.push_back(std::move(entry));
         return S_OK;
     }
@@ -294,7 +353,7 @@ public:
 
 private:
     struct Entry { PipelineKey key; Root root; Pso pso; };
-    std::array<std::array<Blob, 2>, static_cast<unsigned>(Family::DistortionAlpha)> shaders_;
+    std::array<std::array<Blob, 2>, static_cast<unsigned>(Family::DynamicGlass)> shaders_;
     std::vector<Entry> entries_;
 };
 
@@ -310,6 +369,8 @@ struct Draw
     // Начало pose palette объекта в upload текущего слота NativeFrame.
     D3D12_GPU_VIRTUAL_ADDRESS poseBuffer = 0;
     gamedistortion12::Program distortionVertex = gamedistortion12::Program::Particle;
+    std::array<float, 2> glassLight{};
+    std::array<float, 4> glassHeightPlane{};
 };
 
 // Borrowed registry descriptors and geometry remain live until the recorded frame fence.
@@ -317,7 +378,7 @@ inline bool Record(ID3D12GraphicsCommandList& list, const Draw& draw, const Cons
     D3D12_GPU_DESCRIPTOR_HANDLE heap, uint32_t increment)
 {
     if (!draw.binding.root || !draw.binding.pipeline || (draw.poseBuffer != 0) != draw.binding.needsPose ||
-        (draw.binding.needsPose && draw.textureCount != 1u) ||
+        draw.textureCount != draw.binding.textureCount ||
         !draw.textureCount || draw.textureCount > draw.textures.size() || !draw.indexCount)
         return false;
     list.SetGraphicsRootSignature(draw.binding.root);
@@ -328,10 +389,17 @@ inline bool Record(ID3D12GraphicsCommandList& list, const Draw& draw, const Cons
         const auto program = static_cast<uint32_t>(draw.distortionVertex);
         list.SetGraphicsRoot32BitConstant(0, program, offsetof(Constants, options) / 4 + 2);
     }
+    if (draw.binding.glass)
+    {
+        list.SetGraphicsRoot32BitConstants(0, draw.glassLight.size(), draw.glassLight.data(),
+            offsetof(Constants, glassLight) / 4);
+        list.SetGraphicsRoot32BitConstants(0, draw.glassHeightPlane.size(), draw.glassHeightPlane.data(),
+            offsetof(Constants, glassHeightPlane) / 4);
+    }
     for (uint32_t slot = 0; slot < draw.textureCount; ++slot)
         list.SetGraphicsRootDescriptorTable(slot + 1, {heap.ptr + uint64_t{draw.textures[slot]} * increment});
     if (draw.binding.needsPose)
-        list.SetGraphicsRootShaderResourceView(2, draw.poseBuffer);
+        list.SetGraphicsRootShaderResourceView(draw.textureCount + 1, draw.poseBuffer);
     list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     list.IASetVertexBuffers(0, 1, &draw.vb);
     list.IASetIndexBuffer(&draw.ib);

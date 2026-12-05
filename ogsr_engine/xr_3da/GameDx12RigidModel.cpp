@@ -215,17 +215,10 @@ bool ReadMaterial(Bytes bytes, uint16_t levelShaderId, SkeletalPartSource& part,
 
     auto& mesh = part.mesh;
     mesh.shader.assign(shader);
-    mesh.surface = ClassifySurface(shader);
-    const auto shaderName = CanonicalShaderName(shader);
-    if (shaderName == "models_selflightl" || shaderName == "models_selflight_det")
-        mesh.surface = SurfaceMode::HudSelflightOnly;
-    else if (shaderName == "models_selflight")
-        mesh.surface = SurfaceMode::WorldEmissiveOnly;
-    else if (shaderName == "models_lightplanes")
-        mesh.surface = SurfaceMode::WorldForwardOnly;
-    else if (mesh.surface != SurfaceMode::Translucent && HasStockDistortionWriter(shaderName))
-        mesh.surface = SurfaceMode::WorldDistortionOnly;
-    mesh.texture = SurfaceBaseTextureName(shader, textures);
+    const auto material = ResolveStockMaterial(CanonicalShaderName(shader), TransparencyEnabled());
+    mesh.surface = DynamicRegistrationSurface(material);
+    mesh.transparency = material.transparency;
+    mesh.texture = SurfaceBaseTextureName(material, textures);
     const auto passes = DescribeSurfacePasses(mesh.surface);
     mesh.cutout = passes.colorCutout;
     if ((!passes.colorMaterialSupported && mesh.surface != SurfaceMode::HudSelflightOnly &&

@@ -20,6 +20,9 @@
 
 #include "../../xr_3da/irenderable.h"
 #include "../../xr_3da/fmesh.h"
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+#include <unordered_map>
+#endif
 
 struct render_main /*: public i_render_phase*/
 {
@@ -117,6 +120,11 @@ public:
     xr_vector<ID3DIndexBuffer*> nIB, xIB;
 
     xr_vector<dxRender_Visual*> Visuals;
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+    // Индекс заимствует адреса Visuals только до выгрузки уровня.
+    std::unordered_map<const dxRender_Visual*, uint32_t> m_dx12LevelVisualIds;
+    uint32_t FindDx12LevelVisualId(const dxRender_Visual* visual);
+#endif
 
     // Dynamic geometry streams
     _VertexStream Vertex;

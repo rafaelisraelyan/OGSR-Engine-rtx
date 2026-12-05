@@ -7,6 +7,7 @@
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 #include "../../xr_3da/GameDx12ParticleCapture.h"
 #include "../../xr_3da/GameDx12ParticleRenderer.h"
+#include "../../xr_3da/GameDx12Surface.h"
 #include "../../xr_3da/GameDx12WorldEmissive.h"
 #include "../../xr_3da/GameDx12Distortion.h"
 #include "../../xr_3da/xr_object.h"
@@ -479,6 +480,27 @@ bool MatchesSurfaceVertexProgram(std::string_view name, std::string_view program
 }
 }
 
+uint32_t CRender::FindDx12LevelVisualId(const dxRender_Visual* visual)
+{
+    if (m_dx12LevelVisualIds.empty())
+    {
+        // Построить целиком, чтобы после неудачной подготовки следующий кадр не увидел частичный индекс.
+        decltype(m_dx12LevelVisualIds) ids;
+        ids.reserve(Visuals.size());
+        for (uint32_t index = 0; index < Visuals.size(); ++index)
+        {
+            if (!Visuals[index])
+                continue;
+            const auto [entry, inserted] = ids.try_emplace(Visuals[index], index);
+            if (!inserted)
+                entry->second = UINT32_MAX;
+        }
+        m_dx12LevelVisualIds.swap(ids);
+    }
+    const auto entry = m_dx12LevelVisualIds.find(visual);
+    return entry == m_dx12LevelVisualIds.end() ? UINT32_MAX : entry->second;
+}
+
 gameparticle12::Admission CRender::CaptureParticleSubmissions(gameparticle12::Snapshot& snapshot,
     gameparticle12::WorldSubmissions& source, gameparticle12::HudCapture* hud,
     const gameparticle12::CaptureViewport& viewport, bool captureParticles)
@@ -642,7 +664,6 @@ gameparticle12::Admission CRender::CaptureParticleSubmissions(gameparticle12::Sn
     std::unordered_map<const IRenderable*, uint32_t> instances;
     std::unordered_map<const dxRender_Visual*, uint32_t> parts;
     std::unordered_map<const SPass*, uint32_t> passes;
-    std::unordered_map<const dxRender_Visual*, uint32_t> levelIds;
     uint64_t ordinal = 0;
     struct Unmatched
     {
@@ -719,10 +740,12 @@ gameparticle12::Admission CRender::CaptureParticleSubmissions(gameparticle12::Sn
                 return;
             }
             const bool matchingProgram = MatchesSurfaceVertexProgram(vs, ps, owner != nullptr);
-            const bool water = matchingProgram && (ps == "water_regular" || ps == "water_studen" ||
-                ps == "water_ryaska" || ps == "water_underground");
-            const bool glass = matchingProgram && ps == "model_env_lq";
-            const auto stockFamily = gamestockforward12::Classify(vs, ps);
+            const auto transparency = gameaux12::ClassifySelectedTransparency(matchingProgram, ps);
+            const bool water = transparency == gameaux12::TransparentMaterial::Water;
+            const bool glass = transparency == gameaux12::TransparentMaterial::Glass;
+            const auto stockFamily = glass ?
+                (owner ? gamestockforward12::Family::DynamicGlass : gamestockforward12::Family::StaticGlass) :
+                gamestockforward12::Classify(vs, ps);
             const bool stock = stockFamily != gamestockforward12::Family::None;
             const char* texture = nullptr;
             uint32_t blend = 0;
@@ -776,7 +799,51 @@ gameparticle12::Admission CRender::CaptureParticleSubmissions(gameparticle12::Sn
                             uint32_t{window->num_tris} * 3, mesh->rm_geom->vb_stride, ordinal};
                     }
                 }
-                if (stockFamily == gamestockforward12::Family::LightmapEnvironment)
+                if (glass)
+                {
+                    using gameworldemissive12::IsEmptyAuxiliaryStage;
+                    if (!IsEmptyAuxiliaryStage(pass->gs) || !IsEmptyAuxiliaryStage(pass->hs) ||
+                        !IsEmptyAuxiliaryStage(pass->ds) || !IsEmptyAuxiliaryStage(pass->cs) ||
+                        (pass->constants && std::ranges::any_of(pass->constants->table,
+                            [](const auto& binding) { return binding->type == RC_dx11UAV; })))
+                    {
+                        reject("glass_auxiliary_shader_stage");
+                        return;
+                    }
+                    const char* bound = nullptr;
+                    if (!gamepass12::Read(*pass, "smp_rtlinear", false, state, bound, nullptr, "s_env") ||
+                        !gamepass12::ConvertSampler(state.sampler, stockPass.pipeline.lightmap))
+                    {
+                        reject("glass_environment_binding_or_sampler");
+                        return;
+                    }
+                    auto cube = gameparticle12::ParticleTextureName(bound ? bound : "");
+                    if (cube.empty() || cube.starts_with("$"))
+                    {
+                        reject("glass_environment_texture_name");
+                        return;
+                    }
+                    stockPass.lightmapHemiEnv[2] = "@cube:" + std::move(cube);
+                    if (owner)
+                    {
+                        if (auto* objectLighting = smart_cast<CROS_impl*>(owner->renderable_ROS()))
+                        {
+                            objectLighting->update_smooth(owner);
+                            stockPass.glassLight = {0.75f * objectLighting->get_hemi(), 0.75f * objectLighting->get_sun()};
+                        }
+                        if (stockConstants.options[1])
+                        {
+                            Fmatrix inverse;
+                            if (!inverse.invert_b(placement))
+                            {
+                                reject("glass_placement_inverse");
+                                return;
+                            }
+                            stockPass.glassHeightPlane = {inverse._12, inverse._22, inverse._32, inverse._42};
+                        }
+                    }
+                }
+                else if (stockFamily == gamestockforward12::Family::LightmapEnvironment)
                 {
                     constexpr const char* bindings[]{"s_lmap", "s_hemi", "s_env"};
                     for (size_t i = 0; i < std::size(bindings); ++i)
@@ -816,8 +883,8 @@ gameparticle12::Admission CRender::CaptureParticleSubmissions(gameparticle12::Sn
                 return;
             }
             auto order = makeOrder();
-            const auto surface = stock ? gameorder12::Surface::StockForward :
-                water ? gameorder12::Surface::Water : gameorder12::Surface::Glass;
+            const auto surface = glass ? gameorder12::Surface::Glass :
+                water ? gameorder12::Surface::Water : gameorder12::Surface::StockForward;
             if (owner)
             {
                 auto* object = smart_cast<CObject*>(owner);
@@ -832,22 +899,13 @@ gameparticle12::Admission CRender::CaptureParticleSubmissions(gameparticle12::Sn
                 source.surfaces.push_back({order, surface, std::move(image), dynamic});
                 return;
             }
-            if (levelIds.empty())
-                for (uint32_t index = 0; index < Visuals.size(); ++index)
-                {
-                    if (!Visuals[index])
-                        continue;
-                    const auto [it, inserted] = levelIds.try_emplace(Visuals[index], index);
-                    if (!inserted)
-                        it->second = UINT32_MAX;
-                }
-            const auto found = levelIds.find(visual);
-            if (found == levelIds.end() || found->second == UINT32_MAX)
+            const auto visualId = FindDx12LevelVisualId(visual);
+            if (visualId == UINT32_MAX)
             {
                 reject("static_visual_identity");
                 return;
             }
-            order.levelVisualId = found->second;
+            order.levelVisualId = visualId;
             if (stock)
                 source.stockPasses.emplace(order.ordinal, std::move(stockPass));
             source.surfaces.push_back({order, surface, std::move(image), {}});

@@ -23,6 +23,7 @@
 #include <iterator>
 
 bool GameDx12UsesR4DeferredWeaponBase(LPCSTR name);
+bool GameDx12UsesR4ForwardGlassBase(LPCSTR name);
 bool GameDx12ReadR4DeferredSkeletalModelSource(LPCSTR name, bool& cutout);
 
 namespace gameaux12
@@ -563,7 +564,13 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
                     const bool stockDeferred = shader == "models_artefact" || shader == "models_artefact2" ||
                         shader == "models_model_fur";
                     bool cutout = false;
-                    if ((shader == "models_weapons" && GameDx12UsesR4DeferredWeaponBase(mesh.shader.c_str())) ||
+                    if (TransparencyEnabled() && GameDx12UsesR4ForwardGlassBase(mesh.shader.c_str()))
+                    {
+                        mesh.surface = SurfaceMode::Translucent;
+                        mesh.transparency = ClassifySelectedTransparency(true, "model_env_lq");
+                        part.materialRejection.clear();
+                    }
+                    else if ((shader == "models_weapons" && GameDx12UsesR4DeferredWeaponBase(mesh.shader.c_str())) ||
                         (stockDeferred && GameDx12ReadR4DeferredSkeletalModelSource(mesh.shader.c_str(), cutout)))
                     {
                         // Выбор Opaque/Cutout задаёт R4 blender из текущего VFS.

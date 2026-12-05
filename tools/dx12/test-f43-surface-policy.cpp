@@ -66,10 +66,48 @@ constexpr bool MatchesLegacyTechniques()
 
 static_assert(MatchesLegacyTechniques());
 
+constexpr bool MatchesStockPassPairs()
+{
+    for (const auto shader : {"models_transparent", "models_xwindows", "models_xmonolith"})
+    {
+        const auto glass = ResolveStockMaterial(shader, true);
+        if (glass.baseSurface != SurfaceMode::Translucent || !glass.distortion ||
+            glass.transparency != ClassifySelectedTransparency(true, "model_env_lq") ||
+            DynamicRegistrationSurface(glass) != SurfaceMode::Translucent ||
+            DescribeSurfacePasses(glass.baseSurface).shadowDepth != ShadowDepthTechnique::None)
+            return false;
+    }
+    const auto distortion = ResolveStockMaterial("models_xdistort", true);
+    const auto anomaly = ResolveStockMaterial("models_xanomaly", true);
+    if (!distortion.distortion || !anomaly.distortion ||
+        distortion.transparency != TransparentMaterial::None || anomaly.transparency != TransparentMaterial::None ||
+        DynamicRegistrationSurface(distortion) != SurfaceMode::WorldDistortionOnly ||
+        DynamicRegistrationSurface(anomaly) != SurfaceMode::WorldDistortionOnly)
+        return false;
+    for (const auto shader : {"models_artefact", "models_artefact2", "models_model_fur", "unknown_shader"})
+    {
+        const auto candidate = ResolveStockMaterial(shader, true);
+        if (candidate.baseSurface != SurfaceMode::Auto || candidate.distortion ||
+            candidate.transparency != TransparentMaterial::None ||
+            DynamicRegistrationSurface(candidate) != SurfaceMode::Auto)
+            return false;
+    }
+    return ClassifySelectedTransparency(false, "model_env_lq") == TransparentMaterial::None &&
+        ClassifySelectedTransparency(true, "particle_distort") == TransparentMaterial::None &&
+        ResolveStockMaterial("models_xmonolith", false).transparency == TransparentMaterial::None;
+}
+
+static_assert(MatchesStockPassPairs());
+
 bool MatchesLegacyBindingInputs()
 {
     const bool transparency = TransparencyEnabled();
     return CanonicalShaderName("Models\\xWindows") == "models_xwindows" &&
+        ClassifySurface("Models\\xMonolith") == SurfaceMode::Translucent &&
+        ClassifyTransparentMaterial("Models\\xMonolith") ==
+            (transparency ? TransparentMaterial::Glass : TransparentMaterial::None) &&
+        SurfaceBaseTextureName("Models\\xMonolith", "glas\\glas_dirt") == "glas\\glas_dirt" &&
+        ClassifyTransparentMaterial("Custom/Shader") == TransparentMaterial::None &&
         ClassifySurface("Models\\Model_ARef") == SurfaceMode::Cutout &&
         ClassifySurface("Models\\xWindows") == SurfaceMode::Translucent &&
         ClassifySurface("Models\\xDistort_Probe") == SurfaceMode::Unsupported &&
