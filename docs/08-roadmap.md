@@ -1,10 +1,36 @@
 # 08 — План работ
 
-> **Актуальная рабочая ветка DX12:** `experiment/f43-csm-r2-c`.
+> **Центральная дорожная карта DX12:** `experiment/f43-csm-r2-c`. Активная реализация Gameplay Recovery — `integration/dx12-unified-hud-world` (checkpoint ниже).
 > **Историческая сверка:** 2026-11-27 (текущая координация и SHA — в новых checkpoint ниже). Проверенный HEAD перед docs-only обновлением: `58d921785e631c9676c3367f8cb717d19fceb224`. Jupiter loading recovered; adaptive hardware GBV observed-window PASS and non-validation Banked/Adaptive A/B PASS WITH NOTES. Banked remains default; performance optimization active.
 > **Область сверки:** экспериментальная ветка DX12, не текущий production `prypiat`. На момент сверки ветки имеют 126/72 уникальных коммита соответственно (merge-base `01bcc0b7ad4ec858b5f72987248e747309c9beda`). Не выполнять автоматический merge/rebase. Это не разрешение на интеграцию в prypiat.
 > **Приоритет источника:** текущая сводка ниже и актуальная матрица F имеют приоритет над датированными историческими статусами и гейтами в этом файле. История сохраняется, но не используется как задание на повторную реализацию. Source-only, CPU PASS, WARP, hardware runtime и независимая приёмка — разные статусы.
 > **Параллельные треки:** V (clouds), P (PhysX), DX11 и другие направления сохранены с их последними документированными статусами; их отдельные рабочие ветки в этой сверке не проверялись. Не считать их состояния актуальными на 2026-11-27 без отдельной сверки.
+
+## Latest coordination checkpoint — 2026-12-06: Gameplay Recovery rev. 3 / owner acceptance / next production corrections
+
+**PARTIAL / REQUEST CHANGES.** Рабочая ветка реализации — `integration/dx12-unified-hud-world`. Текущая локальная база `9acf326dfcf57e15e5ab5594db8862ae56d803e3`, tree `47304df9a97e941fe61d704ae8229c330e4268b0`; удалённая ветка на момент сверки — `60aab771e336d0b6cea91f62ca3d61ead3bf276b`. Шесть последующих коммитов сообщены как локальные. Эта запись — docs-only coordination на `experiment/f43-csm-r2-c`, не перенос production commits и не разрешение на merge/push integration. [Parity tracker #14 — актуальная приёмка](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/14#issuecomment-7447812916); [опубликованная предыдущая recovery matrix (49 направлений)](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/60aab771e336d0b6cea91f62ca3d61ead3bf276b/docs/dx12-rev3-recovery-coverage.json).
+
+### Результаты последнего кандидата
+
+- Техническая поставка: Native FULL и feature-off R4 CONTROL Release x64 из одного дерева, GUID/Age и шесть PlanOnly recorded PASS. Scoped independent source/evidence acceptance: material resolver (`models\\window`, `models_xmonolith`), Glass Forward, foreground-aware water sampling, strict SSR ViewMode 49, HUD ambient conversion и near-CSM receiver, Detector 1 prewarm, static visual-ID cache. Не объявлять весь final HEAD независимо GPU-tested: часть water/HUD fixtures относится к промежуточным snapshots; игровой запуск без Debug Layer/GBV.
+- Owner verdict (13 направлений): **PASS** — cold/repeat detector equip, water steps/impacts, waves, flashlight (5); **PARTIAL** — glass, campfires/burners, HUD shadows, water refraction, FPS/smoothness (5); **FAIL** — hands/weapon lighting (1); **NOT RUN** — anomalies, artifacts/lamps (2). Campfire отдельно OWNER PASS; исчезновение пламени горелки при взгляде сверху и его привязка OPEN. Сохранять текущие принятые функции.
+- Независимый пересчёт Native FULL / SceneLog 06.12.2026: 72 637 успешных gameplay Presents, shutdown complete. 606 периодических particle records, 504 eligible samples, 504/504 complete recording; 466 083 eligible = recorded, 69 369 sampled draws, unresolved/truncated 0, все пять зарегистрированных join decisions — none. 62 зарегистрированных parts `models\\window`; Stock Forward 8 072/8 072/8 072 selected/ready/recorded. FX-2 массовое подавление — scoped runtime PASS; это не полный визуальный F4.4 PASS. Emissive 1 005/1 005; distortion 3 450/3 450 compatible recorded (4 375 selected; 813 empty, 112 HUD, 0 unsupported). Суммы периодических записей, не все кадры и не уникальные эффекты.
+- Производительность: 355 интервалов, 72 507 кадров (72 505 GPU samples), weighted wall 14.732 мс (~67.9 FPS), GPU 2.893 мс, Present 0.354 мс, limiter 0. Whole-run attribution 75 635 samples (включая non-gameplay): capture 4.682 мс, TTAPI wait 5.736 мс, render 2.950 мс. В одном запуске около 00:44:01 переход от ~30 к ~70 FPS; интервалы 00:43:59 / 00:44:05: wall 33.266 -> 14.321 мс, Present 10.738 -> 0.268 мс, GPU 7.204 -> 4.136 мс при близкой draw workload. Причина OPEN; не приписывать весь рост коду, внешний limiter или power state не доказаны. Контролируемый R4 A/B, покадровые percentiles и target-swapchain PresentMon/ETW ещё нужны.
+- Frame 65916: 145.986 мс, FrameMove 100.137 мс, gv 37.938 мс (nested load 33.330 мс), рядом compile/registration `af_cristall_plant`; first-use beyond Detector 1 OPEN. TTAPI overlap не реализован; SC1/SC2/SB1/SCU1/CL1 в FULL выключены. Lifetime: shutdown complete, residual R4 three textures/refCount=19 остаётся отдельным открытым замечанием.
+
+### Текущий порядок работ — следующий единый корректирующий пакет Codex
+
+| ID / scope | Приоритет | Реализация и приёмка |
+|---|---|---|
+| HUD-LIGHT / F4.5-B | P0 | Восстановить штатный OGF skinned TBN, selected bump/bumpX/gloss/material, normal/specular и environment lighting. R4 oracle и IX-Ray source reference; сохранить ambient fix, selflight и World/HUD projection/depth. Покомпонентное сравнение и actual asset fixtures, без произвольного затемнения или глобального PBR/HDR перехода. |
+| WATER-REFRACT / FX-DISTORT | P0 | Сохранить waves, water interaction, foreground rejection и strict SSR. Различить UV refraction и World Distortion через 2x2 A/B. Проверить normalization-driven displacement, submerged depth discontinuities и повторное смещение. IX-Ray `waterd` DuDv + depth/fog attenuation и отдельная composition как reference; bounded displacement и согласованные источники цвета/глубины, не слепое копирование, не WBOIT migration. |
+| PERF-PACING / PERF-TTAPI / PERF-03 | P0 | PresentMon/ETW целевого swapchain и покадровый Native/R4 A/B, power/focus/clock observations; только доказанные engine fixes. Безопасное TTAPI overlap по зависимостям, реальный profiling/callback attribution, существующие GR и cache/batching/caster/cluster modes проверять отдельно. Сохранить visual-ID cache; address first-use costs (artifact frame 65916). Не отключать gameplay, качество или validation ради FPS. |
+| FX-BILLBOARD-01 / FX-ATTACH-01 | P1 | Actual `explosions\\gas_light`, emitter/quad area/culling/depth fade/attachment; сравнить overhead angles с R4. Устранить доказанную Native регрессию, не менять принятый campfire или author assets вслепую. |
+| MAT-GLASS / SHADOW-TEMP-01 | P1 | Визуальный паритет стекла, actual selected pass и cubemap; адресная стабильность HUD shadow receivers, сохранить near-CSM fix. Не переписывать общую систему теней. |
+| FX-ANOMALY / MAT-ARTEFACT / MAT-SELF | P1 | Actual producer/pass regressions при необходимости; owner visual NOT RUN, recording evidence не заменяет приёмку. |
+| Regression / delivery | Required | Сохранить все 49 исторических coverage rows; local coherent commits в integration, exact final tree, targeted CPU/GR/GPU negative controls и обе сборки из одного freeze, один новый OWNER-TEST и шесть PlanOnly; game launch только владельцем. |
+
+**Границы:** F4.4/F4.5 PARTIAL, ARCH-8 HOLD, BODY-1 ASSET BLOCKED, Combined WARP GBV FAIL / investigation HOLD (suspected external runtime defect, не доказано). Существующие scoped validation gates сохраняются. Не возобновлять исторический WARP investigation без новой различающей гипотезы. Не выполнять merge/rebase/reset/force-push, не создавать другой renderer/worktree, не переносить облака в игру. Независимую ветку volumetric clouds и V-ENV не изменять; V-ENV-08 HOLD до собственных гейтов и отдельного решения. Стратегический порядок F4-PBR/HDR/DXR ниже не изменён. Текущий пакет — восстановление штатных материалов/эффектов и производительности, а не новый этап глобальной модернизации. Использовать MCP CodeGraph, локальные исходники, stock R4, IX-Ray pinned `411442914a0d74b815a268dc8db2d849987faf20`, официальную документацию D3D12/DXGI.
 
 ## Owner decision — 2026-12-01: PBR-first modernization after native HUD/UI, coordinated with V-ENV
 
@@ -1051,8 +1077,8 @@ NIS:   config/constants + коэффициенты фильтра (SRV) + sample
 | F4.1 | Static level rendering implemented; historical runtime PASS as reported | [F4.1 report](dx12-f41-implementation-report.md). Jupiter: 20 880 visual records, 10 514 drawable objects, 341 textures, historical Debug/GBV PASS. Не все material/LOD/vegetation families и уровни подтверждены. |
 | F4.2 | Game rigid visuals/details implemented in part; historical runtime evidence | [F4.2 report](dx12-f42-game-owned-visuals-and-details.md). Jupiter/Zaton, rigid pose, details instancing, resize/reload and simulated RemoveDevice; weighted skinning, wind, blended/distortion, real TDR and full parity remain open. |
 | F4.3 | IN PROGRESS | CSM/local lights, GR and shadow pages; details below. |
-| F4.4 | IN PROGRESS | CPU capture, draw plan and DDS eligibility; no native particle draws yet. |
-| F4.5 | IN PROGRESS | UI command core/overlay seam; native producers and HUD rendering not integrated. |
+| F4.4 | PARTIAL — integration checkpoint 2026-12-06 | Native particles / mixed order scoped runtime PASS in 9acf326d; campfire PASS, burners and untested effects open. See latest checkpoint; branch-specific historical matrix below. |
+| F4.5 | PARTIAL — integration checkpoint 2026-12-06 | Native HUD/UI and detector runtime evidence; detector OWNER PASS, weapon lighting FAIL and HUD shadows PARTIAL; optics/lifecycle/full R4 parity remain open. See latest checkpoint. |
 | F4-PBR | PLANNED / full implementation not verified | Legacy/Enhanced material contract; audit existing material shading before expanding. |
 | F5/F6 | PLANNED / NOT ACCEPTED | HDR/temporal/motion vectors/upscaling, profiling, residency, lifecycle and runtime parity. |
 | G0–G5 | PLANNED / NOT ACCEPTED | Hardware DXR capabilities → baseline BLAS/TLAS → ray pass → RT shadows → dynamic/material support → optional reflections/GI; no mandatory PBR conversion. Research G0–G2 may be independent of full F. |
@@ -1081,7 +1107,9 @@ NIS:   config/constants + коэффициенты фильтра (SRV) + sample
 
 Authoritative implementation details and Microsoft API references: [Hybrid Shadow Evolution](dx12-f43-hybrid-shadow-evolution.md). Current legacy physical caps: 3 banks / 24 local layers / 9 shadowed local sources / 28 total views, 32-bit timing mask; dynamic light capture does not remove these. Unmapped local shadows may leak by default; `-SuppressUnmappedLocalLights` is a diagnostic A/B, not the final pressure policy. Shading still loops over all admitted lights per pixel. Do not claim improved FPS or complete adaptive shadows before measurement.
 
-### F4.4 — Native particles (current work)
+### F4.4 — Native particles (historical branch-specific work packages)
+
+> Исторический срез `experiment/f43-csm-r2-c`. Текущие результаты integration `9acf326d`, включая реальную запись частиц и открытые гейты, зафиксированы в checkpoint 2026-12-06 выше; не повторять завершённые A1/A2 как новую работу.
 
 | Work package | Status and next gate |
 |---|---|
@@ -1094,7 +1122,9 @@ Authoritative implementation details and Microsoft API references: [Hybrid Shado
 
 Remaining caps: A1 32 768 quads, 1024 emitters, 4096 visuals and VFS 16 MiB per DDS; 4096 quads per batch is granularity, not a scene-wide limit. MSVC CPU regression for A1/A2 PASS; scoped GPU fixture rendering (including real DDS bytes through a deterministic VFS boundary) now accepted. Actual in-game capture/rendering, complete R4 sorting and visibility, deferred SET, soft depth/fog/MRT/distortion/HUD and particle shadow variants remain unqualified. No zero-eligible-quads gameplay PASS.
 
-### F4.5 — Native HUD/UI (current work)
+### F4.5 — Native HUD/UI (historical branch-specific work packages)
+
+> Исторический срез `experiment/f43-csm-r2-c`. Текущий integration HUD/UI уже имеет runtime evidence; см. checkpoint 2026-12-06 выше. Не трактовать исторические NEXT/PLANNED как отсутствие всей Native реализации.
 
 | Work package | Status and next gate |
 |---|---|
