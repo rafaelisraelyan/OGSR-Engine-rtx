@@ -44,6 +44,7 @@
 
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 
+#include "CameraManager.h"
 #include "Environment.h"
 #include "GameDx12EnvironmentInput.h"
 #include "../Layers/xrRender/xrRender_console.h"
@@ -228,6 +229,7 @@ struct BridgeStateData
         uint64_t sceneCopies = 0;
         uint64_t commandLists = 0;
     } nativePerf;
+    gamecompose12::CameraPostprocess cameraPostprocess;
     struct PendingNativeFrame
     {
         bool valid = false;
@@ -245,6 +247,8 @@ struct BridgeStateData
         DirectX::XMFLOAT4X4 viewProjection{};
         float position[3]{};
         gamelight12::FrameSnapshot lighting{};
+        gamecompose12::CameraPostprocess postprocess;
+        float gameDelta = 0.0f;
         gamewater12::Frame water{};
         gamesky12::Frame sky{};
         std::optional<gameparticle12::RenderInput> particles;
@@ -383,6 +387,8 @@ bool MatrixBitsRequested()
 // F4.0-J2B-M23 opt-in switch. When set, the bridge binds the four-visual
 // registry instead of the J1 single-visual diagnostic, and the one-shot frame
 // records four real indexed draws plus four isolated identity passes.
+bool LightingFlag(const char* name);
+
 bool M23Requested()
 {
     BridgeStateData& state = State();
@@ -1634,6 +1640,8 @@ void RunJ2BBatchRuntimeProbe(const char* levelName, uint64_t session,
 }
 #endif
 
+bool StaticSceneRequested();
+
 bool GameDx12Bridge_CreateNativeViewport()
 {
     if (!RuntimeRequested() || !State().nativeRequested)
@@ -1648,7 +1656,13 @@ bool GameDx12Bridge_CreateNativeViewport()
         const GameDx12NativeFrame12::Owner owner{
             *state.device.Get(), *state.queue.Get(), *state.fence.Get(),
             state.fenceEvent, state.fenceValue};
-        hr = state.native.Initialize(Device.m_hWnd, *factory.Get(), owner);
+        const char* view = std::getenv("OGSR_DX12_GAME_SCENE_VIEW");
+        const bool diagnosticView = view && std::strtoul(view, nullptr, 10) != 0;
+        const bool hdr = LightingFlag("OGSR_DX12_GAME_HDR") && StaticSceneRequested() &&
+            !M23Requested() && !diagnosticView;
+        if (!hdr && LightingFlag("OGSR_DX12_GAME_HDR"))
+            Msg("ph_dx12_native: profile=LDR reason=diagnostic_or_scene_disabled");
+        hr = state.native.Initialize(Device.m_hWnd, *factory.Get(), owner, hdr);
     }
     if (FAILED(hr))
     {
@@ -2347,7 +2361,12 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
     pending.session = state.levelSession;
     pending.epoch = state.captureEpoch;
     pending.start = FrameClock::now();
-    pending.beginHr = state.native.Begin(Device.m_hWnd, owner, pending.recording);
+    const bool productionScene = state.staticSceneBound && state.staticScene.IsLoaded() &&
+        state.staticScene.LevelSession() == state.levelSession &&
+        state.staticScene.LevelEpoch() == state.captureEpoch;
+    const auto clear = productionScene ? GameDx12NativeFrame12::ClearMode::Scene :
+        GameDx12NativeFrame12::ClearMode::DiagnosticScene;
+    pending.beginHr = state.native.Begin(Device.m_hWnd, owner, pending.recording, 0, clear);
     pending.begin = FrameClock::now();
     if (pending.beginHr == S_FALSE)
     {
@@ -2368,9 +2387,7 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
     pending.presConfig.fpsLimit = menu || paused ? 60u : g_dwFPSlimit;
     pending.gameplayEligible = state.levelActive && Device.dwPrecacheFrame == 0 && !menu && !paused;
 
-    if (SUCCEEDED(pending.beginHr) && state.staticSceneBound && state.staticScene.IsLoaded() &&
-        state.staticScene.LevelSession() == state.levelSession &&
-        state.staticScene.LevelEpoch() == state.captureEpoch)
+    if (SUCCEEDED(pending.beginHr) && productionScene)
     {
         pending.sceneValid = true;
         Matrix4 flyTransform{};
@@ -2378,6 +2395,12 @@ bool BeginNativeFrameCapture(BridgeStateData& state, const Matrix4& fullTransfor
         pending.position[1] = Device.vCameraPosition.y;
         pending.position[2] = Device.vCameraPosition.z;
         pending.flyCamera = FlyCameraMatrix(flyTransform, state.captureSequence, pending.position);
+        if (!menu && !pending.flyCamera && Device.dwPrecacheFrame == 0 &&
+            pending.recording.ColorFormat() == gamecompose12::HdrFormat)
+        {
+            pending.postprocess = state.cameraPostprocess;
+            pending.gameDelta = paused ? 0.0f : Device.fTimeDelta;
+        }
         pending.gameplayEligible &= !pending.flyCamera;
         if (pending.flyCamera)
             std::memcpy(&pending.viewProjection, flyTransform.m, sizeof(pending.viewProjection));
@@ -2692,7 +2715,8 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
                     recording, owner, state.nativeMemoryAdapter.Get(),
                     {pending.viewProjection, pending.position, state.gameVisuals.Snapshot(), pending.sun,
                         lighting, pending.water, pending.particles ? &*pending.particles : nullptr,
-                        &state.gameVisuals.HudEmissiveSnapshot(), &pending.sky, &pending.worldEmissive, &pending.distortion}, sceneStats, auxDraws, reason))
+                        &state.gameVisuals.HudEmissiveSnapshot(), &pending.sky, &pending.worldEmissive, &pending.distortion,
+                        &pending.postprocess, pending.gameDelta}, sceneStats, auxDraws, reason))
                 hr = E_FAIL;
             else
             {
@@ -3811,6 +3835,7 @@ void LoadFullStaticScene(BridgeStateData& state)
     owner.allocator = state.allocator.Get();
     owner.list = state.list.Get();
     owner.fenceValue = &state.fenceValue;
+    owner.sceneColorFormat = state.native.SceneColorFormat();
 
     std::string loadReason;
     if (!state.staticScene.Load(owner, state.levelName, state.levelSession,
@@ -3909,6 +3934,7 @@ void GameDx12Bridge_OnLevelReady(const char* levelName)
     state.rejectedFrames = 0;
     state.cameraLogged = false;
     state.nativeCameraLogged = false;
+    state.cameraPostprocess = {};
     state.lastLevelCameraFrame = std::numeric_limits<uint64_t>::max();
     state.nativeScenePresents = 0;
     state.nativeDiagnosticPresents = 0;
@@ -4798,6 +4824,42 @@ bool GameDx12Bridge_RequestSolarProbe(bool hotkey)
     Msg("ph_dx12_solar_control: status=queued source=%s mode=%s budget=%u frame=%u",
         source, options.fixed ? "fixed" : "moving", options.frames, Device.dwFrame);
     return true;
+}
+
+void GameDx12Bridge_SetCameraPostprocess(const SPPInfo* ppe, uint32_t base, uint32_t gray)
+{
+    auto& state = State();
+    if (state.native.SceneColorFormat() != gamecompose12::HdrFormat || !state.levelActive ||
+        !EnsureOwnerThread("camera_postprocess"))
+        return;
+    if (!ppe)
+    {
+        state.cameraPostprocess = {};
+        return;
+    }
+    gamecompose12::CameraPostprocess capture;
+    capture.base = base & 0x00ffffffu;
+    capture.gray = gray & 0x00ffffffu;
+    capture.add = {ppe->color_add.r, ppe->color_add.g, ppe->color_add.b};
+    capture.grayAmount = ppe->gray;
+    capture.blur = ppe->blur;
+    capture.dualityH = ppe->duality.h;
+    capture.dualityV = ppe->duality.v;
+    capture.noiseAmount = ppe->noise.intensity;
+    capture.noiseGrain = ppe->noise.grain;
+    capture.noiseFps = ppe->noise.fps;
+    capture.colormapInfluence = ppe->cm_influence;
+    capture.colormapInterpolate = ppe->cm_interpolate;
+    if (capture.noiseAmount > 0.0f)
+        capture.textures[0] = "fx\\fx_noise2";
+    if (capture.colormapInfluence > 0.001f)
+    {
+        if (ppe->cm_tex1.size())
+            capture.textures[1] = gameaux12::CanonicalBaseTextureName(ppe->cm_tex1.c_str());
+        if (ppe->cm_tex2.size())
+            capture.textures[2] = gameaux12::CanonicalBaseTextureName(ppe->cm_tex2.c_str());
+    }
+    state.cameraPostprocess = std::move(capture);
 }
 
 void GameDx12Bridge_OnLevelCameraApplied()

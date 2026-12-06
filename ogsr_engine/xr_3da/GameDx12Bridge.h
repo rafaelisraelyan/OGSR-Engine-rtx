@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+struct SPPInfo;
+
 // F4.0-G1B: opt-in, in-process DX12 game-frame bridge.
 //
 // The bridge owns a separate D3D12 device/queue/fence and never touches the
@@ -25,6 +27,7 @@
 #include <string>
 
 void GameDx12Bridge_OnLevelReady(const char* levelName);
+void GameDx12Bridge_SetCameraPostprocess(const SPPInfo* ppe, uint32_t base = 0, uint32_t gray = 0);
 void GameDx12Bridge_OnLevelCameraApplied();
 void GameDx12Bridge_OnLevelTeardown();
 void GameDx12Bridge_OnFrame();
@@ -65,6 +68,7 @@ bool GameDx12Bridge_RenderOffscreenDiagnostic(
 #else // OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 
 inline void GameDx12Bridge_OnLevelReady(const char*) {}
+inline void GameDx12Bridge_SetCameraPostprocess(const SPPInfo*, uint32_t = 0, uint32_t = 0) {}
 inline void GameDx12Bridge_OnLevelCameraApplied() {}
 inline void GameDx12Bridge_OnLevelTeardown() {}
 inline void GameDx12Bridge_OnFrame() {}

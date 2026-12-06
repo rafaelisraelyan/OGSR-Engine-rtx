@@ -113,7 +113,8 @@ inline D3D12_GPU_DESCRIPTOR_HANDLE PublishSectionViews(
     recording.device->CreateShaderResourceView(&normal, &view, cpu);
     cpu.ptr += stride;
     view.Texture2D.MipLevels = 1;
-    view.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    view.Format = recording.ColorFormat() == gamecompose12::HdrFormat ?
+        gamecompose12::HdrFormat : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     recording.device->CreateShaderResourceView(recording.opaqueColor, &view, cpu);
     cpu.ptr += stride;
     view.Format = DXGI_FORMAT_R32_FLOAT;

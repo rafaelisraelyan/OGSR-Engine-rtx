@@ -402,7 +402,14 @@ float4 ShadeWater(PSInput input)
     const float coverage = shore * edge * (puddle ? WaterSky.a * visibility : visibility * visibility);
     const float reflectionCoverage = (WaterEnvironmentFlags & 1u) != 0u ? 1.0f : ssrConfidence;
     // Коэффициент G_SSR_WATER_REFLECTION из штатного water.ps относится к воде.
+#if OGSR_DX12_SCENE_HDR
+    // В штатном R4 включён G_SSR_WATER_CHEAPFRESNEL. Вес меняется в
+    // композиции воды, а критерии запуска SSR и путь луж остаются прежними.
+    const float grazing = saturate(dot(reflection, incident));
+    const float reflectionWeight = puddle ? fresnel : (grazing * grazing * grazing) * 0.5f;
+#else
     const float reflectionWeight = fresnel * (puddle ? 1.0f : 0.5f);
+#endif
     const float nonReflectiveWeight = 1.0f - reflectionWeight * reflectionCoverage;
     const float transmittedWeight = (1.0f - turbidity) * nonReflectiveWeight;
     const float3 waterSurface = waterColor * (turbidity * nonReflectiveWeight) +
@@ -412,9 +419,9 @@ float4 ShadeWater(PSInput input)
         lerp(FogColor.rgb * (1.0f - transmittedWeight), waterSurface, visibility);
     [branch]
     if (coverage >= 1.0f)
-        return float4(ToDisplay(composite), 1.0f);
+        return float4(ToSceneColor(composite), 1.0f);
     const float3 original = OpaqueColor.SampleLevel(WallmarkSampler, screenUv, 0).rgb;
-    return float4(ToDisplay(lerp(original, composite, coverage)), 1.0f);
+    return float4(ToSceneColor(lerp(original, composite, coverage)), 1.0f);
 }
 
 float4 waterMain(PSInput input) : SV_Target

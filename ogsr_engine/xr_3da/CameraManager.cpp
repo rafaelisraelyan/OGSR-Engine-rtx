@@ -493,13 +493,17 @@ void CCameraManager::ApplyDevice(bool effectOnly)
         T->set_noise_scale(pp_affected.noise.grain);
 
         T->set_noise_fps(pp_affected.noise.fps);
-        T->set_color_base(pp_affected.color_base);
-        T->set_color_gray(pp_affected.color_gray);
+        const u32 base = pp_affected.color_base;
+        const u32 gray = pp_affected.color_gray;
+        T->set_color_base(base);
+        T->set_color_gray(gray);
         T->set_color_add(pp_affected.color_add);
 
         T->set_cm_imfluence(pp_affected.cm_influence);
         T->set_cm_interpolate(pp_affected.cm_interpolate);
         T->set_cm_textures(pp_affected.cm_tex1, pp_affected.cm_tex2);
+        if (Device.bNativeDx12Viewport)
+            GameDx12Bridge_SetCameraPostprocess(&pp_affected, base, gray);
     }
 }
 
@@ -519,6 +523,8 @@ void CCameraManager::ResetPP()
     T->set_cm_imfluence(0.0f);
     T->set_cm_interpolate(1.0f);
     T->set_cm_textures("", "");
+    if (Device.bNativeDx12Viewport)
+        GameDx12Bridge_SetCameraPostprocess(nullptr);
 }
 
 void CCameraManager::Dump()

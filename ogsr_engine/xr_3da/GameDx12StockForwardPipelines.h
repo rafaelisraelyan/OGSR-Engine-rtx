@@ -1,6 +1,8 @@
 #pragma once
 
+#include <string>
 #include "GameDx12StockForward.h"
+#include "GameDx12FrameComposition.h"
 
 #include <d3dcompiler.h>
 #include <wrl/client.h>
@@ -171,19 +173,30 @@ Varyings dynamicGlassVS(float3 position : POSITION, float3 normal : NORMAL, floa
     return glassVertex(worldPosition, worldNormal, uv, dot(float4(worldPosition, 1), glassHeightPlane));
 }
 
+float3 StockSceneColor(float3 encoded)
+{
+#if OGSR_DX12_SCENE_HDR
+    // Сохраняет авторскую подготовку исходного цвета. Аппаратное смешивание
+    // остаётся в домене выбранного SceneColor.
+    return DisplayToLinear(encoded);
+#else
+    return encoded;
+#endif
+}
+
 float4 glassPS(Varyings i) : SV_Target
 {
     // Как в Stock Forward R4, цвета текстур читаются через raw SRV для LDR-композиции.
     const float4 base = baseImage.Sample(baseSampler, i.uv);
     const float3 environment = envImage.Sample(lightingSampler, i.reflection).rgb;
     const float3 color = 2.0 * i.light * lerp(environment, base.rgb, base.a);
-    return float4(lerp(fogColor.rgb, color, i.visibility), base.a * i.visibility * i.visibility);
+    return float4(StockSceneColor(lerp(fogColor.rgb, color, i.visibility)), base.a * i.visibility * i.visibility);
 }
 
 float4 planesPS(Varyings i) : SV_Target
 {
     const float4 b = baseImage.Sample(baseSampler, i.uv);
-    return float4(b.rgb, b.a * i.visibility);
+    return float4(StockSceneColor(b.rgb), b.a * i.visibility);
 }
 
 float4 distortionColorPS(Varyings i) : SV_Target
@@ -191,19 +204,20 @@ float4 distortionColorPS(Varyings i) : SV_Target
     float4 result = i.light.x * baseImage.Sample(baseSampler, i.uv);
     clip(result.a - (0.01 / 255.0));
     result.a *= i.visibility * i.visibility;
+    result.rgb = StockSceneColor(result.rgb);
     return result;
 }
 
 float4 distortionAlphaPS(Varyings i) : SV_Target
 {
     const float alpha = i.light.x * baseImage.Sample(baseSampler, i.uv).a * i.visibility * i.visibility;
-    return alpha;
+    return float4(StockSceneColor(alpha.xxx), alpha);
 }
 
 float4 vertPS(Varyings i) : SV_Target
 {
     const float4 b = baseImage.Sample(baseSampler, i.uv);
-    return float4(lerp(fogColor.rgb, 2 * b.rgb * i.light, i.visibility),
+    return float4(StockSceneColor(lerp(fogColor.rgb, 2 * b.rgb * i.light, i.visibility)),
         b.a * i.visibility * i.visibility);
 }
 
@@ -215,7 +229,7 @@ float4 lightmapPS(Varyings i) : SV_Target
     const float h = (options.x & 1u) != 0 ? hm.a : dot(hm.rgb, 1.0 / 3.0);
     const float3 env = envImage.Sample(lightingSampler, i.reflection).rgb;
     const float3 l = ambient.rgb + lm.rgb + i.sun * lm.a + i.light * h;
-    return float4(lerp(fogColor.rgb, 2 * lerp(env, b.rgb, b.a) * l, i.visibility),
+    return float4(StockSceneColor(lerp(fogColor.rgb, 2 * lerp(env, b.rgb, b.a) * l, i.visibility)),
         b.a * i.visibility * i.visibility);
 }
 )";
@@ -236,8 +250,12 @@ public:
     };
 
     HRESULT Resolve(ID3D12Device& device, const PipelineKey& key,
-        D3D12_INPUT_LAYOUT_DESC layout, Binding& binding)
+        D3D12_INPUT_LAYOUT_DESC layout, Binding& binding, DXGI_FORMAT sceneFormat = gamecompose12::DisplayFormat)
     {
+        // Кэш принадлежит одному загруженному StaticScene и его формату.
+        if (format_ != DXGI_FORMAT_UNKNOWN && format_ != sceneFormat)
+            return E_INVALIDARG;
+        format_ = sceneFormat;
         const bool dynamic = IsDynamic(key.family);
         const bool glass = IsGlass(key.family);
         const uint32_t textureCount = TextureCount(key.family);
@@ -263,7 +281,10 @@ public:
             auto hr = D3DCompile(Shader, sizeof(Shader) - 1, nullptr, nullptr, nullptr,
                 vs[family - 1], "vs_5_0", D3DCOMPILE_ENABLE_STRICTNESS, 0, vertex.GetAddressOf(), nullptr);
             if (FAILED(hr)) return hr;
-            hr = D3DCompile(Shader, sizeof(Shader) - 1, nullptr, nullptr, nullptr,
+            const D3D_SHADER_MACRO flags[] = {
+                {"OGSR_DX12_SCENE_HDR", sceneFormat == gamecompose12::HdrFormat ? "1" : "0"}, {nullptr, nullptr}};
+            const std::string source = std::string(gamecompose12::ColorTransferHlsl) + Shader;
+            hr = D3DCompile(source.data(), source.size(), nullptr, flags, nullptr,
                 ps[family - 1], "ps_5_0", D3DCOMPILE_ENABLE_STRICTNESS, 0, pixel.GetAddressOf(), nullptr);
             if (FAILED(hr)) return hr;
             bytecode = {std::move(vertex), std::move(pixel)};
@@ -325,7 +346,7 @@ public:
         color.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
         desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
         desc.NumRenderTargets = 1;
-        desc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+        desc.RTVFormats[0] = sceneFormat;
         desc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
         desc.SampleDesc.Count = 1;
         hr = device.CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(entry.pso.GetAddressOf()));
@@ -337,6 +358,7 @@ public:
 
     void Reset() noexcept
     {
+        format_ = DXGI_FORMAT_UNKNOWN;
         entries_.clear();
         shaders_ = {};
     }
@@ -352,6 +374,7 @@ public:
     }
 
 private:
+    DXGI_FORMAT format_ = DXGI_FORMAT_UNKNOWN;
     struct Entry { PipelineKey key; Root root; Pso pso; };
     std::array<std::array<Blob, 2>, static_cast<unsigned>(Family::DynamicGlass)> shaders_;
     std::vector<Entry> entries_;

@@ -308,4 +308,28 @@ constexpr auto Compile(const std::array<Resource, ResourceCount>& resources,
                 return fail(Error::TransitionCapacity, NoPass, resource);
     return result;
 }
+
+// Ресурсы и границы плана определяет владелец проходов. Здесь применяется
+// только пакет переходов, уже проверенный компилятором графа.
+template <size_t ResourceCount, size_t PassCount, size_t MaxSubresources, size_t MaxTransitions>
+void RecordTransitions(ID3D12GraphicsCommandList& list,
+    const Plan<ResourceCount, PassCount, MaxSubresources, MaxTransitions>& plan,
+    uint32_t pass, const std::array<ID3D12Resource*, ResourceCount>& resources) noexcept
+{
+    std::array<D3D12_RESOURCE_BARRIER, MaxTransitions> barriers{};
+    UINT count = 0;
+    for (size_t i = 0; i < plan.transitionCount; ++i)
+    {
+        const auto& transition = plan.transitions[i];
+        if (transition.pass != pass)
+            continue;
+        auto& barrier = barriers[count++];
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barrier.Transition = {resources[transition.resource], transition.subresource,
+            transition.before, transition.after};
+    }
+    if (count != 0)
+        list.ResourceBarrier(count, barriers.data());
+}
+
 }

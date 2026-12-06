@@ -256,6 +256,10 @@ public:
     bool on_message(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam, LRESULT& result);
 
     void OnCameraUpdated(bool from_actor);
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+    void RefreshNativeCameraAfterFrameMove();
+#endif
+    void UpdateHudCameraMatrices();
 
 private:
     void message_loop();

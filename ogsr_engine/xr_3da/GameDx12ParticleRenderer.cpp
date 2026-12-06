@@ -1,4 +1,6 @@
 #include "GameDx12ParticleRenderer.h"
+#include "GameDx12FrameComposition.h"
+#include <string>
 
 #include <algorithm>
 #include <cmath>
@@ -15,7 +17,7 @@ cbuffer Frame : register(b0)
     row_major float4x4 viewProjection;
     float threshold;
     uint clampTexture;
-    uint encodeDisplay;
+    uint colorMode;
     float4 projectionDepth;
     float4 fogPlane;
     float4 hudProjectionDepth;
@@ -59,11 +61,18 @@ Varyings SoftVS(Input v)
 float4 SampleParticle(Varyings i)
 {
     float4 texel = clampTexture ? atlas.Sample(clampSampler, i.uv) : atlas.Sample(wrapSampler, i.uv);
-    // Смешивание идёт с уже закодированным в display RGB цветом сцены.
-    if (encodeDisplay)
-        texel.rgb = lerp(12.92f * texel.rgb, 1.055f * pow(texel.rgb, 1.0f / 2.4f) - 0.055f,
-            step(0.0031308f, texel.rgb));
-    return i.color * texel;
+    // Packed vertex RGB модулирует атлас в авторском цветовом домене.
+    if ((colorMode & 1u) != 0)
+        texel.rgb = LinearToDisplay(texel.rgb);
+    float4 color = i.color * texel;
+    if ((colorMode & 2u) != 0)
+    {
+        // Для DST_COLOR + SRC_COLOR источником служит половина коэффициента.
+        // RGB 0.5 сохраняет нейтральность Mul2X после декодирования.
+        const float factor = (colorMode & 4u) != 0 ? 2.0f : 1.0f;
+        color.rgb = DisplayToLinear(color.rgb * factor) / factor;
+    }
+    return color;
 }
 float4 Cutout(Varyings i) : SV_Target
 {
@@ -256,9 +265,10 @@ HRESULT Renderer::BuildPipelines(ID3D12Device& device, DXGI_FORMAT color, DXGI_F
     hr = device.CreateRootSignature(0, signatureBytes->GetBufferPointer(),
         signatureBytes->GetBufferSize(), IID_PPV_ARGS(root.GetAddressOf()));
     if (FAILED(hr)) return hr;
-    const auto compile = [](const char* entry, const char* target, ID3DBlob** output)
+    const std::string source = std::string(gamecompose12::ColorTransferHlsl) + shaderSource;
+    const auto compile = [&](const char* entry, const char* target, ID3DBlob** output)
     {
-        return D3DCompile(shaderSource, sizeof(shaderSource) - 1, "native-particle", nullptr,
+        return D3DCompile(source.data(), source.size(), "native-particle", nullptr,
             nullptr, entry, target, D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3,
             0, output, nullptr);
     };
@@ -493,8 +503,11 @@ RecordedParticles Renderer::Record(ID3D12GraphicsCommandList& list, const Render
         list.SetPipelineState(selected.states[batch.blendId * 3 + cull].Get());
         const uint32_t clamp = material.clamp;
         list.SetGraphicsRoot32BitConstant(0, clamp, 17);
-        list.SetGraphicsRoot32BitConstant(0, color_ == DXGI_FORMAT_R8G8B8A8_UNORM &&
-            Srgb(material.texture.format), 18);
+        const bool hdr = color_ == gamecompose12::HdrFormat;
+        const uint32_t colorMode = (Srgb(material.texture.format) &&
+            (color_ == gamecompose12::DisplayFormat || hdr) ? 1u : 0u) |
+            (hdr ? 2u : 0u) | (batch.blendId == static_cast<uint32_t>(ClassicBlend::Mul2X) ? 4u : 0u);
+        list.SetGraphicsRoot32BitConstant(0, colorMode, 18);
         list.SetGraphicsRootDescriptorTable(1,
             {start.ptr + static_cast<uint64_t>(material.texture.descriptor) * descriptorSize});
         list.DrawIndexedInstanced(batch.indexCount, 1, batch.firstIndex, 0, 0);

@@ -73,6 +73,7 @@ struct GameDx12StaticSceneOwner12
     ID3D12CommandAllocator* allocator = nullptr;
     ID3D12GraphicsCommandList* list = nullptr;
     uint64_t* fenceValue = nullptr;
+    DXGI_FORMAT sceneColorFormat = gamecompose12::DisplayFormat;
 };
 
 // Разрешённый материал одного визуала. textureIndex — индекс в переданном
@@ -283,6 +284,8 @@ public:
         const gamesky12::Frame* sky = nullptr;
         const gameworldemissive12::Frame* worldEmissive = nullptr;
         const gamedistortion12::Frame* distortion = nullptr;
+        const gamecompose12::CameraPostprocess* postprocess = nullptr;
+        float gameDelta = 0.0f;
     };
 
     game_shadow12::ShadowDescriptors* ShadowPageDescriptors() const noexcept
@@ -412,9 +415,17 @@ private:
         bool operator==(const ShadowPreparation&) const = default;
     };
 
+    struct StaticColorPacket
+    {
+        std::array<uint32_t, 4> geometry{};
+        uint32_t materialFlags = 0;
+        bool operator==(const StaticColorPacket&) const = default;
+    };
+
     struct FramePreparation
     {
         std::vector<uint8_t> statics;
+        std::vector<StaticColorPacket> staticColor;
         std::vector<uint8_t> objects;
         // Sun, две карты spot и шесть граней point light.
         std::vector<ShadowPreparation> shadows;
@@ -455,7 +466,8 @@ private:
     HRESULT PrepareParticles(const GameDx12NativeFrame12::Recording& recording, IDXGIAdapter3* adapter,
         const gameparticle12::RenderInput& input, uint32_t capacity, uint64_t uploadBudget,
         gameparticle12::RenderFrame& frame, gameparticle12::RenderFrame* hudFrame = nullptr,
-        std::span<const gamedistortion12::Draw> distortion = {}, const gameaux12::Frame* hudMaterials = nullptr);
+        std::span<const gamedistortion12::Draw> distortion = {}, const gameaux12::Frame* hudMaterials = nullptr,
+        std::span<const std::string> postprocessTextures = {});
     HRESULT RecordHudParticles(const GameDx12NativeFrame12::Recording& recording,
         const gameparticle12::RenderInput& input, const gameparticle12::RenderFrame& hudFrame,
         uint32_t firstDepthDescriptor, gameparticle12::RecordedParticles& recorded);
@@ -526,7 +538,7 @@ private:
     bool Fail(std::string& reason, const std::string& text);
     void BuildShadowCasterTrees();
     uint32_t BuildShadowCasterNode(ShadowCasterTree& tree, uint32_t first, uint32_t count);
-    bool CreatePipeline(ID3D12Device* device, std::string& reason);
+    bool CreatePipeline(ID3D12Device* device, DXGI_FORMAT sceneFormat, std::string& reason);
     bool CreateSunShadowPipeline(ID3D12Device* device, std::string& reason);
     bool CreateFrameConstants(ID3D12Device* device, std::string& reason);
     bool CreateSunShadow(ID3D12Device* device, std::string& reason);
@@ -572,6 +584,7 @@ private:
     uint32_t m_screenDescriptorFirst = 0, m_screenDescriptorCount = 0;
     std::vector<DrawSource12> m_draws;
     std::unordered_map<uint32_t, size_t> m_forwardVisualIndices;
+    DXGI_FORMAT m_sceneColorFormat = gamecompose12::DisplayFormat;
     gamestockforward12::Pipelines m_stockForwardPipelines;
     std::array<ShadowCasterTree, 2> m_shadowCasters;
     std::unordered_map<std::string, uint32_t> m_textureKeys;

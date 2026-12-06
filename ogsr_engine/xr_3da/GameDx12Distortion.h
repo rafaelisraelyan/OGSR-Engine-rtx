@@ -128,7 +128,8 @@ public:
         D3D12_GPU_DESCRIPTOR_HANDLE texture{};
         IndexedGeometry mesh;
     };
-    HRESULT Initialize(ID3D12Device& device, D3D12_INPUT_LAYOUT_DESC meshLayout);
+    HRESULT Initialize(ID3D12Device& device, D3D12_INPUT_LAYOUT_DESC meshLayout,
+        DXGI_FORMAT sceneFormat = DXGI_FORMAT_R8G8B8A8_UNORM);
     HRESULT Prepare(ID3D12Device& device, uint32_t slot, ID3D12Resource& color, ID3D12Resource& depth,
         const Frame& frame);
     void SaveOpaqueDepth(ID3D12GraphicsCommandList& list, uint32_t slot, ID3D12Resource& depth) noexcept;
@@ -153,6 +154,7 @@ private:
     };
     Ptr<ID3D12RootSignature> writerRoot_, compositeRoot_;
     std::array<std::array<Ptr<ID3D12PipelineState>, 12>, 2> writers_;
+    DXGI_FORMAT sceneFormat_ = DXGI_FORMAT_UNKNOWN;
     Ptr<ID3D12PipelineState> composite_;
     std::vector<uint32_t> quadIndices_;
     std::array<Slot, SlotCount> slots_;

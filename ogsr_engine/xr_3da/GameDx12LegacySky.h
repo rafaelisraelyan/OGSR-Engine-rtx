@@ -2,6 +2,8 @@
 
 #include <DirectXMath.h>
 #include <d3d12.h>
+#include "GameDx12FrameComposition.h"
+#include <string>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 #include <array>
@@ -60,7 +62,11 @@ float4 SkyPS(Pixel input) : SV_Target
         : lerp(-1.01f, -1.0f, (direction.y + 1.0f) / 0.99f);
     const float3 sky = lerp(SkyA.Sample(SkySampler, direction).rgb,
         SkyB.Sample(SkySampler, direction).rgb, EyeAndWeight.w);
+#if OGSR_DX12_SCENE_HDR
+    return float4(DisplayToLinear(sky * Tint.rgb), 1.0f);
+#else
     return float4(saturate(sky * Tint.rgb), 1.0f);
+#endif
 }
 )";
 
@@ -69,7 +75,7 @@ class Renderer
 public:
     HRESULT Record(ID3D12Device& device, ID3D12GraphicsCommandList& list, ID3D12DescriptorHeap& heap,
         uint32_t descriptorSize, const DirectX::XMFLOAT4X4& viewProjection,
-        const float* eye, const Frame& frame, uint64_t frameId)
+        const float* eye, const Frame& frame, uint64_t frameId, DXGI_FORMAT sceneFormat = gamecompose12::DisplayFormat)
     {
         if (!frame.descriptors[0] || !frame.descriptors[1])
             return S_FALSE;
@@ -96,7 +102,7 @@ public:
             if (frameId < m_retryFrame)
                 return S_FALSE;
             m_retryFrame = frameId + 120;
-            const auto result = Initialize(device);
+            const auto result = Initialize(device, sceneFormat);
             if (FAILED(result))
                 return result;
         }
@@ -130,7 +136,7 @@ public:
     }
 
 private:
-    HRESULT Initialize(ID3D12Device& device)
+    HRESULT Initialize(ID3D12Device& device, DXGI_FORMAT sceneFormat)
     {
         using Microsoft::WRL::ComPtr;
         std::array<D3D12_DESCRIPTOR_RANGE, 2> ranges{};
@@ -166,8 +172,13 @@ private:
             hr = D3DCompile(Shader, sizeof(Shader) - 1, "OGSR legacy sky", nullptr, nullptr,
                 "SkyVS", "vs_5_0", 0, 0, &vertex, nullptr);
         if (SUCCEEDED(hr))
-            hr = D3DCompile(Shader, sizeof(Shader) - 1, "OGSR legacy sky", nullptr, nullptr,
+        {
+            const std::string source = std::string(gamecompose12::ColorTransferHlsl) + Shader;
+            const D3D_SHADER_MACRO flags[] = {
+                {"OGSR_DX12_SCENE_HDR", sceneFormat == gamecompose12::HdrFormat ? "1" : "0"}, {nullptr, nullptr}};
+            hr = D3DCompile(source.data(), source.size(), "OGSR legacy sky", flags, nullptr,
                 "SkyPS", "ps_5_0", 0, 0, &pixel, nullptr);
+        }
         if (FAILED(hr))
             return hr;
 
@@ -191,7 +202,7 @@ private:
             D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_COMPARISON_FUNC_ALWAYS};
         pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
         pso.NumRenderTargets = 1;
-        pso.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+        pso.RTVFormats[0] = sceneFormat;
         pso.DSVFormat = DXGI_FORMAT_D32_FLOAT;
         pso.SampleDesc.Count = 1;
         ComPtr<ID3D12PipelineState> pipeline;

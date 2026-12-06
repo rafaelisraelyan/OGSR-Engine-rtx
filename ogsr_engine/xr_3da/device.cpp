@@ -174,7 +174,11 @@ void CRenderDevice::OnCameraUpdated(bool from_actor)
     mFullTransform_old = mFullTransformSaved;
 
     ::Render->SetCacheXformOld(mView_old, mProject_old);
+    UpdateHudCameraMatrices();
+}
 
+void CRenderDevice::UpdateHudCameraMatrices()
+{
     mView_hud.build_camera_dir(Fvector{}, vCameraDirection, vCameraTop);
     mProject_hud.build_projection(deg2rad(psHUD_FOV <= 1.f ? psHUD_FOV * Device.fFOV : psHUD_FOV), fASPECT, HUD_VIEWPORT_NEAR,
                                   g_pGamePersistent->Environment().CurrentEnv->far_plane);
@@ -185,6 +189,28 @@ void CRenderDevice::OnCameraUpdated(bool from_actor)
                                    g_pGamePersistent->Environment().CurrentEnv->far_plane);
     mFullTransform_hud2.mul(mProject_hud2, mView_hud2);
 }
+
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+void CRenderDevice::RefreshNativeCameraAfterFrameMove()
+{
+    if (!bNativeDx12Viewport)
+        return;
+
+    Fmatrix current;
+    current.mul(mProject, mView);
+    if (std::memcmp(&current, &mFullTransform, sizeof(current)) == 0)
+        return;
+
+    // ApplyDevice может выполниться позже вызова из CActor::shedule_Update.
+    // Матрицы предыдущего кадра уже сохранены единственным OnCameraUpdated.
+    mFullTransform = current;
+    mInvView.invert(mView);
+    mInvFullTransform.invert_44(mFullTransform);
+    ::Render->OnCameraUpdated(false);
+    ::Render->SetCacheXform(mView, mProject);
+    UpdateHudCameraMatrices();
+}
+#endif
 
 struct _SoundProcessor : public pureFrame
 {
@@ -290,6 +316,9 @@ void CRenderDevice::on_idle()
         {
             const ogsr_telemetry::ScopedTimerMs camTimer(telemetryEnabled);
             OnCameraUpdated(false);
+#ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+            RefreshNativeCameraAfterFrameMove();
+#endif
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_CAMERA_CAPTURE
             B2CameraCapture_OnCameraFrameReady();
 #endif

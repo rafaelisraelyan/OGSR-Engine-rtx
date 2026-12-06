@@ -2,6 +2,7 @@
 
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 
+#include "GameDx12FrameComposition.h"
 #include "GameDx12ShadowDescriptors.h"
 #include "GameDx12ShadowContentCache.h"
 #include "GameDx12ShadowViews.h"
@@ -89,6 +90,13 @@ public:
         double slotFenceWaitMs = 0.0;
         GameDx12NativeFrame12* frame = nullptr;
 
+        DXGI_FORMAT ColorFormat() const noexcept
+        {
+            return color ? color->GetDesc().Format : gamecompose12::DisplayFormat;
+        }
+
+        HRESULT StagePostprocess(const gamecompose12::CameraPostprocess& ppe,
+            std::array<gamecompose12::PostprocessTexture, 3> textures, float gameDelta, uint64_t session) const noexcept;
         HRESULT StageShadowPages(game_shadow12::ShadowDescriptors& descriptors,
             game_shadow12::ShadowPageResources& pages, game_shadow12::ShadowAddressPlan& addresses,
             game_shadow12::ShadowDescriptors::Binding& binding) const;
@@ -179,8 +187,8 @@ public:
     GameDx12NativeFrame12& operator=(const GameDx12NativeFrame12&) = delete;
     ~GameDx12NativeFrame12();
 
-    HRESULT Initialize(HWND window, IDXGIFactory2& factory, const Owner& owner);
-    enum class ClearMode { Scene, ScreenOnly };
+    HRESULT Initialize(HWND window, IDXGIFactory2& factory, const Owner& owner, bool requestHdr = false);
+    enum class ClearMode { Scene, ScreenOnly, DiagnosticScene };
     HRESULT Begin(HWND window, const Owner& owner, Recording& recording,
         uint32_t timingViews = 0, ClearMode clearMode = ClearMode::Scene);
     // Owner only, after all scene/color work, before Present. Borrowed list
@@ -193,6 +201,10 @@ public:
     bool CompletionUnknown() const noexcept { return m_unknown; }
     bool IsInitialized() const noexcept { return m_swapchain != nullptr; }
     uint64_t PresentCount() const noexcept { return m_presentCount; }
+    DXGI_FORMAT SceneColorFormat() const noexcept
+    {
+        return m_hdr ? gamecompose12::HdrFormat : gamecompose12::DisplayFormat;
+    }
     const GpuTiming& LastGpuTiming() const noexcept { return m_lastGpuTiming; }
     const CpuTiming& LastCpuTiming() const noexcept { return m_cpuTiming; }
     const PresentationTiming& LastPresentation() const noexcept { return m_lastPresentation; }
@@ -208,6 +220,7 @@ private:
     PresentationTiming m_lastPresentation{};
     uint64_t m_presentAttempts = 0;
     HMONITOR m_monitor = nullptr;
+    void ComposeDisplay() noexcept;
     HRESULT CloseRecording() noexcept;
     game_shadow12::ShadowDescriptors* m_pendingShadowDescriptors = nullptr;
     std::array<game_shadow12::ShadowContentCache*, 2> m_pendingShadowContent{};
@@ -232,7 +245,9 @@ private:
 
     struct Slot
     {
-        Ptr<ID3D12Resource> color;
+        Ptr<ID3D12Resource> backbuffer;
+        Ptr<ID3D12Resource> sceneColor;
+        Ptr<ID3D12Resource> postprocessColor;
         Ptr<ID3D12Resource> opaqueColor;
         Ptr<ID3D12CommandAllocator> allocator;
         Ptr<ID3D12GraphicsCommandList> list;
@@ -266,6 +281,7 @@ private:
     std::array<Slot, kFrameCount> m_slots;
     Ptr<IDXGISwapChain3> m_swapchain;
     Ptr<ID3D12DescriptorHeap> m_rtv;
+    gamecompose12::DisplayPass m_displayPass;
     Ptr<ID3D12DescriptorHeap> m_dsv;
     Ptr<ID3D12Resource> m_depth;
     Ptr<ID3D12Resource> m_hudDepth;
@@ -292,6 +308,12 @@ private:
     uint32_t m_particleTiming = 0;
     bool m_separateShadowLists = false;
     bool m_parallelShadowLists = false;
+    bool m_hdr = false;
+    gamecompose12::PostprocessNoise m_postprocessNoise;
+    gamecompose12::PostprocessConstants m_postprocessConstants{};
+    uint64_t m_postprocessSession = 0;
+    bool m_postprocessPending = false;
+    bool m_displayPending = false;
     bool m_recording = false;
     bool m_solarProbeRecorded = false;
     bool m_submitted = false;

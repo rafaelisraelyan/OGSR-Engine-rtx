@@ -68,7 +68,8 @@ gameparticle12::LiveTextureBindings GameDx12StaticScene12::LiveParticleTextures(
 HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Recording& recording,
     IDXGIAdapter3* adapter, const gameparticle12::RenderInput& input, uint32_t capacity,
     uint64_t uploadBudget, gameparticle12::RenderFrame& frame, gameparticle12::RenderFrame* hudFrame,
-    std::span<const gamedistortion12::Draw> distortion, const gameaux12::Frame* hudMaterials)
+    std::span<const gamedistortion12::Draw> distortion, const gameaux12::Frame* hudMaterials,
+    std::span<const std::string> postprocessTextures)
 {
     using namespace gameparticle12;
     static_assert(Renderer::SlotCount == GameDx12NativeFrame12::kFrameCount);
@@ -119,13 +120,13 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
     } scratchGuard{stockNames, seen, bindings};
     stockNames.clear();
     seen.clear();
+    const auto add = [&](const std::string& name)
+    {
+        if (!name.empty() && !m_textureKeys.contains(name) && seen.insert(name).second)
+            stockNames.push_back(&name);
+    };
     if ((input.submitted && !input.submitted->stockPasses.empty()) || !distortion.empty() || hudMaterials)
     {
-        const auto add = [&](const std::string& name)
-        {
-            if (!name.empty() && !m_textureKeys.contains(name) && seen.insert(name).second)
-                stockNames.push_back(&name);
-        };
         // Не менять порядок заявок: поверхности идут в порядке обхода R4.
         if (input.submitted)
             for (const auto& surface : input.submitted->surfaces)
@@ -153,6 +154,9 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
         }
     }
 
+    for (const auto& texture : postprocessTextures)
+        add(texture);
+
     bindings.assign(worldCount + hudCount + stockNames.size(), TextureBinding{});
     if (input.geometry.packets.empty() && !hud && stockNames.empty())
         return m_particleRenderer.Prepare(device, recording.slot, Generation(), input, bindings, frame);
@@ -160,7 +164,7 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
     HRESULT hr = S_OK;
     if (!input.geometry.packets.empty() || hud)
     {
-        hr = m_particleRenderer.Initialize(device, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_D32_FLOAT, input.worldSoft.has_value());
+        hr = m_particleRenderer.Initialize(device, recording.ColorFormat(), DXGI_FORMAT_D32_FLOAT, input.worldSoft.has_value());
         if (FAILED(hr))
             return hr;
     }

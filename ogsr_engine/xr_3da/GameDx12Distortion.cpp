@@ -1,6 +1,7 @@
 #include "GameDx12Distortion.h"
 
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
+#include "GameDx12PassGraph.h"
 #include <d3dcompiler.h>
 
 namespace gamedistortion12
@@ -9,7 +10,7 @@ namespace
 {
 using Microsoft::WRL::ComPtr;
 
-constexpr DXGI_FORMAT colorFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+constexpr DXGI_FORMAT maskFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 constexpr float neutral = 127.0f / 255.0f;
 constexpr float clearMask[]{neutral, neutral, 0, neutral};
 
@@ -132,31 +133,62 @@ constexpr size_t Variant(D3D12_CULL_MODE cull, bool sourceColor, bool writesDept
     return static_cast<size_t>(cull - D3D12_CULL_MODE_NONE) * 4 + (sourceColor ? 2u : 0u) + (writesDepth ? 1u : 0u);
 }
 
-D3D12_RESOURCE_BARRIER Transition(ID3D12Resource& resource, D3D12_RESOURCE_STATES before,
-    D3D12_RESOURCE_STATES after)
+constexpr auto targetState = D3D12_RESOURCE_STATE_RENDER_TARGET;
+constexpr auto sampleState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+constexpr uint32_t copyScenePass = 0;
+constexpr uint32_t maskPass = 1;
+constexpr uint32_t distortionPass = 2;
+constexpr auto distortionGraph = []
 {
-    D3D12_RESOURCE_BARRIER result{};
-    result.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    result.Transition = {&resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, before, after};
-    return result;
+    using namespace gamegraph12;
+    const std::array resources{
+        Resource{1, targetState, targetState, true},  // SceneColor
+        Resource{1, sampleState, sampleState, false}, // Снимок перед distortion
+        Resource{1, sampleState, sampleState, false}, // Маска RGBA8
+        Resource{1, sampleState, sampleState, true},  // Сохранённая непрозрачная глубина
+        Resource{1, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_DEPTH_WRITE, true, StateOwner::External}
+    };
+    const std::array copyColor{
+        Access{0, 0, 1, D3D12_RESOURCE_STATE_COPY_SOURCE, Mode::Read},
+        Access{1, 0, 1, D3D12_RESOURCE_STATE_COPY_DEST, Mode::FullWrite}
+    };
+    const std::array mask{
+        Access{2, 0, 1, targetState, Mode::FullWrite},
+        Access{4, 0, 1, D3D12_RESOURCE_STATE_DEPTH_WRITE, Mode::ReadModifyWrite}
+    };
+    const std::array composite{
+        Access{0, 0, 1, targetState, Mode::FullWrite},
+        Access{1, 0, 1, sampleState, Mode::Read},
+        Access{2, 0, 1, sampleState, Mode::Read},
+        Access{3, 0, 1, sampleState, Mode::Read}
+    };
+    const std::array copyDependency{copyScenePass};
+    const std::array compositeDependencies{copyScenePass, maskPass};
+    const std::array passes{Pass{copyColor, {}}, Pass{mask, copyDependency}, Pass{composite, compositeDependencies}};
+    return Compile<5, 3, 1, 6>(resources, passes);
+}();
+static_assert(distortionGraph.error == gamegraph12::Error::None && distortionGraph.transitionCount == 6 &&
+    distortionGraph.order == std::array{copyScenePass, maskPass, distortionPass});
+
+constexpr auto depthCopyGraph = []
+{
+    using namespace gamegraph12;
+    constexpr auto initialDepth = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+    const std::array resources{
+        Resource{1, initialDepth, initialDepth, true},
+        Resource{1, sampleState, sampleState, false}
+    };
+    const std::array copyDepth{
+        Access{0, 0, 1, D3D12_RESOURCE_STATE_COPY_SOURCE, Mode::Read},
+        Access{1, 0, 1, D3D12_RESOURCE_STATE_COPY_DEST, Mode::FullWrite}
+    };
+    const std::array passes{Pass{copyDepth, {}}};
+    return Compile<2, 1, 1, 4>(resources, passes);
+}();
+static_assert(depthCopyGraph.error == gamegraph12::Error::None && depthCopyGraph.transitionCount == 4);
 }
 
-void CopyForSampling(ID3D12GraphicsCommandList& list, ID3D12Resource& source, ID3D12Resource& copy,
-    D3D12_RESOURCE_STATES sourceState)
-{
-    const D3D12_RESOURCE_BARRIER before[]{
-        Transition(source, sourceState, D3D12_RESOURCE_STATE_COPY_SOURCE),
-        Transition(copy, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST)};
-    list.ResourceBarrier(static_cast<UINT>(std::size(before)), before);
-    list.CopyResource(&copy, &source);
-    const D3D12_RESOURCE_BARRIER after[]{
-        Transition(source, D3D12_RESOURCE_STATE_COPY_SOURCE, sourceState),
-        Transition(copy, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)};
-    list.ResourceBarrier(static_cast<UINT>(std::size(after)), after);
-}
-}
-
-HRESULT Renderer::Initialize(ID3D12Device& device, D3D12_INPUT_LAYOUT_DESC meshLayout)
+HRESULT Renderer::Initialize(ID3D12Device& device, D3D12_INPUT_LAYOUT_DESC meshLayout, DXGI_FORMAT sceneFormat)
 {
     if (composite_) return S_OK;
 
@@ -207,7 +239,7 @@ HRESULT Renderer::Initialize(ID3D12Device& device, D3D12_INPUT_LAYOUT_DESC meshL
     desc.RasterizerState.DepthClipEnable = TRUE;
     desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
     desc.NumRenderTargets = 1;
-    desc.RTVFormats[0] = colorFormat;
+    desc.RTVFormats[0] = maskFormat;
     const auto code = [](const ComPtr<ID3DBlob>& blob)
     {
         return D3D12_SHADER_BYTECODE{blob->GetBufferPointer(), blob->GetBufferSize()};
@@ -240,6 +272,7 @@ HRESULT Renderer::Initialize(ID3D12Device& device, D3D12_INPUT_LAYOUT_DESC meshL
                     if (FAILED(hr)) return hr;
                 }
     }
+    desc.RTVFormats[0] = sceneFormat;
     desc.pRootSignature = compositeRoot_.Get();
     desc.VS = code(fullscreen);
     desc.PS = code(composite);
@@ -249,7 +282,10 @@ HRESULT Renderer::Initialize(ID3D12Device& device, D3D12_INPUT_LAYOUT_DESC meshL
     desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
     blend.BlendEnable = FALSE;
     desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
-    return device.CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(composite_.GetAddressOf()));
+    hr = device.CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(composite_.GetAddressOf()));
+    if (SUCCEEDED(hr))
+        sceneFormat_ = sceneFormat;
+    return hr;
 }
 
 HRESULT Renderer::Prepare(ID3D12Device& device, uint32_t index, ID3D12Resource& color, ID3D12Resource& depth,
@@ -261,7 +297,7 @@ HRESULT Renderer::Prepare(ID3D12Device& device, uint32_t index, ID3D12Resource& 
     const auto colorDesc = color.GetDesc();
     const auto depthDesc = depth.GetDesc();
     if (colorDesc.Width != depthDesc.Width || colorDesc.Height != depthDesc.Height ||
-        colorDesc.Format != colorFormat || depthDesc.Format != DXGI_FORMAT_R32_TYPELESS)
+        colorDesc.Format != sceneFormat_ || depthDesc.Format != DXGI_FORMAT_R32_TYPELESS)
         return E_INVALIDARG;
     if (slot.width != colorDesc.Width || slot.height != colorDesc.Height)
     {
@@ -279,8 +315,9 @@ HRESULT Renderer::Prepare(ID3D12Device& device, uint32_t index, ID3D12Resource& 
         if (FAILED(hr)) return hr;
         auto maskDesc = colorDesc;
         maskDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        maskDesc.Format = maskFormat;
         D3D12_CLEAR_VALUE clear{};
-        clear.Format = colorFormat;
+        clear.Format = maskFormat;
         std::copy(std::begin(clearMask), std::end(clearMask), clear.Color);
         hr = device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &maskDesc,
             D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, &clear, IID_PPV_ARGS(mask.GetAddressOf()));
@@ -296,12 +333,13 @@ HRESULT Renderer::Prepare(ID3D12Device& device, uint32_t index, ID3D12Resource& 
         auto destination = views->GetCPUDescriptorHandleForHeapStart();
         const auto stride = device.GetDescriptorHandleIncrementSize(desc.Type);
         D3D12_SHADER_RESOURCE_VIEW_DESC view{};
-        view.Format = colorFormat;
+        view.Format = sceneFormat_;
         view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
         view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         view.Texture2D.MipLevels = 1;
         device.CreateShaderResourceView(sceneCopy.Get(), &view, destination);
         destination.ptr += stride;
+        view.Format = maskFormat;
         device.CreateShaderResourceView(mask.Get(), &view, destination);
         destination.ptr += stride;
         view.Format = DXGI_FORMAT_R32_FLOAT;
@@ -349,7 +387,10 @@ HRESULT Renderer::Prepare(ID3D12Device& device, uint32_t index, ID3D12Resource& 
 
 void Renderer::SaveOpaqueDepth(ID3D12GraphicsCommandList& list, uint32_t index, ID3D12Resource& depth) noexcept
 {
-    CopyForSampling(list, depth, *slots_[index].depthCopy.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);
+    const std::array resources{&depth, slots_[index].depthCopy.Get()};
+    gamegraph12::RecordTransitions(list, depthCopyGraph, 0, resources);
+    list.CopyResource(resources[1], resources[0]);
+    gamegraph12::RecordTransitions(list, depthCopyGraph, gamegraph12::NoPass, resources);
 }
 
 size_t Renderer::Record(ID3D12GraphicsCommandList& list, uint32_t index, ID3D12Resource& color,
@@ -357,10 +398,14 @@ size_t Renderer::Record(ID3D12GraphicsCommandList& list, uint32_t index, ID3D12R
     const Frame& frame, std::span<const Binding> bindings) noexcept
 {
     auto& slot = slots_[index];
-    CopyForSampling(list, color, *slot.sceneCopy.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
-    const auto beginMask = Transition(*slot.mask.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-        D3D12_RESOURCE_STATE_RENDER_TARGET);
-    list.ResourceBarrier(1, &beginMask);
+    // D32 пишет NativeFrame, поэтому в графе mask описан его действующий
+    // DEPTH_WRITE. Барьеры здесь меняют только SceneColor и scratch-цели.
+    const std::array<ID3D12Resource*, 5> resources{&color, slot.sceneCopy.Get(), slot.mask.Get(),
+        slot.depthCopy.Get(), nullptr};
+    list.OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+    gamegraph12::RecordTransitions(list, distortionGraph, copyScenePass, resources);
+    list.CopyResource(slot.sceneCopy.Get(), &color);
+    gamegraph12::RecordTransitions(list, distortionGraph, maskPass, resources);
     const auto rtv = slot.rtv->GetCPUDescriptorHandleForHeapStart();
     list.ClearRenderTargetView(rtv, clearMask, 0, nullptr);
     list.OMSetRenderTargets(1, &rtv, FALSE, &depth);
@@ -396,9 +441,8 @@ size_t Renderer::Record(ID3D12GraphicsCommandList& list, uint32_t index, ID3D12R
         }
         ++recorded;
     }
-    const auto endMask = Transition(*slot.mask.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
-        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    list.ResourceBarrier(1, &endMask);
+    list.OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+    gamegraph12::RecordTransitions(list, distortionGraph, distortionPass, resources);
     heap = slot.views.Get();
     list.SetDescriptorHeaps(1, &heap);
     list.OMSetRenderTargets(1, &target, FALSE, nullptr);
@@ -429,6 +473,7 @@ void Renderer::Reset() noexcept
     writerRoot_.Reset();
     compositeRoot_.Reset();
     composite_.Reset();
+    sceneFormat_ = DXGI_FORMAT_UNKNOWN;
 }
 
 void Renderer::Quarantine() noexcept

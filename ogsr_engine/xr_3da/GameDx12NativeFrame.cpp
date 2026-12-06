@@ -8,6 +8,7 @@
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 
 #include "GameDx12PassGraph.h"
+#include <cmath>
 
 #include <algorithm>
 #include <cstdlib>
@@ -19,7 +20,7 @@
 
 namespace
 {
-constexpr DXGI_FORMAT colorFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+constexpr DXGI_FORMAT colorFormat = gamecompose12::DisplayFormat;
 constexpr DXGI_FORMAT depthFormat = DXGI_FORMAT_D32_FLOAT;
 constexpr DWORD fenceTimeoutMs = 10000;
 constexpr uint64_t removedFenceValue = UINT64_MAX;
@@ -36,9 +37,10 @@ constexpr uint32_t maxShadowTimingViews = UINT32_MAX / (2 + shadowPhaseQueries);
 // Каждая секция воды копирует текущий цвет в текстуру слота с одним подресурсом.
 // Глубина определена полной очисткой в Begin и доступна для чтения из воды.
 // План секции возвращает глубину в режим записи для следующих проходов.
+constexpr auto renderTargetState = D3D12_RESOURCE_STATE_RENDER_TARGET;
 constexpr auto opaqueColorState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 constexpr uint32_t opaqueColorResource = 0;
-constexpr uint32_t currentBackbufferResource = 1;
+constexpr uint32_t waterSceneResource = 1;
 constexpr uint32_t waterDepthResource = 2;
 constexpr auto waterDepthWriteState = D3D12_RESOURCE_STATE_DEPTH_WRITE;
 constexpr auto waterDepthReadState = D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
@@ -50,40 +52,80 @@ constexpr auto waterPlan = []
     // Вход текущей секции уже определён предыдущими командами активного color list.
     const std::array resources{
         Resource{1, opaqueColorState, opaqueColorState, false},
-        Resource{1, {}, {}, true, StateOwner::External},
+        Resource{1, renderTargetState, renderTargetState, true},
         Resource{1, waterDepthWriteState, waterDepthWriteState, true}
     };
     const std::array copy{
-        Access{currentBackbufferResource, 0, 1, D3D12_RESOURCE_STATE_COPY_SOURCE, Mode::Read},
+        Access{waterSceneResource, 0, 1, D3D12_RESOURCE_STATE_COPY_SOURCE, Mode::Read},
         Access{opaqueColorResource, 0, 1, D3D12_RESOURCE_STATE_COPY_DEST, Mode::FullWrite}
     };
     const std::array sample{
+        Access{waterSceneResource, 0, 1, renderTargetState, Mode::ReadModifyWrite},
         Access{opaqueColorResource, 0, 1, opaqueColorState, Mode::Read},
         Access{waterDepthResource, 0, 1, waterDepthReadState, Mode::Read}
     };
     const std::array copyDependency{copyOpaqueColor};
     const std::array passes{Pass{copy, {}}, Pass{sample, copyDependency}};
-    return Compile<3, 2, 1, 4>(resources, passes);
+    return Compile<3, 2, 1, 6>(resources, passes);
 }();
-static_assert(waterPlan.error == gamegraph12::Error::None && waterPlan.transitionCount == 4 &&
+static_assert(waterPlan.error == gamegraph12::Error::None && waterPlan.transitionCount == 6 &&
     waterPlan.order == std::array{copyOpaqueColor, sampleOpaqueColor} &&
-    waterPlan.transitions == std::array{
-        gamegraph12::Transition{copyOpaqueColor, opaqueColorResource, 0,
-            opaqueColorState, D3D12_RESOURCE_STATE_COPY_DEST},
-        gamegraph12::Transition{sampleOpaqueColor, opaqueColorResource, 0,
-            D3D12_RESOURCE_STATE_COPY_DEST, opaqueColorState},
-        gamegraph12::Transition{sampleOpaqueColor, waterDepthResource, 0,
-            waterDepthWriteState, waterDepthReadState},
-        gamegraph12::Transition{gamegraph12::NoPass, waterDepthResource, 0,
-            waterDepthReadState, waterDepthWriteState}} &&
-    waterPlan.lifetimes[currentBackbufferResource][0].firstUse == copyOpaqueColor &&
-    waterPlan.lifetimes[currentBackbufferResource][0].lastUse == copyOpaqueColor &&
-    !waterPlan.lifetimes[currentBackbufferResource][0].hasFinalTransition &&
-    !waterPlan.lifetimes[opaqueColorResource][0].hasFinalTransition &&
-    waterPlan.lifetimes[waterDepthResource][0].firstUse == sampleOpaqueColor &&
-    waterPlan.lifetimes[waterDepthResource][0].lastUse == sampleOpaqueColor &&
-    waterPlan.lifetimes[waterDepthResource][0].firstWrite == gamegraph12::NoPass &&
+    !waterPlan.lifetimes[waterSceneResource][0].hasFinalTransition &&
     waterPlan.lifetimes[waterDepthResource][0].hasFinalTransition);
+
+constexpr uint32_t compositionScene = 0;
+constexpr uint32_t compositionOutput = 1;
+constexpr uint32_t displayPass = 0;
+constexpr uint32_t screenOverlayPass = 1;
+constexpr auto compositionPlan = []
+{
+    using namespace gamegraph12;
+    const std::array resources{
+        Resource{1, renderTargetState, renderTargetState, true},
+        Resource{1, D3D12_RESOURCE_STATE_PRESENT, renderTargetState, false}
+    };
+    const std::array display{
+        Access{compositionScene, 0, 1, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, Mode::Read},
+        Access{compositionOutput, 0, 1, renderTargetState, Mode::FullWrite}
+    };
+    const std::array overlay{Access{compositionOutput, 0, 1, renderTargetState, Mode::ReadModifyWrite}};
+    const std::array displayDependency{displayPass};
+    const std::array passes{Pass{display, {}}, Pass{overlay, displayDependency}};
+    return Compile<2, 2, 1, 3>(resources, passes);
+}();
+static_assert(compositionPlan.error == gamegraph12::Error::None &&
+    compositionPlan.order == std::array{displayPass, screenOverlayPass} &&
+    compositionPlan.transitionCount == 3 &&
+    compositionPlan.lifetimes[compositionScene][0].hasFinalTransition);
+
+constexpr uint32_t postprocessResource = 2;
+constexpr uint32_t postprocessPass = 1;
+constexpr auto postprocessPlan = []
+{
+    using namespace gamegraph12;
+    constexpr auto read = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    const std::array resources{
+        Resource{1, renderTargetState, renderTargetState, true},
+        Resource{1, D3D12_RESOURCE_STATE_PRESENT, renderTargetState, false},
+        Resource{1, read, read, false}
+    };
+    const std::array display{
+        Access{compositionScene, 0, 1, read, Mode::Read},
+        Access{postprocessResource, 0, 1, renderTargetState, Mode::FullWrite}
+    };
+    const std::array postprocess{
+        Access{postprocessResource, 0, 1, read, Mode::Read},
+        Access{compositionOutput, 0, 1, renderTargetState, Mode::FullWrite}
+    };
+    const std::array overlay{Access{compositionOutput, 0, 1, renderTargetState, Mode::ReadModifyWrite}};
+    const std::array afterDisplay{displayPass};
+    const std::array afterPostprocess{postprocessPass};
+    const std::array passes{Pass{display, {}}, Pass{postprocess, afterDisplay}, Pass{overlay, afterPostprocess}};
+    return Compile<3, 3, 1, 5>(resources, passes);
+}();
+static_assert(postprocessPlan.error == gamegraph12::Error::None && postprocessPlan.transitionCount == 5 &&
+    postprocessPlan.order == std::array{displayPass, postprocessPass, 2u} &&
+    postprocessPlan.lifetimes[postprocessResource][0].firstWrite == displayPass);
 
 // ABI с StoreSolarProbe в пиксельном шейдере сцены.
 struct SolarProbeData
@@ -104,6 +146,36 @@ struct SolarProbeData
 static_assert(sizeof(SolarProbeData) == 128 && offsetof(SolarProbeData, samples) == 48 &&
     offsetof(SolarProbeData, texels) == 112);
 
+void ReadSceneClear(bool scene, bool hdr, float (&clear)[4]) noexcept
+{
+    clear[0] = scene ? 0.42f : 0.0f;
+    clear[1] = scene ? 0.50f : 0.0f;
+    clear[2] = scene ? 0.62f : 0.0f;
+    clear[3] = 1.0f;
+    const char* clearSpec = scene ? std::getenv("OGSR_DX12_CLEAR") : nullptr;
+    if (clearSpec)
+    {
+        float r = 0.0f;
+        float g = 0.0f;
+        float b = 0.0f;
+        if (std::sscanf(clearSpec, "%f,%f,%f", &r, &g, &b) == 3)
+        {
+            clear[0] = r;
+            clear[1] = g;
+            clear[2] = b;
+        }
+    }
+    if (hdr)
+    {
+        for (size_t channel = 0; channel < 3; ++channel)
+        {
+            const float encoded = (std::max)(clear[channel], 0.0f);
+            clear[channel] = encoded <= 0.04045f ? encoded / 12.92f :
+                std::pow((encoded + 0.055f) / 1.055f, 2.4f);
+        }
+    }
+}
+
 uint32_t ShadowPhaseQuery(uint32_t views, uint32_t index, uint32_t phase) noexcept
 {
     return 2 * views + shadowPhaseQueries * index + 2 * phase;
@@ -120,12 +192,6 @@ D3D12_RESOURCE_BARRIER ColorBarrier(ID3D12Resource* resource,
     return barrier;
 }
 
-D3D12_RESOURCE_BARRIER OpaqueColorBarrier(ID3D12Resource* resource, const gamegraph12::Transition& transition) noexcept
-{
-    auto barrier = ColorBarrier(resource, transition.before, transition.after);
-    barrier.Transition.Subresource = transition.subresource;
-    return barrier;
-}
 }
 
 GameDx12NativeFrame12::~GameDx12NativeFrame12()
@@ -150,7 +216,7 @@ void GameDx12NativeFrame12::UpdateRefreshRate(HWND window) noexcept
 }
 
 HRESULT GameDx12NativeFrame12::Initialize(HWND window, IDXGIFactory2& factory,
-                                         const Owner& owner)
+                                         const Owner& owner, bool requestHdr)
 {
     RECT rect{};
     if (m_swapchain || m_unknown || !window || !GetClientRect(window, &rect) ||
@@ -206,9 +272,21 @@ HRESULT GameDx12NativeFrame12::Initialize(HWND window, IDXGIFactory2& factory,
     UpdateRefreshRate(window);
     Msg("ph_dx12_native: display_diagnostics tearing_supported=%d refresh_hz=%u size=%ux%u",
         m_tearingSupported ? 1 : 0, m_refreshHz, desc.Width, desc.Height);
+    if (requestHdr)
+    {
+        hr = m_displayPass.Initialize(owner.device, kFrameCount);
+        if (SUCCEEDED(hr))
+            m_hdr = true;
+        else
+        {
+            m_displayPass.Reset();
+            Msg("ph_dx12_native: FP16 display path unavailable hr=0x%08X profile=LDR",
+                static_cast<unsigned>(hr));
+        }
+    }
     D3D12_DESCRIPTOR_HEAP_DESC descriptors{};
     descriptors.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
-    descriptors.NumDescriptors = kFrameCount;
+    descriptors.NumDescriptors = m_hdr ? 3 * kFrameCount : kFrameCount;
     hr = owner.device.CreateDescriptorHeap(&descriptors, IID_PPV_ARGS(m_rtv.GetAddressOf()));
     if (FAILED(hr))
         return hr;
@@ -274,13 +352,42 @@ HRESULT GameDx12NativeFrame12::CreateTargets(ID3D12Device& device,
     for (uint32_t index = 0; index < kFrameCount; ++index)
     {
         auto& slot = m_slots[index];
-        const HRESULT hr = m_swapchain->GetBuffer(index, IID_PPV_ARGS(slot.color.GetAddressOf()));
+        const HRESULT hr = m_swapchain->GetBuffer(index, IID_PPV_ARGS(slot.backbuffer.GetAddressOf()));
         if (FAILED(hr))
             return hr;
-        device.CreateRenderTargetView(slot.color.Get(), nullptr, Rtv(index));
+        device.CreateRenderTargetView(slot.backbuffer.Get(), nullptr, Rtv(index));
     }
     D3D12_HEAP_PROPERTIES heap{};
     heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    if (m_hdr)
+    {
+        D3D12_RESOURCE_DESC scene{};
+        scene.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        scene.Width = width;
+        scene.Height = height;
+        scene.DepthOrArraySize = 1;
+        scene.MipLevels = 1;
+        scene.Format = SceneColorFormat();
+        scene.SampleDesc.Count = 1;
+        scene.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        D3D12_CLEAR_VALUE clear{};
+        clear.Format = scene.Format;
+        ReadSceneClear(true, true, clear.Color);
+        for (uint32_t index = 0; index < kFrameCount; ++index)
+        {
+            auto& target = m_slots[index].sceneColor;
+            const HRESULT result = device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE,
+                &scene, renderTargetState, &clear, IID_PPV_ARGS(target.GetAddressOf()));
+            if (FAILED(result))
+                return result;
+            device.CreateRenderTargetView(target.Get(), nullptr, Rtv(kFrameCount + index));
+            m_displayPass.PublishSceneView(device, index, *target.Get());
+        }
+        const auto allocation = device.GetResourceAllocationInfo(0, 1, &scene);
+        Msg("ph_dx12_native: profile=HDR scene=R16G16B16A16_FLOAT display=R8G8B8A8_UNORM "
+            "exposure=1 display_operator=test_shoulder scene_bytes_per_slot=%llu size=%ux%u",
+            static_cast<unsigned long long>(allocation.SizeInBytes), width, height);
+    }
     D3D12_RESOURCE_DESC depth{};
     depth.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     depth.Width = width;
@@ -333,7 +440,7 @@ HRESULT GameDx12NativeFrame12::CreateTargets(ID3D12Device& device,
     if (gamewater12::WaterEnabled() || gamewater12::PuddlesEnabled())
     {
         auto colorCopy = depth;
-        colorCopy.Format = DXGI_FORMAT_R8G8B8A8_TYPELESS;
+        colorCopy.Format = m_hdr ? gamecompose12::HdrFormat : DXGI_FORMAT_R8G8B8A8_TYPELESS;
         colorCopy.Flags = D3D12_RESOURCE_FLAG_NONE;
         for (auto& slot : m_slots)
         {
@@ -423,13 +530,60 @@ HRESULT GameDx12NativeFrame12::Resize(const Owner& owner, uint32_t width, uint32
     m_hudContactDepth.Reset();
     for (auto& slot : m_slots)
     {
-        slot.color.Reset();
+        slot.backbuffer.Reset();
+        slot.postprocessColor.Reset();
+        slot.sceneColor.Reset();
         slot.opaqueColor.Reset();
     }
+    m_width = m_height = 0;
     hr = m_swapchain->ResizeBuffers(kFrameCount, width, height, colorFormat, m_swapchainFlags);
     if (FAILED(hr))
         return hr;
     return CreateTargets(owner.device, width, height);
+}
+
+HRESULT GameDx12NativeFrame12::Recording::StagePostprocess(const gamecompose12::CameraPostprocess& ppe,
+    std::array<gamecompose12::PostprocessTexture, 3> textures, float gameDelta, uint64_t session) const noexcept
+{
+    if (!frame || !device || !frame->m_recording || slot != frame->m_slot || list != frame->m_activeList)
+        return E_UNEXPECTED;
+    if (!frame->m_displayPending || !ppe.Active())
+        return S_FALSE;
+
+    auto& storage = frame->m_slots[slot].postprocessColor;
+    const auto target = frame->Rtv(2 * kFrameCount + slot);
+    if (!storage)
+    {
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+        const auto desc = color->GetDesc();
+        const HRESULT result = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr, IID_PPV_ARGS(storage.GetAddressOf()));
+        if (FAILED(result))
+            return result;
+        device->CreateRenderTargetView(storage.Get(), nullptr, target);
+        const auto allocation = device->GetResourceAllocationInfo(0, 1, &desc);
+        Msg("ph_dx12_native: ppe_slot=%u display_intermediate_bytes=%llu", slot,
+            static_cast<unsigned long long>(allocation.SizeInBytes));
+    }
+
+    // Одна штатная градиентная текстура достаточна для предельного значения
+    // interpolation. Пока вторая не пришла из VFS, удерживаем первую.
+    if (!textures[1].resource)
+        textures[1] = textures[2];
+    if (!textures[2].resource)
+        textures[2] = textures[1];
+    if (frame->m_postprocessSession != session)
+    {
+        frame->m_postprocessSession = session;
+        frame->m_postprocessNoise = {};
+    }
+
+    // Begin уже дождался last-use fence и записи всех SRV этого слота.
+    frame->m_displayPass.PublishPostprocessViews(*device, slot, *storage.Get(), textures);
+    frame->m_postprocessConstants = frame->m_postprocessNoise.Prepare(ppe, width, height, textures, gameDelta);
+    frame->m_postprocessPending = true;
+    return S_OK;
 }
 
 HRESULT GameDx12NativeFrame12::Recording::StageShadowPages(game_shadow12::ShadowDescriptors& descriptors,
@@ -653,38 +807,31 @@ HRESULT GameDx12NativeFrame12::Begin(HWND window, const Owner& owner, Recording&
     if (slot.timingQueries)
         slot.list->EndQuery(slot.timingQueries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0);
 
-    const auto barrier = ColorBarrier(slot.color.Get(), D3D12_RESOURCE_STATE_PRESENT,
-                                      D3D12_RESOURCE_STATE_RENDER_TARGET);
-    slot.list->ResourceBarrier(1, &barrier);
-    const auto rtv = Rtv(m_slot);
+    m_postprocessPending = false;
+    m_displayPending = m_hdr && clearMode == ClearMode::Scene;
+    if (!m_displayPending)
+    {
+        const auto barrier = ColorBarrier(slot.backbuffer.Get(), D3D12_RESOURCE_STATE_PRESENT, renderTargetState);
+        slot.list->ResourceBarrier(1, &barrier);
+    }
+    const auto rtv = Rtv(m_slot + (m_displayPending ? kFrameCount : 0));
+    auto* color = m_displayPending ? slot.sceneColor.Get() : slot.backbuffer.Get();
     const auto dsv = m_dsv->GetCPUDescriptorHandleForHeapStart();
     const D3D12_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(width),
                                  static_cast<float>(height), 0.0f, 1.0f};
     const D3D12_RECT area{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
     // F4.1: статическая сцена рисуется без скайбокса, поэтому цвет очистки
     // задаёт «небо» кадра. OGSR_DX12_CLEAR позволяет переопределить его.
-    const bool scene = clearMode == ClearMode::Scene;
-    float clear[4] = {scene ? 0.42f : 0.0f, scene ? 0.50f : 0.0f, scene ? 0.62f : 0.0f, 1.0f};
-    const char* clearSpec = scene ? std::getenv("OGSR_DX12_CLEAR") : nullptr;
-    if (clearSpec)
-    {
-        float r = 0.0f;
-        float g = 0.0f;
-        float b = 0.0f;
-        if (std::sscanf(clearSpec, "%f,%f,%f", &r, &g, &b) == 3)
-        {
-            clear[0] = r;
-            clear[1] = g;
-            clear[2] = b;
-        }
-    }
+    const bool scene = clearMode != ClearMode::ScreenOnly;
+    float clear[4];
+    ReadSceneClear(scene, m_displayPending, clear);
     slot.list->OMSetRenderTargets(1, &rtv, FALSE, &dsv);
     slot.list->RSSetViewports(1, &viewport);
     slot.list->RSSetScissorRects(1, &area);
     slot.list->ClearRenderTargetView(rtv, clear, 0, nullptr);
     slot.list->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
     recording = {slot.list.Get(), m_slot, width, height, rtv, dsv,
-                 {dsv.ptr + m_dsvStride}, slot.color.Get(), m_depth.Get(),
+                 {dsv.ptr + m_dsvStride}, color, m_depth.Get(),
                  slot.opaqueColor.Get(), &owner.device, slotFenceWaitMs, this};
     return S_OK;
 }
@@ -1045,7 +1192,7 @@ void GameDx12NativeFrame12::Recording::TraceWaterGraph(uint64_t frameId) const n
     Msg("ph_dx12_render_graph: frame=%llu slot=%u producer=%u consumer=%u backbuffer=%u opaque_color=%u depth=%u "
         "transitions=%zu color_first_use=%u color_last_use=%u depth_first_use=%u depth_last_use=%u depth_epilogue=%d",
         static_cast<unsigned long long>(frameId), slot, waterPlan.order[0], waterPlan.order[1],
-        currentBackbufferResource, opaqueColorResource, waterDepthResource, waterPlan.transitionCount,
+        waterSceneResource, opaqueColorResource, waterDepthResource, waterPlan.transitionCount,
         waterPlan.lifetimes[opaqueColorResource][0].firstUse, waterPlan.lifetimes[opaqueColorResource][0].lastUse,
         waterPlan.lifetimes[waterDepthResource][0].firstUse, waterPlan.lifetimes[waterDepthResource][0].lastUse,
         waterPlan.lifetimes[waterDepthResource][0].hasFinalTransition ? 1 : 0);
@@ -1056,30 +1203,18 @@ void GameDx12NativeFrame12::Recording::BeginWater() const noexcept
     if (frame && frame->m_slots[slot].timingQueries && ++frame->m_waterSections == 1)
         list->EndQuery(frame->m_slots[slot].timingQueries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 5);
     list->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
-    const D3D12_RESOURCE_BARRIER toCopy[] = {
-        ColorBarrier(color, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE),
-        OpaqueColorBarrier(opaqueColor, waterPlan.transitions[0])
-    };
-    list->ResourceBarrier(2, toCopy);
-    // Привязка внешнего входа Copy к текущему backbuffer этого вызова BeginWater.
+    const std::array resources{opaqueColor, color, depth};
+    gamegraph12::RecordTransitions(*list, waterPlan, copyOpaqueColor, resources);
     list->CopyResource(opaqueColor, color);
-    // Для D32 сохраняется барьер всех подресурсов.
-    const auto& depthTransition = waterPlan.transitions[2];
-    const D3D12_RESOURCE_BARRIER toWater[] = {
-        ColorBarrier(color, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
-        OpaqueColorBarrier(opaqueColor, waterPlan.transitions[1]),
-        ColorBarrier(depth, depthTransition.before, depthTransition.after)
-    };
-    list->ResourceBarrier(3, toWater);
+    gamegraph12::RecordTransitions(*list, waterPlan, sampleOpaqueColor, resources);
     list->OMSetRenderTargets(1, &rtv, FALSE, &readOnlyDsv);
 }
 
 void GameDx12NativeFrame12::Recording::EndWater() const noexcept
 {
     list->OMSetRenderTargets(0, nullptr, FALSE, nullptr);
-    const auto& finalDepthTransition = waterPlan.transitions[3];
-    const auto barrier = ColorBarrier(depth, finalDepthTransition.before, finalDepthTransition.after);
-    list->ResourceBarrier(1, &barrier);
+    const std::array resources{opaqueColor, color, depth};
+    gamegraph12::RecordTransitions(*list, waterPlan, gamegraph12::NoPass, resources);
     list->OMSetRenderTargets(1, &rtv, FALSE, &dsv);
     if (frame && frame->m_waterSections == 1)
         list->EndQuery(frame->m_slots[slot].timingQueries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 6);
@@ -1250,6 +1385,7 @@ HRESULT GameDx12NativeFrame12::CloseRecording() noexcept
     m_activeList = nullptr;
     m_shadowCount = 0;
     m_recordingFence = nullptr;
+    m_displayPending = false;
     m_recording = false;
     return hr;
 }
@@ -1264,7 +1400,7 @@ bool GameDx12NativeFrame12::RecordCapture(ID3D12Device& device, Slot& slot, ID3D
                 captureMaxWidth, captureMaxHeight);
             return false;
         }
-        const auto source = slot.color->GetDesc();
+        const auto source = slot.backbuffer->GetDesc();
         uint64_t bytes = 0;
         device.GetCopyableFootprints(&source, 0, 1, 0, &m_captureLayout, nullptr, nullptr, &bytes);
         constexpr uint64_t alignment = D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
@@ -1295,9 +1431,9 @@ bool GameDx12NativeFrame12::RecordCapture(ID3D12Device& device, Slot& slot, ID3D
     capture.PlacedFootprint = m_captureLayout;
     capture.PlacedFootprint.Offset = m_captureStride * m_captureCount;
     D3D12_TEXTURE_COPY_LOCATION source{};
-    source.pResource = slot.color.Get();
+    source.pResource = slot.backbuffer.Get();
     source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-    const auto toCopy = ColorBarrier(slot.color.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
+    const auto toCopy = ColorBarrier(slot.backbuffer.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
                                       D3D12_RESOURCE_STATE_COPY_SOURCE);
     list.ResourceBarrier(1, &toCopy);
     list.CopyTextureRegion(&capture, 0, 0, 0, &source, nullptr);
@@ -1336,6 +1472,34 @@ HRESULT GameDx12NativeFrame12::FinishCapture(const Owner& owner, uint64_t fence)
     return S_OK;
 }
 
+void GameDx12NativeFrame12::ComposeDisplay() noexcept
+{
+    if (!m_displayPending)
+        return;
+
+    auto& slot = m_slots[m_slot];
+    auto& list = *m_activeList;
+    list.OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+    if (m_postprocessPending)
+    {
+        const std::array resources{slot.sceneColor.Get(), slot.backbuffer.Get(), slot.postprocessColor.Get()};
+        gamegraph12::RecordTransitions(list, postprocessPlan, displayPass, resources);
+        m_displayPass.Record(list, m_slot, Rtv(2 * kFrameCount + m_slot), m_width, m_height, true);
+        list.OMSetRenderTargets(0, nullptr, FALSE, nullptr);
+        gamegraph12::RecordTransitions(list, postprocessPlan, postprocessPass, resources);
+        m_displayPass.RecordPostprocess(list, m_slot, Rtv(m_slot), m_width, m_height, m_postprocessConstants);
+        gamegraph12::RecordTransitions(list, postprocessPlan, gamegraph12::NoPass, resources);
+    }
+    else
+    {
+        const std::array resources{slot.sceneColor.Get(), slot.backbuffer.Get()};
+        gamegraph12::RecordTransitions(list, compositionPlan, displayPass, resources);
+        m_displayPass.Record(list, m_slot, Rtv(m_slot), m_width, m_height);
+        gamegraph12::RecordTransitions(list, compositionPlan, gamegraph12::NoPass, resources);
+    }
+    m_displayPending = false;
+}
+
 HRESULT GameDx12NativeFrame12::BeginScreenOverlay(ID3D12GraphicsCommandList*& list) noexcept
 {
     list = nullptr;
@@ -1352,8 +1516,8 @@ HRESULT GameDx12NativeFrame12::BeginScreenOverlay(ID3D12GraphicsCommandList*& li
     }
     else if (m_activeList != slot.list.Get())
         return E_UNEXPECTED;
-    // The caller must have restored the swapchain color to RENDER_TARGET
-    // (e.g. EndWater). Screen overlays never bind the scene DSV.
+    // Screen UI получает готовый SDR-цвет и работает без scene DSV.
+    ComposeDisplay();
     const auto rtv = Rtv(m_slot);
     const D3D12_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(m_width),
         static_cast<float>(m_height), 0.0f, 1.0f};
@@ -1380,6 +1544,7 @@ HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame, 
         Cancel();
         return E_UNEXPECTED;
     }
+    ComposeDisplay();
     const bool sceneDrawn = sceneFrame != 0;
     if (slot.timingQueries && sceneDrawn)
     {
@@ -1427,7 +1592,7 @@ HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame, 
         // The batch must contain consecutive scene presents.
         m_captureCount = 0;
     }
-    const auto barrier = ColorBarrier(slot.color.Get(), captured ? D3D12_RESOURCE_STATE_COPY_SOURCE
+    const auto barrier = ColorBarrier(slot.backbuffer.Get(), captured ? D3D12_RESOURCE_STATE_COPY_SOURCE
                                                                   : D3D12_RESOURCE_STATE_RENDER_TARGET,
                                       D3D12_RESOURCE_STATE_PRESENT);
     m_activeList->ResourceBarrier(1, &barrier);
@@ -1646,6 +1811,8 @@ void GameDx12NativeFrame12::Release() noexcept
     m_hudDepth.Reset();
     m_hudContactDepth.Reset();
     m_dsv.Reset();
+    m_displayPass.Reset();
+    m_hdr = false;
     m_rtv.Reset();
     m_swapchain.Reset();
     m_captureReadback.Reset();
@@ -1667,7 +1834,9 @@ void GameDx12NativeFrame12::Quarantine() noexcept
     m_shadowCount = 0;
     for (auto& slot : m_slots)
     {
-        slot.color.Detach();
+        slot.backbuffer.Detach();
+        slot.postprocessColor.Detach();
+        slot.sceneColor.Detach();
         slot.opaqueColor.Detach();
         slot.allocator.Detach();
         slot.list.Detach();
@@ -1689,6 +1858,7 @@ void GameDx12NativeFrame12::Quarantine() noexcept
     m_hudDepth.Detach();
     m_hudContactDepth.Detach();
     m_dsv.Detach();
+    m_displayPass.Quarantine();
     m_rtv.Detach();
     m_swapchain.Detach();
     m_captureReadback.Detach();
