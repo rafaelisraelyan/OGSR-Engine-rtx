@@ -599,5 +599,87 @@
       "technicalGate": "Standalone selflight_det & contact suites PASS; HUD-LIGHT & Detector cold equip open.",
       "ownerStatus": "PARTIAL"
     }
-  ]
+  ],
+  "visualParityPerformance": {
+    "baseline": "9acf326dfcf57e15e5ab5594db8862ae56d803e3",
+    "tree": "47304df9a97e941fe61d704ae8229c330e4268b0",
+    "published": "60aab771e336d0b6cea91f62ca3d61ead3bf276b",
+    "documentationCheckpoint": "66a1b1d075fcaeb80b3679b1da01108f558fbe85",
+    "ownerCheckpoint": {
+      "date": "2026-12-06",
+      "log": "xray_gr_06-12-26_00-42-20.log",
+      "logSHA256": "2fd985bd799dcc28975282063caf0d365eee5943e672a9c5dd3feb35603f2cda",
+      "verdicts": {
+        "glass": "PARTIAL",
+        "campfiresAndBurners": "PARTIAL",
+        "campfire": "PASS",
+        "anomalies": "NOT RUN",
+        "artefactsAndLamps": "NOT RUN",
+        "handsAndWeaponLighting": "FAIL",
+        "weaponShadows": "PARTIAL",
+        "detectorColdEquip": "PASS",
+        "detectorRepeatEquip": "PASS",
+        "waterRefraction": "PARTIAL",
+        "waterStepsAndImpacts": "PASS",
+        "waterWaves": "PASS",
+        "flashlight": "PASS",
+        "fpsAndSmoothness": "PARTIAL"
+      }
+    },
+    "newCandidateOwnerAcceptance": "NOT RUN",
+    "technical": [
+      {
+        "id": "FX-2",
+        "state": "SCOPED OWNER RUNTIME PASS",
+        "observed": "504/504 eligible records complete, 466083/466083 quads, zero unresolved or truncated"
+      },
+      {
+        "id": "HUD-LIGHT-02",
+        "state": "PARTIAL",
+        "production": "Selected R4 pass, skinned authored TBN, bump+bumpX and environment inputs in Native; full HDR or owner parity remains open"
+      },
+      {
+        "id": "WATER-REFRACT-02",
+        "state": "SCOPED TECHNICAL PASS / OWNER OPEN",
+        "production": "Stock DuDv bounded warp and discontinuity filtering",
+        "oracle": "RTX GBV 2x2: 448–613 Water-only class crossings reduced to zero, World-only remains 345, strict SSR ViewMode 49 pass"
+      },
+      {
+        "id": "FX-BILLBOARD-01",
+        "state": "MATCHED CPU / OWNER OPEN",
+        "oracle": "Actual stock flags and atlas. Identical R4/Native FVF and vanish at vertical, glow remains"
+      },
+      {
+        "id": "MAT-GLASS / SHADOW-TEMP-01",
+        "state": "PARTIAL",
+        "production": "Known stock routes preserved; final visual glass and temporal HUD-shadow parity need paired owner run"
+      },
+      {
+        "id": "FX-DISTORT / MAT-SELF",
+        "state": "ASSET CONTRACT VERIFIED / OWNER NOT RUN",
+        "production": "Reviewed actual anomaly, artefact and lamp routes; owner coverage remains NOT RUN"
+      },
+      {
+        "id": "PERF-PACING-02",
+        "state": "OPEN / CAPTURE READY",
+        "production": "Present QPC and focus CSV with Native and R4 source, cross-run target-swapchain workflow"
+      },
+      {
+        "id": "PERF-TTAPI-02",
+        "state": "PARTIAL",
+        "production": "Additional Tracy callback attribution and ready detail-window prune elimination",
+        "oracle": "GR Serial/Parallel/Verify at zero, two and three background workers"
+      },
+      {
+        "id": "FIRST-USE",
+        "state": "IMPLEMENTED / COLD-WARM RUNTIME OPEN",
+        "production": "Stock Oasis artifact on Jupiter prepared through ModelPool and Native Registry, per-stage timings available"
+      },
+      {
+        "id": "PERF-03",
+        "state": "SCOPED CPU PASS / GPU MODES AND GAME OPEN",
+        "oracle": "SC1+SC2 content cache, SB1 batch plan, SCU1 cull, CL1 cluster fixtures"
+      }
+    ]
+  }
 }

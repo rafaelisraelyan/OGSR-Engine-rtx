@@ -61,7 +61,7 @@ $files = [ordered]@{
     'GameDx12DetailShadowDraws.h' = Read-Source 'GameDx12DetailShadowDraws.h'
     'GameDx12DetailGeometryPolicy.h' = Read-Source 'GameDx12DetailGeometryPolicy.h'
     'GameDx12PresentationPolicy.h' = Read-Source 'GameDx12PresentationPolicy.h'
-    'EngineFrameTelemetry.cpp' = $telemetry.Replace('#include "stdafx.h"', 'void Msg(const char*, ...);')
+    'EngineFrameTelemetry.cpp' = $telemetry.Replace('#include "stdafx.h"', '#include <Windows.h>'+$lf+'void Msg(const char*, ...);')
     'EngineFrameTelemetry.h' = Read-Source 'EngineFrameTelemetry.h'
 }
 
