@@ -7,6 +7,7 @@
 #include "GameDx12J2APreparation.h"
 #include "GameDx12ObjectLighting.h"
 #include "GameDx12RigidModel.h"
+#include "Render.h"
 #include "dx12scopeguard.h"
 #include "fmesh.h"
 #include "igame_level.h"
@@ -64,6 +65,45 @@ namespace
 constexpr size_t kMaxAssets = 2048;
 constexpr uint32_t kMaxReadsPerFrame = 96;
 constexpr uint64_t kMaxBatchBytes = 48ull * 1024 * 1024;
+
+uint64_t ResolveModelMaterials(SkeletalModelSource& source)
+{
+    uint64_t sourceBytes = 0;
+    for (auto& part : source.parts)
+    {
+        auto& mesh = part.mesh;
+        if (mesh.surface == SurfaceMode::Auto && !mesh.texture.empty() && mesh.texture.size() <= 180)
+        {
+            const auto shader = CanonicalShaderName(mesh.shader);
+            const bool stockDeferred = shader == "models_artefact" || shader == "models_artefact2" ||
+                shader == "models_model_fur";
+            bool cutout = false;
+            if (TransparencyEnabled() && GameDx12UsesR4ForwardGlassBase(mesh.shader.c_str()))
+            {
+                mesh.surface = SurfaceMode::Translucent;
+                mesh.transparency = ClassifySelectedTransparency(true, "model_env_lq");
+                part.materialRejection.clear();
+            }
+            else if ((shader == "models_weapons" && GameDx12UsesR4DeferredWeaponBase(mesh.shader.c_str())) ||
+                (stockDeferred && GameDx12ReadR4DeferredSkeletalModelSource(mesh.shader.c_str(), cutout)))
+            {
+                // Выбор Opaque/Cutout задаёт R4 blender из текущего VFS.
+                mesh.surface = cutout ? SurfaceMode::Cutout : SurfaceMode::Opaque;
+                mesh.cutout = cutout;
+                mesh.linearWrapShadowAlpha = cutout && shader == "models_model_fur";
+                part.materialRejection.clear();
+            }
+            else if (stockDeferred)
+            {
+                mesh.surface = SurfaceMode::Unsupported;
+                part.materialRejection = "ogf_unsupported_r4_model_pass: " + mesh.shader;
+            }
+        }
+        if (part.materialRejection.empty())
+            sourceBytes += mesh.vertices.size() * sizeof(Vertex) + mesh.indices.size() * sizeof(uint16_t);
+    }
+    return sourceBytes;
+}
 
 bool Enabled(const char* name)
 {
@@ -320,26 +360,46 @@ void GameVisuals::PrewarmStockDetector(GameDx12StaticScene12& scene, const GameD
 
     // Сохраняем те же маршруты и границы, что используются штатной записью HUD.
     // Модели с другим контрактом остаются на обычном пути загрузки.
-    std::vector<const Mesh*> meshes;
-    meshes.reserve(source.parts.size());
     for (const auto& part : source.parts)
     {
         const auto surface = part.mesh.surface;
         if (!part.materialRejection.empty() ||
             (surface != SurfaceMode::Opaque && surface != SurfaceMode::Cutout && surface != SurfaceMode::HudSelflightOnly))
             return;
-        meshes.push_back(&part.mesh);
     }
-    if (meshes.empty())
+    if (source.parts.empty())
         return;
 
+    const auto registrationStart = Clock::now();
+    if (!RegisterPrewarmModel(scene, owner, name, source, reason))
+    {
+        Msg("ph_dx12_hud_native_prewarm: model='%s' status=deferred phase=registry reason='%s'", name, reason.c_str());
+        return;
+    }
+    Msg("ph_dx12_hud_native_prewarm: model='%s' status=ready parts=%zu ogf_ms=%.3f register_ms=%.3f",
+        name, source.parts.size(), Ms(registrationStart - start).count(), Ms(Clock::now() - registrationStart).count());
+}
+
+bool GameVisuals::RegisterPrewarmModel(GameDx12StaticScene12& scene, const GameDx12StaticSceneOwner12& owner,
+                                      const char* name, SkeletalModelSource& source, std::string& reason)
+{
     if (m_frame.session != scene.LevelSession() || m_frame.epoch != scene.LevelEpoch())
         Reset();
     m_frame.session = scene.LevelSession();
     m_frame.epoch = scene.LevelEpoch();
     auto& ready = m_models[true];
-    if (ready.contains(name) || m_modelIdentity >= kMaxAssets)
-        return;
+    if (ready.contains(name))
+        return true;
+    if (m_modelIdentity >= kMaxAssets)
+    {
+        reason = "ogf_asset_budget";
+        return false;
+    }
+
+    std::vector<const Mesh*> meshes;
+    meshes.reserve(source.parts.size());
+    for (const auto& part : source.parts)
+        meshes.push_back(&part.mesh);
     ready.reserve(ready.size() + 1);
     ModelMap staged;
     auto& model = staged.try_emplace(name).first->second;
@@ -349,18 +409,74 @@ void GameVisuals::PrewarmStockDetector(GameDx12StaticScene12& scene, const GameD
     model.parts.resize(meshes.size());
     PrepareMeshBounds(scene.AuxMeshCount() + meshes.size());
     std::vector<uint32_t> handles;
-    const auto registrationStart = Clock::now();
     if (!scene.RegisterMeshes(owner, meshes, handles, reason, true))
-    {
-        Msg("ph_dx12_hud_native_prewarm: model='%s' status=deferred phase=registry reason='%s'", name, reason.c_str());
-        return;
-    }
+        return false;
     std::span<const uint32_t> registered(handles);
     PublishModelParts(scene, model, source, registered);
     ready.merge(staged);
     ++m_modelIdentity;
-    Msg("ph_dx12_hud_native_prewarm: model='%s' status=ready parts=%zu ogf_ms=%.3f register_ms=%.3f",
-        name, meshes.size(), Ms(registrationStart - start).count(), Ms(Clock::now() - registrationStart).count());
+    return true;
+}
+
+void GameVisuals::PrewarmStockJupiterArtifact(GameDx12StaticScene12& scene, const GameDx12StaticSceneOwner12& owner)
+{
+    // Один маршрут с подтверждённым stall на Jupiter. Сторонние visual и
+    // варианты материалов обрабатываются штатно при первом использовании.
+    if (!Device.OnMainThread() || !scene.IsLoaded() || scene.GpuCompletionUnknown() ||
+        !SkinnedEnabled() || !pSettings || !::Render || !pSettings->line_exist("af_oasis_heart", "visual"))
+        return;
+
+    constexpr char name[] = "dynamics\\artefacts\\af_cristall_plant";
+    constexpr char file[] = "dynamics\\artefacts\\af_cristall_plant.ogf";
+    const auto configured = pSettings->r_string("af_oasis_heart", "visual");
+    if (!configured || (_stricmp(configured, name) != 0 && _stricmp(configured, file) != 0))
+        return;
+
+    using Clock = std::chrono::steady_clock;
+    using Ms = std::chrono::duration<double, std::milli>;
+    const auto start = Clock::now();
+    SkeletalModelSource source;
+    std::string reason;
+    if (!ReadSkeletalModel(name, true, source, reason))
+    {
+        Msg("ph_dx12_artifact_prewarm: model='%s' status=deferred phase=ogf reason='%s'", name, reason.c_str());
+        return;
+    }
+    constexpr std::array<std::string_view, 4> shaders{
+        "models_xdistortcolor", "models_model", "models_artefact", "models_pautina"};
+    if (source.parts.size() != shaders.size() || !std::equal(source.parts.begin(), source.parts.end(),
+        shaders.begin(), [](const SkeletalPartSource& part, std::string_view shader) {
+            return CanonicalShaderName(part.mesh.shader) == shader;
+        }))
+        return;
+
+    // ModelPool загружает реальные R4 shaders через тот же selected-material
+    // путь, который будет вызван при появлении объекта. Экземпляр возвращается
+    // в штатный пул; ни живая игровая модель, ни GPU handle не уходят в TTAPI.
+    const auto legacyStart = Clock::now();
+    IRenderVisual* visual = ::Render->model_Create(name);
+    if (!visual)
+        return;
+    ::Render->model_Delete(visual);
+    const auto resolveStart = Clock::now();
+
+    const auto geometryBytes = ResolveModelMaterials(source);
+    if (geometryBytes == 0 || geometryBytes > kMaxBatchBytes ||
+        std::ranges::any_of(source.parts, [](const SkeletalPartSource& part) { return !part.materialRejection.empty(); }))
+        return;
+
+    const auto registrationStart = Clock::now();
+    if (!RegisterPrewarmModel(scene, owner, name, source, reason))
+    {
+        Msg("ph_dx12_artifact_prewarm: model='%s' status=deferred phase=registry reason='%s' legacy_ms=%.3f",
+            name, reason.c_str(), Ms(resolveStart - legacyStart).count());
+        return;
+    }
+    Msg("ph_dx12_artifact_prewarm: model='%s' status=ready parts=%zu geometry_bytes=%llu "
+        "ogf_ms=%.3f legacy_ms=%.3f resolve_ms=%.3f register_ms=%.3f",
+        name, source.parts.size(), static_cast<unsigned long long>(geometryBytes), Ms(legacyStart - start).count(),
+        Ms(resolveStart - legacyStart).count(), Ms(registrationStart - resolveStart).count(),
+        Ms(Clock::now() - registrationStart).count());
 }
 
 bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12StaticScene12& scene,
@@ -646,40 +762,7 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
             const bool loaded = ReadSkeletalModel(visualKey.data(), skinned, source, rejected);
             loadIoMs += ioTimer.ElapsedMs();
 
-            uint64_t sourceBytes = 0;
-            for (auto& part : source.parts)
-            {
-                auto& mesh = part.mesh;
-                if (mesh.surface == SurfaceMode::Auto && !mesh.texture.empty() && mesh.texture.size() <= 180)
-                {
-                    const auto shader = CanonicalShaderName(mesh.shader);
-                    const bool stockDeferred = shader == "models_artefact" || shader == "models_artefact2" ||
-                        shader == "models_model_fur";
-                    bool cutout = false;
-                    if (TransparencyEnabled() && GameDx12UsesR4ForwardGlassBase(mesh.shader.c_str()))
-                    {
-                        mesh.surface = SurfaceMode::Translucent;
-                        mesh.transparency = ClassifySelectedTransparency(true, "model_env_lq");
-                        part.materialRejection.clear();
-                    }
-                    else if ((shader == "models_weapons" && GameDx12UsesR4DeferredWeaponBase(mesh.shader.c_str())) ||
-                        (stockDeferred && GameDx12ReadR4DeferredSkeletalModelSource(mesh.shader.c_str(), cutout)))
-                    {
-                        // Выбор Opaque/Cutout задаёт R4 blender из текущего VFS.
-                        mesh.surface = cutout ? SurfaceMode::Cutout : SurfaceMode::Opaque;
-                        mesh.cutout = cutout;
-                        mesh.linearWrapShadowAlpha = cutout && shader == "models_model_fur";
-                        part.materialRejection.clear();
-                    }
-                    else if (stockDeferred)
-                    {
-                        mesh.surface = SurfaceMode::Unsupported;
-                        part.materialRejection = "ogf_unsupported_r4_model_pass: " + mesh.shader;
-                    }
-                }
-                if (part.materialRejection.empty())
-                    sourceBytes += mesh.vertices.size() * sizeof(Vertex) + mesh.indices.size() * sizeof(uint16_t);
-            }
+            const uint64_t sourceBytes = ResolveModelMaterials(source);
             if (sourceBytes > kMaxBatchBytes)
                 rejected = "ogf_geometry_budget";
             else if (sourceBytes > kMaxBatchBytes - batchBytes)

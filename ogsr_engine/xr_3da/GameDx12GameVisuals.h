@@ -33,6 +33,7 @@ public:
                  float hudHorizontalScale, std::span<const gamehud12::OwnerDraw> hud,
                  std::span<const WorldDraw> world);
     void PrewarmStockDetector(GameDx12StaticScene12& scene, const GameDx12StaticSceneOwner12& owner);
+    void PrewarmStockJupiterArtifact(GameDx12StaticScene12& scene, const GameDx12StaticSceneOwner12& owner);
     void Reset();
     void InvalidateFrame(uint64_t epoch);
     const Frame& Snapshot() const { return m_frame; }
@@ -50,6 +51,8 @@ private:
         uint32_t boneCount = 0;
     };
     void PrepareMeshBounds(size_t capacity);
+    bool RegisterPrewarmModel(GameDx12StaticScene12& scene, const GameDx12StaticSceneOwner12& owner,
+                              const char* name, SkeletalModelSource& source, std::string& reason);
     void PublishModelParts(GameDx12StaticScene12& scene, Model& model, SkeletalModelSource& source,
                            std::span<const uint32_t>& handles);
     struct Counts

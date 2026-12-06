@@ -3836,6 +3836,19 @@ void LoadFullStaticScene(BridgeStateData& state)
     }
     if (state.staticScene.GpuCompletionUnknown())
         return;
+    if (_stricmp(state.levelName, "jupiter") == 0)
+    {
+        try
+        {
+            state.gameVisuals.PrewarmStockJupiterArtifact(state.staticScene, owner);
+        }
+        catch (const std::exception& error)
+        {
+            Msg("ph_dx12_artifact_prewarm: status=deferred reason='%s'", error.what());
+        }
+        if (state.staticScene.GpuCompletionUnknown())
+            return;
+    }
 
     state.staticSceneBound = true;
     state.staticSceneSession = state.levelSession;
