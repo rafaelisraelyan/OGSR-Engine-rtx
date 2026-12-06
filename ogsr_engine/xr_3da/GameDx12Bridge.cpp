@@ -3790,7 +3790,7 @@ void LoadFullStaticScene(BridgeStateData& state)
     GameDx12StaticScene12_ResolveMaterials(snapshot.levelBytes, pools,
                                            textureNames, materials);
     if (gamewater12::WaterEnabled() || gamewater12::PuddlesEnabled())
-        for (const auto* name : {gamewater12::WaterNormal, gamewater12::WaterRainRipple})
+        for (const auto* name : {gamewater12::WaterNormal, gamewater12::WaterRainRipple, gamewater12::WaterDistortion})
             if (std::find(textureNames.begin(), textureNames.end(), name) == textureNames.end())
                 textureNames.emplace_back(name);
     std::vector<GameDx12SceneTexture12> textures;

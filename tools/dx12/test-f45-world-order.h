@@ -12,7 +12,8 @@ constexpr float WaterZ = 0.35f, ClearZ = 0.97f;
 constexpr std::array<float, 16> Identity{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
 
 enum View : uint32_t { GlassBase, WaterBase, ParticleBase, Sun, NullWater, ActiveWater = 7,
-                       Hemi = 11, Terrain, ParticleDepth = 20, StaleWater = 21, GlassEnv = 26, Local = 31 };
+                       Hemi = 11, Terrain, ParticleDepth = 20, StaleWater = 21, GlassEnv = 26,
+                       NullWaterCube = 27, WaterSurface = 28, Local = 31 };
 enum class Mutation { None, EarlyCopy, BaseTexture, StrictTie, NoCube, WrongReflection, HighAlpha, NoFog,
                       WrongBlend, NoGlass, SurfaceOnly };
 
@@ -167,6 +168,8 @@ FrameSample Record(ID3D12Device& device, ID3D12RootSignature& root, ID3D12Pipeli
     write(NullWater + 1, nullptr, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB);
     write(NullWater + 2, nullptr, DXGI_FORMAT_R32_FLOAT);
     write(ParticleDepth, depth.Get(), DXGI_FORMAT_R32_FLOAT);
+    for (UINT i = 0; i < gamewater12::SurfaceTextureCount; ++i)
+        write(WaterSurface + i, nullptr, DXGI_FORMAT_R8G8B8A8_UNORM);
 
     ComPtr<ID3D12CommandQueue> queue;
     ComPtr<ID3D12CommandAllocator> allocator;
@@ -274,6 +277,7 @@ FrameSample Record(ID3D12Device& device, ID3D12RootSignature& root, ID3D12Pipeli
     const auto cubeCpu = heap->GetCPUDescriptorHandleForHeapStart();
     device.CreateShaderResourceView(mutation == Mutation::NoCube ? nullptr : cube.Get(), &cubeView,
         {cubeCpu.ptr + SIZE_T(GlassEnv) * stride});
+    device.CreateShaderResourceView(nullptr, &cubeView, {cubeCpu.ptr + SIZE_T(NullWaterCube) * stride});
     upload->Unmap(0, nullptr);
     write(GlassBase, glassImage.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);
     write(WaterBase, waterImage.Get(), DXGI_FORMAT_R8G8B8A8_UNORM_SRGB);
@@ -325,6 +329,8 @@ FrameSample Record(ID3D12Device& device, ID3D12RootSignature& root, ID3D12Pipeli
         list->SetGraphicsRootShaderResourceView(4, cb + 1024);
         list->SetGraphicsRootDescriptorTable(6, gpu(Sun));
         list->SetGraphicsRootDescriptorTable(gamewater12::SceneWaterTable, gpu(NullWater));
+        list->SetGraphicsRootDescriptorTable(gamewater12::SceneRainTable, gpu(WaterSurface));
+        gamewater12::BindEnvironment(*list.Get(), *heap.Get(), stride, {}, 0.0f, 0.0f, NullWaterCube);
         list->SetGraphicsRoot32BitConstant(kShadowLayerRoot, 0, 0);
         list->SetGraphicsRootDescriptorTable(kLocalShadowSrvRoot, gpu(Local));
         list->SetGraphicsRootDescriptorTable(kHemiSrvRoot, gpu(Hemi));

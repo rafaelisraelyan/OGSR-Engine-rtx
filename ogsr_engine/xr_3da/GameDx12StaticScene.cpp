@@ -170,8 +170,9 @@ constexpr uint32_t kMaxTerrainSets = 128;
 constexpr uint32_t kNullLocalShadowDescriptor = kTerrainDescriptor +
     kTerrainTextureCount * (1 + kMaxTerrainSets);
 constexpr uint32_t kNullWaterCubeDescriptor = kNullLocalShadowDescriptor + 1;
-constexpr uint32_t kNullWaterRainDescriptor = kNullWaterCubeDescriptor + 1;
-constexpr uint32_t kSceneDescriptorCount = kNullWaterRainDescriptor + 1;
+constexpr uint32_t kWaterSurfaceFirst = kNullWaterCubeDescriptor + 1;
+constexpr uint32_t kSceneDescriptorCount = kWaterSurfaceFirst +
+    gamewater12::SurfaceTextureCount * GameDx12NativeFrame12::kFrameCount;
 constexpr uint32_t kSoftParticleDepthFirst = kSceneDescriptorCount;
 uint32_t HudContactDepthFirst() noexcept
 {
@@ -3559,9 +3560,12 @@ bool GameDx12StaticScene12::CreateTextures(
         cubeSrv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         cubeSrv.TextureCube.MipLevels = 1;
         device->CreateShaderResourceView(nullptr, &cubeSrv, nullWaterCube);
-        auto nullRain = base;
-        nullRain.ptr += static_cast<SIZE_T>(kNullWaterRainDescriptor) * m_textureDescriptorSize;
-        device->CreateShaderResourceView(nullptr, &nullSrv, nullRain);
+        for (uint32_t slot = kWaterSurfaceFirst; slot < kSceneDescriptorCount; ++slot)
+        {
+            auto nullWaterSurface = base;
+            nullWaterSurface.ptr += static_cast<SIZE_T>(slot) * m_textureDescriptorSize;
+            device->CreateShaderResourceView(nullptr, &nullSrv, nullWaterSurface);
+        }
         localSrv.Texture2DArray.ArraySize = m_localShadow ? m_localShadowSlices : game_shadow12::LayersPerBank;
         Msg("ph_dx12_f43fr2: local_shadow_srv t=6 slot=%u dimension=2d_array format=R32_FLOAT "
             "slices=%u resource=%d water_end=%u terrain_start=%u", kLocalShadowDescriptor,
@@ -6834,17 +6838,19 @@ bool GameDx12StaticScene12::RecordNativeFrame(
     }
     gameaux12::SortDeferredDraws(deferred, gameaux12::TransparencyEnabled());
     D3D12_GPU_DESCRIPTOR_HANDLE waterViews{};
-    uint32_t waterRainDescriptor = kNullWaterRainDescriptor;
-    if (waterAvailable && water.weather.w > 0.0f)
+    D3D12_GPU_DESCRIPTOR_HANDLE waterSurfaceViews{};
+    const auto linearSurfaceTexture = [&](const char* name) -> gamewater12::SurfaceTexture
     {
-        const auto rainTexture = m_textureKeys.find(gamewater12::WaterRainRipple);
-        if (rainTexture != m_textureKeys.end() && rainTexture->second < m_textures.size())
+        const auto found = m_textureKeys.find(name);
+        if (found != m_textureKeys.end() && found->second < m_textures.size())
         {
-            const auto& rain = m_textures[rainTexture->second];
-            if (rain.image && rain.image->GetDesc().DepthOrArraySize == 1)
-                waterRainDescriptor = rainTexture->second + 1;
+            const auto& texture = m_textures[found->second];
+            if (texture.image && texture.image->GetDesc().DepthOrArraySize == 1)
+                return {texture.image.Get(), texture.srvFormat};
         }
-    }
+        return {};
+    };
+    bool distortionResident = false;
     const auto beginWater = [&]()
     {
         if (waterPass)
@@ -6856,14 +6862,19 @@ bool GameDx12StaticScene12::RecordNativeFrame(
             const auto& normal = m_textures[normalTexture->second];
             waterViews = gamewater12::PublishSectionViews(recording, *textureHeap, m_textureDescriptorSize,
                 slotDescriptor, *normal.image.Get(), normal.srvFormat);
+            const auto ripples = water.weather.w > 0.0f ?
+                linearSurfaceTexture(gamewater12::WaterRainRipple) : gamewater12::SurfaceTexture{};
+            const auto distortion = linearSurfaceTexture(gamewater12::WaterDistortion);
+            distortionResident = distortion.resource != nullptr;
+            waterSurfaceViews = gamewater12::PublishSurfaceViews(*recording.device, *textureHeap, m_textureDescriptorSize,
+                kWaterSurfaceFirst + gamewater12::SurfaceTextureCount * frameSlot, {ripples, distortion});
         }
         gamewater12::BeginSection(recording, waterViews);
-        list->SetGraphicsRootDescriptorTable(gamewater12::SceneRainTable,
-            {heapGpu.ptr + uint64_t{waterRainDescriptor} * m_textureDescriptorSize});
+        list->SetGraphicsRootDescriptorTable(gamewater12::SceneRainTable, waterSurfaceViews);
         const gamesky12::Frame missingSky{};
         const auto& environment = sky ? *sky : missingSky;
         gamewater12::BindEnvironment(*list, *textureHeap, m_textureDescriptorSize, environment.descriptors,
-            environment.rotation, environment.weatherWeight, kNullWaterCubeDescriptor);
+            environment.rotation, environment.weatherWeight, kNullWaterCubeDescriptor, distortionResident);
         waterPass = true;
         ++stats.sceneCopies;
         stats.waterCpuMs += Ms(copyStart);

@@ -54,10 +54,11 @@ inline bool PuddlesEnabled() noexcept
 
 inline constexpr char WaterNormal[] = "fx\\water_normal";
 inline constexpr char WaterRainRipple[] = "fx\\water_sbumpvolume";
+inline constexpr char WaterDistortion[] = "water\\water_dudv";
 
 inline bool UsesLinearTexture(std::string_view name) noexcept
 {
-    return name == WaterNormal || name == WaterRainRipple;
+    return name == WaterNormal || name == WaterRainRipple || name == WaterDistortion;
 }
 
 struct Frame

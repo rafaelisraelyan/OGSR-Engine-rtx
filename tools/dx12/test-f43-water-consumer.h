@@ -12,7 +12,8 @@ public:
         Check(split != std::string::npos, "production water split marker");
         const auto waterSource =
             "#define LEGACY_DIAGNOSTIC_LIGHT_SCALE " + std::to_string(gamelight12::LegacyDiagnosticLightScale) +
-            "\n#define OGSR_DX12_CONTINUOUS_SUN 0\n"
+            "\n#define OGSR_DX12_WATER_SURFACE 1\n"
+            "#define OGSR_DX12_CONTINUOUS_SUN 0\n"
             "#define OGSR_DX12_CONTINUOUS_LOCAL 1\n"
             "#define OGSR_DX12_SOLAR_PROBE 0\n" +
             kFrameShaderConstants + kScenePixelShader.substr(0, split) + gamewater12::kWaterPixelShaderHlsl;
@@ -27,6 +28,9 @@ struct WaterProbeInput
     float3 world : TEXCOORD1;
     float hemi : TEXCOORD2;
     float2 lmapUv : TEXCOORD3;
+    float4 waterWaveUv : TEXCOORD4;
+    float3 waterTangent : TEXCOORD5;
+    float3 waterBinormal : TEXCOORD6;
 };
 
 WaterProbeInput waterProbeVertex(uint vertex : SV_VertexID)
@@ -40,6 +44,9 @@ WaterProbeInput waterProbeVertex(uint vertex : SV_VertexID)
     output.world = float3(position.x, 0.0f, position.y);
     output.hemi = 0.0f;
     output.lmapUv = uv;
+    output.waterWaveUv = float4(uv, uv);
+    output.waterTangent = float3(1, 0, 0);
+    output.waterBinormal = float3(0, 0, 1);
     return output;
 }
 )", "waterProbeVertex", "vs_5_0");
@@ -75,7 +82,7 @@ WaterProbeInput waterProbeVertex(uint vertex : SV_VertexID)
             "water consumer recording resources");
         D3D12_DESCRIPTOR_HEAP_DESC desc{};
         desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-        desc.NumDescriptors = kFrameCbvOffset + 1;
+        desc.NumDescriptors = kSurfaceOffset + 2;
         desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
         ComPtr<ID3D12DescriptorHeap> heap;
         Require(m_device.CreateDescriptorHeap(&desc, IID_PPV_ARGS(&heap)), "water consumer descriptor heap");
@@ -112,6 +119,27 @@ WaterProbeInput waterProbeVertex(uint vertex : SV_VertexID)
         const D3D12_CONSTANT_BUFFER_VIEW_DESC frameView{m_constants->GetGPUVirtualAddress(),
             static_cast<UINT>(kFrameConstantsSize)};
         m_device.CreateConstantBufferView(&frameView, destination);
+        destination.ptr += m_descriptorStride;
+        D3D12_SHADER_RESOURCE_VIEW_DESC nullView{};
+        nullView.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        nullView.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        nullView.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+        nullView.TextureCube.MipLevels = 1;
+        for (UINT index = 0; index < 2; ++index)
+        {
+            m_device.CreateShaderResourceView(nullptr, &nullView, destination);
+            destination.ptr += m_descriptorStride;
+        }
+        nullView = {};
+        nullView.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        nullView.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        nullView.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        nullView.Texture2D.MipLevels = 1;
+        for (UINT index = 0; index < 2; ++index)
+        {
+            m_device.CreateShaderResourceView(nullptr, &nullView, destination);
+            destination.ptr += m_descriptorStride;
+        }
         return heap;
     }
 
@@ -140,6 +168,10 @@ WaterProbeInput waterProbeVertex(uint vertex : SV_VertexID)
         list.SetGraphicsRootDescriptorTable(2, table);
         for (UINT root = 3; root != 7; ++root)
             list.SetGraphicsRootShaderResourceView(root, constants + kFrameConstantsSize);
+        list.SetGraphicsRootDescriptorTable(7, {heapStart.ptr + uint64_t{kEnvironmentOffset} * m_descriptorStride});
+        list.SetGraphicsRootDescriptorTable(8, {heapStart.ptr + uint64_t{kSurfaceOffset} * m_descriptorStride});
+        const uint32_t environment[]{0, 0, 0, 0};
+        list.SetGraphicsRoot32BitConstants(9, std::size(environment), environment, 0);
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         list.DrawInstanced(3, 1, 0, 0);
     }
@@ -154,6 +186,8 @@ WaterProbeInput waterProbeVertex(uint vertex : SV_VertexID)
 private:
     static constexpr UINT kTableSize = 7;
     static constexpr UINT kFrameCbvOffset = 2 * kTableSize;
+    static constexpr UINT kEnvironmentOffset = kFrameCbvOffset + 1;
+    static constexpr UINT kSurfaceOffset = kEnvironmentOffset + 2;
 
     static void VerifyBindings(ID3DBlob& bytecode)
     {
@@ -181,7 +215,9 @@ private:
     {
         const D3D12_DESCRIPTOR_RANGE frameTable{D3D12_DESCRIPTOR_RANGE_TYPE_CBV, 1, 0, 0, 0};
         const D3D12_DESCRIPTOR_RANGE table{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, kTableSize, 0, 0, 0};
-        D3D12_ROOT_PARAMETER params[7]{};
+        const D3D12_DESCRIPTOR_RANGE environment{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 18, 0, 0};
+        const D3D12_DESCRIPTOR_RANGE surface{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 20, 0, 0};
+        D3D12_ROOT_PARAMETER params[10]{};
         params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         params[0].DescriptorTable = {1, &frameTable};
         params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
@@ -200,7 +236,17 @@ private:
             param.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
         }
 
-        D3D12_STATIC_SAMPLER_DESC samplers[4]{};
+        params[7].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        params[7].DescriptorTable = {1, &environment};
+        params[7].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+        params[8].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        params[8].DescriptorTable = {1, &surface};
+        params[8].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+        params[9].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        params[9].Constants = {9, 0, 4};
+        params[9].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+
+        D3D12_STATIC_SAMPLER_DESC samplers[5]{};
         auto& base = samplers[0];
         base.Filter = D3D12_FILTER_ANISOTROPIC;
         base.AddressU = base.AddressV = base.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
@@ -226,6 +272,11 @@ private:
         pointShadow = shadow;
         pointShadow.Filter = D3D12_FILTER_COMPARISON_MIN_MAG_MIP_POINT;
         pointShadow.ShaderRegister = 3;
+        auto& ripple = samplers[4];
+        ripple = base;
+        ripple.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+        ripple.MaxAnisotropy = 1;
+        ripple.ShaderRegister = 5;
 
         const D3D12_ROOT_SIGNATURE_DESC desc{static_cast<UINT>(std::size(params)), params,
             static_cast<UINT>(std::size(samplers)), samplers, D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};

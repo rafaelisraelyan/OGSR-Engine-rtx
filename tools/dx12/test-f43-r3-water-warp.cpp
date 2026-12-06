@@ -32,6 +32,10 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#ifdef OGSR_TEST_WATER_DISTORTION_AB
+#include "GameDx12Distortion.h"
+#include <functional>
+#endif
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -242,6 +246,11 @@ void InspectWaterReflection(ID3DBlob& bytecode, const char* profileName)
             binding.BindPoint == gamewater12::EnvironmentTextureRegister + slot && binding.BindCount == 1,
             "water environment cubemap ABI mismatch");
     }
+    D3D12_SHADER_INPUT_BIND_DESC distortionBinding{};
+    Require(reflection->GetResourceBindingDescByName("WaterDistortion", &distortionBinding), "water DuDv binding");
+    Check(distortionBinding.BindPoint == gamewater12::RainTextureRegister + 1 &&
+          distortionBinding.BindCount == 1 && distortionBinding.Dimension == D3D_SRV_DIMENSION_TEXTURE2D,
+          "water DuDv linear texture ABI");
     D3D12_SHADER_INPUT_BIND_DESC environmentCb{};
     Require(reflection->GetResourceBindingDescByName("WaterEnvironmentCB", &environmentCb), "water environment CB binding");
     D3D12_SHADER_BUFFER_DESC environmentDesc{};
@@ -287,7 +296,7 @@ struct WarpScene
 
     ComPtr<ID3D12Resource> baseColorTex;
     ComPtr<ID3D12Resource> sunShadowTex;
-    ComPtr<ID3D12Resource> waterNormalTex;
+    ComPtr<ID3D12Resource> waterNormalTex, waterDistortionTex;
     ComPtr<ID3D12Resource> opaqueColorTex;
     ComPtr<ID3D12Resource> opaqueDepthTex;
     std::array<ComPtr<ID3D12Resource>, 3> weatherCubes;
@@ -295,6 +304,9 @@ struct WarpScene
     D3D12_VERTEX_BUFFER_VIEW vbView{};
     TestFrameConstants frameData{};
     uint64_t rtRowPitch = 0;
+#ifdef OGSR_TEST_WATER_DISTORTION_AB
+    std::function<void(D3D12_CPU_DESCRIPTOR_HANDLE)> beforeWater, afterWater;
+#endif
 
     ~WarpScene()
     {
@@ -553,7 +565,7 @@ struct WarpScene
         Require(device->CreateDescriptorHeap(&rtvHeapDesc, IID_PPV_ARGS(rtvHeap.GetAddressOf())), "CreateRtvHeap");
 
         D3D12_DESCRIPTOR_HEAP_DESC srvHeapDesc{};
-        srvHeapDesc.NumDescriptors = 12;
+        srvHeapDesc.NumDescriptors = 13;
         srvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
         srvHeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
         Require(device->CreateDescriptorHeap(&srvHeapDesc, IID_PPV_ARGS(srvHeap.GetAddressOf())), "CreateSrvHeap");
@@ -865,6 +877,7 @@ struct WarpScene
             device->CreateShaderResourceView(weatherCubes[cube].Get(), &cubeSrv, {cpu.ptr + SIZE_T(7 + cube) * inc});
         device->CreateShaderResourceView(nullptr, &cubeSrv, {cpu.ptr + SIZE_T(10) * inc});
         createSrv(11, nullptr, DXGI_FORMAT_R8G8B8A8_UNORM);
+        createSrv(12, nullptr, DXGI_FORMAT_R8G8B8A8_UNORM);
     }
 
     void SetRefractionInputs(const std::vector<uint32_t>& colors, const std::vector<float>& depths)
@@ -897,7 +910,7 @@ struct WarpScene
         opaqueDepthTex = std::move(depth);
     }
 
-    ComPtr<ID3D12PipelineState> CreateWaterPso(ID3DBlob& vs, ID3DBlob& ps)
+    ComPtr<ID3D12PipelineState> CreateWaterPso(ID3DBlob& vs, ID3DBlob& ps, bool readDepth = false)
     {
         const D3D12_INPUT_ELEMENT_DESC layout[] = {
             {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
@@ -917,6 +930,13 @@ struct WarpScene
         pso.NumRenderTargets = 1;
         pso.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
         pso.SampleDesc.Count = 1;
+        if (readDepth)
+        {
+            pso.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+            pso.DepthStencilState.DepthEnable = TRUE;
+            pso.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+            pso.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+        }
         ComPtr<ID3D12PipelineState> out;
         Require(device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(out.GetAddressOf())),
                 "CreateGraphicsPipelineState");
@@ -939,6 +959,10 @@ struct WarpScene
         const auto rtv = rtvHeap->GetCPUDescriptorHandleForHeapStart();
         list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
         list->ClearRenderTargetView(rtv, clearColor, 0, nullptr);
+#ifdef OGSR_TEST_WATER_DISTORTION_AB
+        if (beforeWater)
+            beforeWater(rtv);
+#endif
 
         D3D12_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(kWidth), static_cast<float>(kHeight), 0.0f, 1.0f};
         D3D12_RECT scissor{0, 0, static_cast<LONG>(kWidth), static_cast<LONG>(kHeight)};
@@ -955,7 +979,7 @@ struct WarpScene
             list->SetGraphicsRootShaderResourceView(i, frameCb->GetGPUVirtualAddress());
         gamewater12::BindEnvironment(*list.Get(), *srvHeap.Get(),
             device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV),
-            cubes, rotation, weight, 10);
+            cubes, rotation, weight, 10, waterDistortionTex.Get() != nullptr);
         const D3D12_GPU_DESCRIPTOR_HANDLE rainDesc{
             srvHeap->GetGPUDescriptorHandleForHeapStart().ptr +
             11ull * device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)};
@@ -964,6 +988,10 @@ struct WarpScene
         list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         list->IASetVertexBuffers(0, 1, &vbView);
         list->DrawInstanced(6, 1, 0, 0);
+#ifdef OGSR_TEST_WATER_DISTORTION_AB
+        if (afterWater)
+            afterWater(rtv);
+#endif
 
         D3D12_RESOURCE_BARRIER toCopy{};
         toCopy.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -1090,6 +1118,10 @@ void WriteEnvironmentCrop(const char* name, const std::vector<uint8_t>& image)
 
 } // namespace
 
+#ifdef OGSR_TEST_WATER_DISTORTION_AB
+#include "test-f43-r3-water-composition.h"
+#endif
+
 int main(int argc, char** argv)
 {
     try
@@ -1098,6 +1130,11 @@ int main(int argc, char** argv)
         bool useRtx = false;
         bool environmentOnly = false;
         bool readbacks = false;
+#ifdef OGSR_TEST_WATER_DISTORTION_AB
+        bool composition = false;
+        std::filesystem::path dudvArchive;
+        uint64_t dudvOffset = 0;
+#endif
         for (int index = 1; index < argc; ++index)
         {
             const std::string_view argument = argv[index];
@@ -1107,6 +1144,15 @@ int main(int argc, char** argv)
                 environmentOnly = true;
             else if (argument == "--readbacks")
                 readbacks = true;
+#ifdef OGSR_TEST_WATER_DISTORTION_AB
+            else if (argument == "--composition")
+                composition = true;
+            else if (argument == "--dudv-archive" && index + 2 < argc)
+            {
+                dudvArchive = argv[++index];
+                dudvOffset = std::stoull(argv[++index]);
+            }
+#endif
             else
                 throw std::runtime_error("unknown water fixture argument");
         }
@@ -1156,6 +1202,17 @@ PSInput vsMain(float3 position : POSITION, float3 normal : NORMAL, float2 uv : T
 )";
 
         auto vsBlob = CompileShader(vsSource, "vsMain", "vs_5_0");
+#ifdef OGSR_TEST_WATER_DISTORTION_AB
+        if (composition)
+        {
+            WarpScene scene;
+            scene.Initialize(useRtx);
+            if (!dudvArchive.empty())
+                LoadWaterDistortionArchiveEntry(scene, dudvArchive, dudvOffset);
+            TestWaterComposition(scene, psSource, *vsBlob.Get(), readbacks);
+            return 0;
+        }
+#endif
         auto ps50 = CompileShader(psSource, "waterMain", "ps_5_0");
         auto ps51 = CompileShader(psSource, "waterMain", "ps_5_1");
         InspectWaterReflection(*ps50.Get(), "ps_5_0");
@@ -1356,6 +1413,8 @@ PSInput vsMain(float3 position : POSITION, float3 normal : NORMAL, float2 uv : T
             "#define ViewMode 46u\nfloat4 ShadeWater(PSInput input)");
         ReplaceOnce(probeSource, "if (depth < waterDepth)",
             "if (depth < waterDepth && (TextureMode & 131072u) == 0u)");
+        ReplaceOnce(probeSource, "if (!tapSky)",
+            "if (!tapSky && (TextureMode & 131072u) == 0u)");
         ReplaceOnce(probeSource, "lerp(screenUv, distortedUv, refractionWeight)",
             "(TextureMode & 262144u) != 0u ? screenUv : lerp(screenUv, distortedUv, refractionWeight)");
         if (readbacks)
