@@ -80,6 +80,7 @@ $definitions = @(
 $sourceHeaders = @('#include <chrono>', '#include "GameDx12WaterHlsl.h"', '#include "GameDx12WaterRecording.h"',
     '#include "GameDx12SceneDetailBindings.h"')
 if ($scene.Contains('gamehud12::kContactShadowsHlsl')) { $sourceHeaders += '#include "GameDx12HudContact.h"' }
+if ($scene.Contains('gamehud12::kMaterialLightingHlsl')) { $sourceHeaders += '#include "GameDx12HudLightingHlsl.h"' }
 if ($scene.Contains('gamehud12::SelflightPipelineCache')) { $sourceHeaders += '#include "GameDx12HudSelflight.h"' }
 if ($scene.Contains('gameworldemissive12::')) { $sourceHeaders += '#include "GameDx12WorldEmissive.h"' }
 ($sourceHeaders + @('namespace {') +

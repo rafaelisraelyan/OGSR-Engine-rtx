@@ -455,7 +455,7 @@ private:
     HRESULT PrepareParticles(const GameDx12NativeFrame12::Recording& recording, IDXGIAdapter3* adapter,
         const gameparticle12::RenderInput& input, uint32_t capacity, uint64_t uploadBudget,
         gameparticle12::RenderFrame& frame, gameparticle12::RenderFrame* hudFrame = nullptr,
-        std::span<const gamedistortion12::Draw> distortion = {});
+        std::span<const gamedistortion12::Draw> distortion = {}, const gameaux12::Frame* hudMaterials = nullptr);
     HRESULT RecordHudParticles(const GameDx12NativeFrame12::Recording& recording,
         const gameparticle12::RenderInput& input, const gameparticle12::RenderFrame& hudFrame,
         uint32_t firstDepthDescriptor, gameparticle12::RecordedParticles& recorded);
@@ -595,6 +595,9 @@ private:
     ComPtr<ID3D12PipelineState> m_pipelineSkeletal;
     ComPtr<ID3D12PipelineState> m_hudContactPrepass;
     ComPtr<ID3D12PipelineState> m_hudContactShaded;
+    // [contact][cull none]. Обычные world и HUD selflight используют прежние PSO.
+    std::array<std::array<ComPtr<ID3D12PipelineState>, 2>, 2> m_hudMaterialPsos;
+    std::array<ComPtr<ID3D12PipelineState>, 2> m_hudMaterialCoveragePsos;
     gamehud12::SelflightPipelineCache m_hudSelflight;
     ComPtr<ID3D12PipelineState> m_pipelineDetail;
     ComPtr<ID3D12PipelineState> m_pipelinePuddle;

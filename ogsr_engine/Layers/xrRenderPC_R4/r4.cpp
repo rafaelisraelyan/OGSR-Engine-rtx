@@ -3,6 +3,10 @@
 #include "../../xr_3da/GameDx12ParticleCapture.h"
 #include "../../xr_3da/GameDx12Hud.h"
 #include "../../xr_3da/GameDx12HudEmissive.h"
+#include "../../xr_3da/GameDx12HudMaterial.h"
+#include "../../xr_3da/GameDx12WorldEmissive.h"
+#include "../xrRender/SH_Texture.h"
+#include "../xrRender/xrRender_console.h"
 #include "../xrRenderDX12/dx12scopeguard.h"
 #include "../../xr_3da/xr_object.h"
 #endif
@@ -373,6 +377,108 @@ thread_local HudCapture* hudCapture = nullptr;
 bool GameDx12CaptureHudSubmissions(std::vector<gamehud12::OwnerDraw>& out)
 {
     return RImplementation.CaptureHudSubmissions(out);
+}
+
+void GameDx12CaptureHudMaterialSources(IRenderVisual& visual, uint64_t visible,
+    std::vector<gamehud12::MaterialSource>& sources)
+{
+    using namespace gamehud12;
+    sources.clear();
+    auto* skeleton = smart_cast<CKinematics*>(&visual);
+    if (!Device.OnMainThread() || !skeleton)
+        return;
+
+    for (auto* child : skeleton->children)
+    {
+        const auto* skin = smart_cast<CSkeletonX*>(child);
+        if (!skin || !child->shader)
+            continue;
+        const auto ordinal = skin->OriginalChildIndex();
+        if (ordinal >= 64 || !(visible & (uint64_t{1} << ordinal)))
+            continue;
+
+        // rimp_select_sh_dynamic выбирает HQ для обычного HUD.
+        const auto* element = child->shader->E[SE_R2_NORMAL_HQ]._get();
+        if (!element || element->flags.bEmissive || element->flags.bStrictB2F ||
+            element->flags.iScopeLense || element->passes.size() != 1)
+            continue;
+        const auto* pass = element->passes[0]._get();
+        if (!pass || !pass->vs || !pass->ps || !gameworldemissive12::IsEmptyAuxiliaryStage(pass->gs) ||
+            !gameworldemissive12::IsEmptyAuxiliaryStage(pass->hs) || !gameworldemissive12::IsEmptyAuxiliaryStage(pass->ds) ||
+            !gameworldemissive12::IsEmptyAuxiliaryStage(pass->cs))
+            continue;
+
+        const std::string_view vs = pass->vs->cName.c_str();
+        const std::string_view ps = pass->ps->cName.c_str();
+        const auto variant = ClassifyMaterial(vs, ps);
+        if (variant == MaterialVariant::Unsupported)
+            continue;
+
+        gamepass12::State state;
+        const char* baseName = nullptr;
+        CTexture* base = nullptr;
+        if (!gamepass12::Read(*pass, "smp_base", false, state, baseName, &base) ||
+            !base || !AcceptsMaterialState(state))
+            continue;
+
+        MaterialSource material;
+        material.childOrdinal = ordinal;
+        material.variant = variant;
+        material.base = gameparticle12::ParticleTextureName(baseName);
+        if (material.base.empty() || !std::isfinite(base->m_material))
+            continue;
+        // CBackend::apply_lmaterial, R4 xmaterial, содержимое G-buffer.
+        material.material = std::clamp((base->m_material + 0.5f) * 0.25f, 0.0f, 1.0f);
+        // sload.h: calc_alpha_test читает m_taa_jitter.w.
+        material.alphaThreshold = ps_r_alphatest_threshold;
+        material.mipBias = state.sampler.MipLODBias;
+        material.cull = state.raster.CullMode;
+        if (IsBump(variant))
+        {
+            const char* bump = nullptr;
+            const char* bumpX = nullptr;
+            if (!gamepass12::Read(*pass, "smp_base", false, state, bump, nullptr, "s_bump"))
+                continue;
+            material.bump = gameparticle12::ParticleTextureName(bump);
+            if (material.bump.empty())
+                continue;
+            // При отсутствии активной ветки parallax FXC удаляет s_bumpX из отражения.
+            if (gamepass12::Read(*pass, "smp_base", false, state, bumpX, nullptr, "s_bumpX"))
+                material.bumpX = gameparticle12::ParticleTextureName(bumpX);
+            material.simpleParallax = !material.bumpX.empty() && pass->constants->get("parallax") &&
+                !pass->constants->get("ssfx_pom");
+        }
+        sources.push_back(std::move(material));
+    }
+}
+
+gamehud12::EnvironmentLighting GameDx12CaptureHudEnvironmentLighting()
+{
+    gamehud12::EnvironmentLighting result;
+    if (!g_pGamePersistent)
+        return result;
+    const auto& environment = g_pGamePersistent->Environment();
+    if (!environment.CurrentEnv || !environment.Current[0] || !environment.Current[1] ||
+        !std::isfinite(environment.CurrentEnv->weight))
+        return result;
+
+    for (size_t slot = 0; slot < result.cubes.size(); ++slot)
+    {
+        const auto* name = environment.Current[slot]->sky_texture_env_name.c_str();
+        const auto key = gameparticle12::ParticleTextureName(name ? name : "");
+        if (key.empty() || key.front() == '$')
+            return {};
+        result.cubes[slot] = "@cube:" + key;
+    }
+    result.blend = std::clamp(environment.CurrentEnv->weight, 0.0f, 1.0f);
+    const auto* sun = smart_cast<light*>(RImplementation.Lights.sun_adapted._get());
+    const float gloss = sun ? u_diffuse2s(sun->color.r, sun->color.g, sun->color.b) :
+        u_diffuse2s(environment.CurrentEnv->sun_color);
+    if (std::isfinite(gloss))
+        result.roughnessPower = 0.5f / (std::max)(0.001f, 1.0f - gloss);
+    if (std::isfinite(ps_r2_df_parallax_h))
+        result.parallaxHeight = ps_r2_df_parallax_h;
+    return result;
 }
 
 void GameDx12CaptureHudEmissiveSources(IRenderVisual& visual, uint64_t visible,

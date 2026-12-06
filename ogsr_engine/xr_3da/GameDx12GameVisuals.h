@@ -111,6 +111,7 @@ private:
     std::unique_ptr<HemiScratch> m_hemiScratch;
     std::vector<CaptureRequest> m_captureRequests;
     std::vector<gamehud12::EmissiveSource> m_emissiveSources;
+    std::vector<gamehud12::MaterialSource> m_hudMaterialSources;
     std::vector<CaptureItem> m_captureItems;
     std::vector<CObject*> m_capturedObjects;
     std::vector<Fmatrix> m_rawBones;

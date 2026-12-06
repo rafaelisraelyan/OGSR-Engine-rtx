@@ -40,6 +40,8 @@ $record = [ordered]@{
         (Get-FileHash (Join-Path $engine 'GameDx12StaticScene.cpp')),
         (Get-FileHash (Join-Path $engine 'GameDx12NativeFrame.cpp')),
         (Get-FileHash (Join-Path $engine 'GameDx12HudContact.h')),
+        (Get-FileHash (Join-Path $engine 'GameDx12HudLightingHlsl.h')),
+        (Get-FileHash (Join-Path $engine 'GameDx12HudMaterial.h')),
         (Get-FileHash (Join-Path $engine 'GameDx12ShadowFilterHlsl.h'))
     )
     adapters = [ordered]@{}
@@ -66,9 +68,10 @@ try {
         $record.inputs += Get-FileHash $extractedPath
     }
     $shaderSource = Get-Content -Raw (Join-Path $engine 'GameDx12StaticScene.cpp')
-    @('#include "GameDx12HudSelflight.h"', '#include "GameDx12WorldEmissive.h"') + @(foreach($pattern in @('(?s)struct LocalLightGpu\s*\{.*?\};',
+    @('#include "GameDx12HudSelflight.h"', '#include "GameDx12WorldEmissive.h"', '#include "GameDx12HudLightingHlsl.h"') + @(foreach($pattern in @('(?s)struct LocalLightGpu\s*\{.*?\};',
             '(?s)struct SceneFrameConstants\s*\{.*?\};',
             '(?s)constexpr const char\* kFrameShaderConstants = .*?\n\)";',
+            '(?s)constexpr const char\* kAuxVertexShader = .*?\n\)";',
             '(?s)const std::string kScenePixelShader = .*?\n\)";'))
         {
             $fragment = [regex]::Match($shaderSource, $pattern)

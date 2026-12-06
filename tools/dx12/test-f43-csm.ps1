@@ -111,7 +111,7 @@ $declarations = foreach ($pattern in $patterns) {
     if (!$match.Success) { throw "Не найдено объявление для проверки GPU: $pattern" }
     $match.Value
 }
-("#include `"GameDx12ShadowFilterHlsl.h`"" + [Environment]::NewLine + ($declarations -join [Environment]::NewLine)) | Set-Content -LiteralPath "$($output.FullName)/production-shadow.inc" -Encoding utf8
+(@('#include "GameDx12ShadowFilterHlsl.h"', '#include "GameDx12HudLightingHlsl.h"') + $declarations -join [Environment]::NewLine) | Set-Content -LiteralPath "$($output.FullName)/production-shadow.inc" -Encoding utf8
 if (!$JobLibrary) { $JobLibrary = "$gr/x64/ReleaseDX12/gr_job_system.lib" }
 $common += "/I$($output.FullName)"
 if ($WarpCase -eq 'fixed-recording') {

@@ -32,6 +32,25 @@ HRESULT GameDx12StaticScene12::RecordHudParts(const GameDx12NativeFrame12::Recor
     const auto heap = m_textureHeap->GetGPUDescriptorHandleForHeapStart();
     const auto rawFirst = HudSelflightRawFirst();
     const auto heapCapacity = m_textureHeap->GetDesc().NumDescriptors;
+    const auto descriptorHandle = [heap, stride = m_textureDescriptorSize](uint32_t index)
+    {
+        return D3D12_GPU_DESCRIPTOR_HANDLE{heap.ptr + static_cast<UINT64>(index) * stride};
+    };
+    const auto& environment = extras.hudEnvironment;
+    std::array<uint32_t, 2> cubes{};
+    const bool environmentReady = !prepass && !extras.hudMaterials.empty() &&
+        !BindStockTexture(environment.cubes[0], true, cubes[0]) &&
+        !BindStockTexture(environment.cubes[1], true, cubes[1]);
+    if (!environmentReady)
+        cubes.fill(kNullWaterCubeDescriptor);
+    // b9 используется с одним layout из четырёх DWORD. HUD и вода
+    // записываются отдельными проходами и задают все свои root arguments.
+    const std::array<uint32_t, 4> environmentConstants = {
+        std::bit_cast<uint32_t>(environment.roughnessPower),
+        std::bit_cast<uint32_t>(environment.parallaxHeight),
+        std::bit_cast<uint32_t>(environment.blend), environmentReady ? 1u : 0u};
+    uint32_t materialDraws = 0, bumpDraws = 0, parallaxDraws = 0, fallbackDraws = 0;
+    bool boundMaterialTables = false;
     const char* emissiveRejection = nullptr;
     if (!emissive)
         emissiveRejection = "emissive_frame_missing";
@@ -61,6 +80,7 @@ HRESULT GameDx12StaticScene12::RecordHudParts(const GameDx12NativeFrame12::Recor
         }
         boundRoot = &root;
         boundPipeline = nullptr;
+        boundMaterialTables = false;
     };
 
     for (const auto& object : extras.hudObjects)
@@ -75,6 +95,11 @@ HRESULT GameDx12StaticScene12::RecordHudParts(const GameDx12NativeFrame12::Recor
         const auto emissiveParts = !emissiveRejection ?
             emissive->Parts(object.firstHudEmissivePart, object.hudEmissivePartCount) :
             std::span<const gamehud12::EmissivePart>{};
+        std::span<const gamehud12::MaterialPart> materials(extras.hudMaterials);
+        materials = object.firstHudMaterialPart <= materials.size() &&
+            object.hudMaterialPartCount <= materials.size() - object.firstHudMaterialPart ?
+            materials.subspan(object.firstHudMaterialPart, object.hudMaterialPartCount) :
+            std::span<const gamehud12::MaterialPart>{};
         for (const auto handle : *parts)
         {
             const auto* mesh = geometry.Resolve(handle, object);
@@ -92,6 +117,10 @@ HRESULT GameDx12StaticScene12::RecordHudParts(const GameDx12NativeFrame12::Recor
             uint32_t descriptor = mesh->descriptor;
             float threshold = bindings.alphaThreshold;
             const bool selflight = mesh->surface == SurfaceMode::HudSelflightOnly;
+            const gamehud12::MaterialSource* hudMaterial = nullptr;
+            uint32_t bump = kNullDescriptor, bumpX = kNullDescriptor;
+            bool materialClip = IsCutout(mesh->surface);
+            bool parallax = false;
             if (selflight)
             {
                 const auto reject = [&](const char* reason, bool skipped = true)
@@ -182,6 +211,41 @@ HRESULT GameDx12StaticScene12::RecordHudParts(const GameDx12NativeFrame12::Recor
                 descriptor = resident.hudRawDescriptor;
                 threshold = emissive->inputs->selflightAccumulatorAlpha;
             }
+            else if (!IsOverlay(mesh->surface))
+            {
+                const auto selected = std::find_if(materials.begin(), materials.end(),
+                    [&](const gamehud12::MaterialPart& part)
+                    {
+                        return part.mesh == handle && part.source.childOrdinal == mesh->childOrdinal;
+                    });
+                if (selected != materials.end())
+                {
+                    const auto& source = selected->source;
+                    const size_t cull = source.cull == D3D11_CULL_NONE ? 1u : 0u;
+                    auto* selectedPipeline = (prepass ? m_hudMaterialCoveragePsos[cull] :
+                        m_hudMaterialPsos[contact ? 1u : 0u][cull]).Get();
+                    const auto base = m_textureKeys.find(source.base);
+                    if (selectedPipeline && base != m_textureKeys.end() && base->second < m_textures.size() &&
+                        mesh->descriptor == base->second + 1)
+                    {
+                        const auto& resident = m_textures[base->second];
+                        if (resident.image && resident.hudRawDescriptor == rawFirst + base->second &&
+                            resident.hudRawDescriptor < m_screenDescriptorFirst &&
+                            resident.hudRawDescriptor < heapCapacity &&
+                            (!gamehud12::IsBump(source.variant) || !BindStockTexture(source.bump, false, bump)))
+                        {
+                            hudMaterial = &source;
+                            descriptor = resident.hudRawDescriptor;
+                            pipeline = selectedPipeline;
+                            threshold = source.alphaThreshold;
+                            materialClip = gamehud12::IsAlphaTested(source.variant);
+                            parallax = source.simpleParallax && !BindStockTexture(source.bumpX, false, bumpX);
+                        }
+                    }
+                    if (!prepass && !hudMaterial)
+                        ++fallbackDraws;
+                }
+            }
 
             if (!pipeline)
                 return E_FAIL;
@@ -191,10 +255,31 @@ HRESULT GameDx12StaticScene12::RecordHudParts(const GameDx12NativeFrame12::Recor
                 list.SetPipelineState(pipeline);
                 boundPipeline = pipeline;
             }
+            if (hudMaterial)
+            {
+                if (!boundMaterialTables)
+                {
+                    list.SetGraphicsRootDescriptorTable(gamewater12::SceneEnvironmentTable, descriptorHandle(cubes[0]));
+                    list.SetGraphicsRootDescriptorTable(gamewater12::SceneEnvironmentTable + 1, descriptorHandle(cubes[1]));
+                    list.SetGraphicsRoot32BitConstants(gamewater12::SceneEnvironmentConstants,
+                        static_cast<UINT>(environmentConstants.size()), environmentConstants.data(), 0);
+                    boundMaterialTables = true;
+                }
+                list.SetGraphicsRootDescriptorTable(kHemiSrvRoot, descriptorHandle(bumpX));
+                list.SetGraphicsRootDescriptorTable(gamewater12::SceneRainTable, descriptorHandle(bump));
+            }
+            else if (boundMaterialTables && root == m_rootSignature.Get())
+            {
+                detailBindings.Reset(list);
+                boundMaterialTables = false;
+            }
             const auto objectLighting = gamelight12::PackObjectLighting(object.poseOffset, false,
                 object.skyHemi, object.hemiCube, object.hemiValidity);
             const uint32_t mode = (descriptor != kNullDescriptor ? kSampleBase : 0u) |
-                (descriptor != kNullDescriptor && IsCutout(mesh->surface) && bindings.clipAlpha ? kClipAlpha : 0u) |
+                (descriptor != kNullDescriptor && materialClip && bindings.clipAlpha ? kClipAlpha : 0u) |
+                (hudMaterial && gamehud12::IsBump(hudMaterial->variant) ? gamehud12::kPackedHudBump : 0u) |
+                (parallax ? gamehud12::kHudParallax : 0u) |
+                (hudMaterial && hudMaterial->variant == gamehud12::MaterialVariant::FlatAlpha ? gamehud12::kHudFlatAlpha : 0u) |
                 (IsBlended(mesh->surface) ? kOutputAlpha : 0u) |
                 (IsOverlay(mesh->surface) && !SceneLitDecalsEnabled() ? kUnlit : 0u) |
                 (mesh->wallmarkClamp ? kWallmarkClamp : 0u) |
@@ -212,6 +297,11 @@ HRESULT GameDx12StaticScene12::RecordHudParts(const GameDx12NativeFrame12::Recor
             list.SetGraphicsRoot32BitConstants(2, 4, material, 0);
             list.SetGraphicsRoot32BitConstants(3, static_cast<UINT>(objectLighting.drawConstants.size()),
                 objectLighting.drawConstants.data(), 0);
+            if (hudMaterial)
+            {
+                const float materialParameters[] = {hudMaterial->material, hudMaterial->mipBias};
+                list.SetGraphicsRoot32BitConstants(3, 2, materialParameters, 8);
+            }
             list.SetGraphicsRoot32BitConstants(5, 4, drawGeometry, 0);
             list.IASetVertexBuffers(0, 1, &mesh->vb);
             list.IASetIndexBuffer(&mesh->ib);
@@ -221,10 +311,19 @@ HRESULT GameDx12StaticScene12::RecordHudParts(const GameDx12NativeFrame12::Recor
                 CountSurfaceDraw(stats.surfaces, mesh->surface);
                 ++stats.hudDraws;
                 stats.hudSelflightDraws += selflight ? 1u : 0u;
+                materialDraws += hudMaterial ? 1u : 0u;
+                bumpDraws += hudMaterial && gamehud12::IsBump(hudMaterial->variant) ? 1u : 0u;
+                parallaxDraws += parallax ? 1u : 0u;
             }
         }
     }
 
     bindRoot(*m_rootSignature.Get());
+    if (boundMaterialTables)
+        detailBindings.Reset(list);
+    if (!prepass && !extras.hudMaterials.empty() && deviceFrame % 120 == 0)
+        Msg("ph_dx12_hud_material: frame=%u selected=%zu draws=%u bump=%u parallax=%u incomplete=%u env_pair=%u",
+            deviceFrame, extras.hudMaterials.size(), materialDraws, bumpDraws, parallaxDraws,
+            fallbackDraws, environmentReady ? 1u : 0u);
     return S_OK;
 }

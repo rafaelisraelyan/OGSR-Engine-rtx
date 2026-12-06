@@ -68,7 +68,7 @@ gameparticle12::LiveTextureBindings GameDx12StaticScene12::LiveParticleTextures(
 HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Recording& recording,
     IDXGIAdapter3* adapter, const gameparticle12::RenderInput& input, uint32_t capacity,
     uint64_t uploadBudget, gameparticle12::RenderFrame& frame, gameparticle12::RenderFrame* hudFrame,
-    std::span<const gamedistortion12::Draw> distortion)
+    std::span<const gamedistortion12::Draw> distortion, const gameaux12::Frame* hudMaterials)
 {
     using namespace gameparticle12;
     static_assert(Renderer::SlotCount == GameDx12NativeFrame12::kFrameCount);
@@ -119,7 +119,7 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
     } scratchGuard{stockNames, seen, bindings};
     stockNames.clear();
     seen.clear();
-    if ((input.submitted && !input.submitted->stockPasses.empty()) || !distortion.empty())
+    if ((input.submitted && !input.submitted->stockPasses.empty()) || !distortion.empty() || hudMaterials)
     {
         const auto add = [&](const std::string& name)
         {
@@ -141,6 +141,16 @@ HRESULT GameDx12StaticScene12::PrepareParticles(const GameDx12NativeFrame12::Rec
             }
         for (const auto& writer : distortion)
             add(writer.texture);
+        if (hudMaterials)
+        {
+            for (const auto& part : hudMaterials->hudMaterials)
+            {
+                add(part.source.bump);
+                add(part.source.bumpX);
+            }
+            for (const auto& cube : hudMaterials->hudEnvironment.cubes)
+                add(cube);
+        }
     }
 
     bindings.assign(worldCount + hudCount + stockNames.size(), TextureBinding{});

@@ -495,6 +495,8 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
     m_frame.traceId = TraceId();
     m_frame.objects.clear();
     m_frame.hudObjects.clear();
+    m_frame.hudMaterials.clear();
+    m_frame.hudEnvironment = {};
     m_hudEmissive.Invalidate(m_frame.epoch);
     m_hudEmissive.session = m_frame.session;
     m_frame.objectMeshes.clear();
@@ -694,6 +696,23 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
 
             if (hudDraw)
             {
+                GameDx12CaptureHudMaterialSources(*visual, visibleChildren, m_hudMaterialSources);
+                if (m_hudMaterialSources.size() <= UINT32_MAX - m_frame.hudMaterials.size())
+                {
+                    entry.firstHudMaterialPart = static_cast<uint32_t>(m_frame.hudMaterials.size());
+                    for (auto& source : m_hudMaterialSources)
+                    {
+                        if (source.childOrdinal >= parts.size())
+                            continue;
+                        const auto& part = parts[source.childOrdinal];
+                        if (part.mesh == kInvalidMesh || part.requiredBones > bones)
+                            continue;
+                        source.base = CanonicalBaseTextureName(source.base);
+                          m_frame.hudMaterials.push_back({part.mesh, std::move(source)});
+                        ++entry.hudMaterialPartCount;
+                    }
+                }
+                m_hudMaterialSources.clear();
                 GameDx12CaptureHudEmissiveSources(*visual, visibleChildren, emissiveSources);
                 if (emissiveSources.size() <= UINT32_MAX - m_hudEmissive.parts.size())
                 {
@@ -997,6 +1016,8 @@ bool GameVisuals::Prepare(IGame_Level& level, const float eye[3], GameDx12Static
         }
         const auto firstHud = std::ranges::find(m_frame.objects, true, &ObjectDraw::hud);
         m_frame.hudObjects.assign(firstHud, m_frame.objects.end());
+        if (!m_frame.hudMaterials.empty())
+            m_frame.hudEnvironment = GameDx12CaptureHudEnvironmentLighting();
         uint32_t nextEmissivePart = 0;
         bool detector3Selected = false;
         auto lightingOwner = m_capturedObjects.begin() + std::distance(m_frame.objects.begin(), firstHud);
@@ -1225,6 +1246,8 @@ void GameVisuals::InvalidateFrame(uint64_t epoch)
     m_frame.registryGeneration = 0;
     m_frame.objects.clear();
     m_frame.hudObjects.clear();
+    m_frame.hudMaterials.clear();
+    m_frame.hudEnvironment = {};
     m_hudEmissive.Invalidate(epoch);
     m_frame.objectMeshes.clear();
     m_frame.poses.clear();

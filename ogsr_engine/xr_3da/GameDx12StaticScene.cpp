@@ -28,6 +28,7 @@
 #include "GameDx12LevelDetails.h"
 #include "GameDx12PsoDiagnostics.h"
 #include "GameDx12HudContact.h"
+#include "GameDx12HudLightingHlsl.h"
 #include "CustomHUD.h"
 #include "../Layers/xrRender/xrRender_console.h"
 
@@ -773,7 +774,7 @@ gamepso12::ShaderConfig SceneShaderConfig(bool pageTable)
 bool CompileShader(std::string_view source, const char* entryPoint,
                    const char* target, ID3D10Blob** outBlob,
                    std::string& reason, bool pageTable = false, bool solarProbe = false, bool hudContact = false,
-                   bool waterSurface = false)
+                   bool waterSurface = false, bool hudMaterial = false)
 {
     ComPtr<ID3D10Blob> error;
     const auto config = SceneShaderConfig(pageTable);
@@ -785,6 +786,7 @@ bool CompileShader(std::string_view source, const char* entryPoint,
         {"OGSR_DX12_SOLAR_PROBE", solarProbe ? "1" : "0"},
         {"OGSR_DX12_HUD_CONTACT", hudContact ? "1" : "0"},
         {"OGSR_DX12_WATER_SURFACE", waterSurface ? "1" : "0"},
+        {"OGSR_DX12_HUD_MATERIAL", hudMaterial ? "1" : "0"},
         {pageTable ? "OGSR_DX12_SHADOW_PAGE_TABLE" : nullptr, pageTable ? "1" : nullptr}, {nullptr, nullptr}};
     std::string shader(kFrameShaderConstants);
     shader += source;
@@ -846,7 +848,7 @@ constexpr D3D12_INPUT_LAYOUT_DESC kStaticInputLayouts[] = {
 };
 
 using AuxVertex = gameaux12::Vertex;
-static_assert(sizeof(AuxVertex) == 64);
+static_assert(sizeof(AuxVertex) == 72 && offsetof(AuxVertex, tangent) == 64);
 constexpr D3D12_INPUT_ELEMENT_DESC kAuxLayout[] = {
     {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(AuxVertex, position),
      D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
@@ -858,8 +860,14 @@ constexpr D3D12_INPUT_ELEMENT_DESC kAuxLayout[] = {
      D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
     {"BLENDWEIGHT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof(AuxVertex, weights),
      D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+    {"TANGENT", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, offsetof(AuxVertex, tangent),
+     D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+    {"BINORMAL", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, offsetof(AuxVertex, bitangent),
+     D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
 };
-constexpr D3D12_INPUT_LAYOUT_DESC kAuxInputLayout = {kAuxLayout, static_cast<UINT>(std::size(kAuxLayout))};
+// Основные world, shadow и distortion PSO по-прежнему читают префикс записи.
+constexpr D3D12_INPUT_LAYOUT_DESC kAuxInputLayout = {kAuxLayout, static_cast<UINT>(std::size(kAuxLayout)) - 2u};
+constexpr D3D12_INPUT_LAYOUT_DESC kHudMaterialLayout = {kAuxLayout, static_cast<UINT>(std::size(kAuxLayout))};
 
 // Входная раскладка ровно та, что запекает level-компилятор (FVF 0x112).
 // D3D12 R8G8B8A8_UNORM раскладывает байты в те же компоненты, что D3D9
@@ -987,6 +995,9 @@ cbuffer DrawCB : register(b3)
     float3 HemiPos;
     float3 HemiNeg;
     uint HemiMode;
+#if OGSR_DX12_HUD_MATERIAL
+    float2 HudMaterialAndMipBias;
+#endif
 };
 
 cbuffer AuxGeometryCB : register(b4)
@@ -1022,16 +1033,29 @@ struct VSOutput
     float3 waterTangent : TEXCOORD5;
     float3 waterBinormal : TEXCOORD6;
 #endif
+#if OGSR_DX12_HUD_MATERIAL
+    float4 hudTangent : TEXCOORD7;
+    float4 hudBitangent : TEXCOORD8;
+    float3 hudRawNormal : TEXCOORD9;
+    nointerpolation float2 hudMaterial : TEXCOORD10;
+#endif
 };
 
 void SkinVertex(float3 position, float3 normal, uint4 bones, float4 weights, uint instance,
-                out float3 worldPosition, out float3 worldNormal)
+                out float3 worldPosition, out float3 worldNormal
+#if OGSR_DX12_HUD_MATERIAL
+                , float3 tangent, float3 bitangent, out float3 worldTangent, out float3 worldBitangent
+#endif
+)
 {
     // Матрицы позы уже включают object-to-world. Для деталей offset
     // адресует последовательность инстансов, у каждого одна матрица.
     const uint baseIndex = MatrixBase + instance;
     worldPosition = 0.0f;
     worldNormal = 0.0f;
+#if OGSR_DX12_HUD_MATERIAL
+    worldTangent = worldBitangent = 0.0f;
+#endif
     [unroll]
     for (uint influence = 0; influence < 4; ++influence)
     {
@@ -1042,17 +1066,35 @@ void SkinVertex(float3 position, float3 normal, uint4 bones, float4 weights, uin
             worldPosition += weight * mul(float4(position, 1.0f), world).xyz;
             // Как skinning_dir в R4, берём только линейную часть.
             worldNormal += weight * mul(normal, (float3x3)world);
+#if OGSR_DX12_HUD_MATERIAL
+            worldTangent += weight * mul(tangent, (float3x3)world);
+            worldBitangent += weight * mul(bitangent, (float3x3)world);
+#endif
         }
     }
 }
 
 VSOutput main(float3 position : POSITION, float3 normal : NORMAL, float2 uv : TEXCOORD0,
               uint4 bones : BLENDINDICES, float4 weights : BLENDWEIGHT,
-              uint instance : SV_InstanceID)
+              uint instance : SV_InstanceID
+#if OGSR_DX12_HUD_MATERIAL
+              , float4 tangent : TANGENT, float4 bitangent : BINORMAL
+#endif
+)
 {
     float3 worldPosition, worldNormal;
-    SkinVertex(position, normal, bones, weights, instance, worldPosition, worldNormal);
     VSOutput output;
+#if OGSR_DX12_HUD_MATERIAL
+    float3 worldTangent, worldBitangent;
+    SkinVertex(position, normal, bones, weights, instance, worldPosition, worldNormal,
+        2.0f * tangent.xyz - 1.0f, 2.0f * bitangent.xyz - 1.0f, worldTangent, worldBitangent);
+    output.hudTangent = float4(worldTangent, tangent.w);
+    output.hudBitangent = float4(worldBitangent, bitangent.w);
+    output.hudRawNormal = worldNormal;
+    output.hudMaterial = HudMaterialAndMipBias;
+#else
+    SkinVertex(position, normal, bones, weights, instance, worldPosition, worldNormal);
+#endif
     if (AdvancedWaterGeometry != 0)
         worldPosition.y += WaterDisplacement(worldPosition);
     output.position = mul(float4(worldPosition, 1.0f), ViewProjection);
@@ -1091,6 +1133,7 @@ VSOutput main(float3 position : POSITION, float3 normal : NORMAL, float2 uv : TE
     return output;
 }
 
+#if !OGSR_DX12_HUD_MATERIAL
 ShadowInterpolants shadowMain(float3 position : POSITION, float3 normal : NORMAL,
                               float2 uv : TEXCOORD0, uint4 bones : BLENDINDICES,
                               float4 weights : BLENDWEIGHT, uint instance : SV_InstanceID)
@@ -1102,6 +1145,7 @@ ShadowInterpolants shadowMain(float3 position : POSITION, float3 normal : NORMAL
     output.uv = uv;
     return output;
 }
+#endif
 )";
 
 const std::string kScenePixelShader = std::string(R"(
@@ -1157,6 +1201,12 @@ struct PSInput
     float4 waterWaveUv : TEXCOORD4;
     float3 waterTangent : TEXCOORD5;
     float3 waterBinormal : TEXCOORD6;
+#endif
+#if OGSR_DX12_HUD_MATERIAL
+    float4 hudTangent : TEXCOORD7;
+    float4 hudBitangent : TEXCOORD8;
+    float3 hudRawNormal : TEXCOORD9;
+    nointerpolation float2 hudMaterial : TEXCOORD10;
 #endif
 };
 
@@ -1782,8 +1832,26 @@ bool LookupCluster(float3 world, float2 screen, out uint2 range)
 
 )"
 + gamehud12::kContactShadowsHlsl + R"(
-float3 LocalLighting(float3 normal, float3 position, float2 screen, float3 planeNormal, bool diagnostic, bool withShadows)
+#if OGSR_DX12_HUD_MATERIAL
+struct HudMaterialShading
 {
+    float3 albedo;
+    float3 f0;
+    float3 view;
+    float roughness;
+    bool flora;
+};
+float3 HudDirectResponse(HudMaterialShading material, float3 normal, float3 lightDirection);
+#endif
+float3 LocalLighting(float3 normal, float3 position, float2 screen, float3 planeNormal, bool diagnostic, bool withShadows
+#if OGSR_DX12_HUD_MATERIAL
+    , float3 geometricNormal, HudMaterialShading material
+#endif
+)
+{
+#if !OGSR_DX12_HUD_MATERIAL
+    const float3 geometricNormal = normal;
+#endif
     float3 light = 0.0f;
     uint2 range = 0;
     const bool clustered = (TextureMode & 64u) == 0 && LookupCluster(position, screen, range);
@@ -1816,15 +1884,21 @@ float3 LocalLighting(float3 normal, float3 position, float2 screen, float3 plane
         const float angular = LocalAngular(source, normal, lightDir);
         if (angular > 0.0f)
         {
-            float visibility = withShadows ? LocalVisibility(source, position, normal, lightDir, planeNormal) : 1.0f;
+            float visibility = withShadows ? LocalVisibility(source, position, geometricNormal, lightDir, planeNormal) : 1.0f;
 #if OGSR_DX12_HUD_CONTACT
             if (withShadows && visibility > 0.0f && remainingContactLights != 0u)
             {
                 --remainingContactLights;
-                visibility = min(visibility, HudContactVisibility(position, normal, lightDir, length(toLight), screen));
+                visibility = min(visibility, HudContactVisibility(position, geometricNormal, lightDir, length(toLight), screen));
             }
 #endif
+#if OGSR_DX12_HUD_MATERIAL
+            const float cone = angular / max(1.0e-5f, saturate(dot(normal, lightDir)));
+            const float3 response = HudDirectResponse(material, normal, lightDir) * cone;
+            light += source.colorInnerCos.rgb * (pow(falloff, 2.2f) * visibility) * response;
+#else
             light += source.colorInnerCos.rgb * (pow(falloff, 2.2f) * angular * visibility);
+#endif
         }
     }
     return light;
@@ -1882,7 +1956,7 @@ float3 TerrainAlbedo(float3 baseLinear, float2 uv, float3 world)
 }
 
 )"
-+ gamehud12::kHudSelflightMathHlsl + gameworldemissive12::kCompositionHlsl + R"(
++ gamehud12::kHudSelflightMathHlsl + gameworldemissive12::kCompositionHlsl + gamehud12::kMaterialLightingHlsl + R"(
 #if OGSR_DX12_SOLAR_PROBE
 RasterizerOrderedByteAddressBuffer SolarProbe : register(u1);
 cbuffer SolarProbeCB : register(b8) { uint2 SolarProbePixel; }
@@ -1928,11 +2002,29 @@ float4 main(PSInput input, bool frontFace : SV_IsFrontFace) : SV_Target
     const float3 correctedPlaneNormal = useReceiverPlane ?
         SunPlaneNormal(ddx_fine(input.world), ddy_fine(input.world)) : 0.0f;
     const bool flipNormal = !frontFace && (TextureMode & 32) != 0;
-    const float3 n = SafeDirection(flipNormal ? -input.normal : input.normal);
+    const float3 geometricNormal = SafeDirection(flipNormal ? -input.normal : input.normal);
+    float2 materialUv = input.uv;
+#if OGSR_DX12_HUD_MATERIAL
+    const float3 viewDirection = SafeDirection(CameraPosition.xyz - input.world);
+    materialUv = HudMaterialUv(input, viewDirection);
+    float gloss;
+    const float3 n = HudShadingNormal(input, geometricNormal, materialUv, flipNormal, gloss);
+#else
+    const float3 n = geometricNormal;
+#endif
     float4 baseColor = float4(0.72f, 0.72f, 0.76f, 1.0f);
     const bool textured = (TextureMode & 1) != 0;
     if (textured)
-        baseColor = SampleBaseColor(input.uv);
+    {
+#if OGSR_DX12_HUD_MATERIAL
+        baseColor = HudBaseColor(input, materialUv);
+#else
+        baseColor = SampleBaseColor(materialUv);
+#endif
+    }
+#if OGSR_DX12_HUD_MATERIAL
+    const HudMaterialShading material = ReadHudMaterial(baseColor.rgb, gloss, input.hudMaterial.x, viewDirection);
+#endif
     const bool hudSelflight = (TextureMode & 262144u) != 0;
     const bool worldLamp = (TextureMode & 524288u) != 0;
     const bool worldEmissive = worldLamp || (TextureMode & 1048576u) != 0;
@@ -1965,7 +2057,13 @@ float4 main(PSInput input, bool frontFace : SV_IsFrontFace) : SV_Target
     if ((TextureMode & 2048u) != 0)
         baseColor.rgb = TerrainAlbedo(baseColor.rgb, input.uv, input.world);
     if (ViewMode == 7)
+    {
+#if OGSR_DX12_HUD_MATERIAL
+        return float4(baseColor.rgb, 1.0f);
+#else
         return float4(ToDisplay(baseColor.rgb), 1.0f);
+#endif
+    }
     if (ViewMode == 8)
         return float4(n * 0.5f + 0.5f, 1.0f);
     float bakedHemi = input.hemi;
@@ -1992,7 +2090,7 @@ float4 main(PSInput input, bool frontFace : SV_IsFrontFace) : SV_Target
         const float angular = LocalAngular(source, n, lightDir);
         const float3 raw = source.colorInnerCos.rgb * (pow(falloff, 2.2f) * angular);
         const float visibility = falloff > 0.0f && angular > 0.0f ?
-            LocalVisibility(source, input.world, n, lightDir, correctedPlaneNormal) : 1.0f;
+            LocalVisibility(source, input.world, geometricNormal, lightDir, correctedPlaneNormal) : 1.0f;
         return float4(falloff, visibility, dot(raw * visibility, float3(0.2126f, 0.7152f, 0.0722f)), 1.0f);
     }
     if (ViewMode == 17)
@@ -2009,7 +2107,7 @@ float4 main(PSInput input, bool frontFace : SV_IsFrontFace) : SV_Target
             return float4(0, 0, 0, 1);
         float3 coords;
         uint layer;
-        const uint status = ProjectLocalShadow(source, input.world, n, direction, coords, layer);
+        const uint status = ProjectLocalShadow(source, input.world, geometricNormal, direction, coords, layer);
         if (status == LOCAL_NO_MAP) return float4(1, 0, 0, 1);
         if (status == LOCAL_OUTSIDE) return float4(1, 1, 0, 1);
         if (status == LOCAL_BAD_LAYER) return float4(0, 1, 1, 1);
@@ -2018,20 +2116,28 @@ float4 main(PSInput input, bool frontFace : SV_IsFrontFace) : SV_Target
             LocalReceiverGradient(coords, correctedPlaneNormal, layer)), 0, 1);
     }
     const float sunCosine = LightingFlags.y != 0 ? saturate(dot(n, -SunDirection.xyz)) : 0.0f;
+    const float receiverSunCosine = LightingFlags.y != 0 ?
+        saturate(dot(geometricNormal, -SunDirection.xyz)) : 0.0f;
 #if OGSR_DX12_SOLAR_PROBE
     [branch] if (all(uint2(input.position.xy) == SolarProbePixel))
-        StoreSolarProbe(input, n, sunCosine);
+        StoreSolarProbe(input, geometricNormal, receiverSunCosine);
 #endif
     // Geometric receiver plane, computed before the light-dependent branch.
-    const float3 planeNormal = SunFilter == 7 ? SafeDirection(cross(ddx(input.world), ddy(input.world))) :
+    const bool continuousReceiverPlane = SunFilter == 7
+#if OGSR_DX12_HUD_MATERIAL
+        && (TextureMode & 65536u) == 0
+#endif
+        ;
+    const float3 planeNormal = continuousReceiverPlane ? SafeDirection(cross(ddx(input.world), ddy(input.world))) :
         (SunFilter == 4 || sharedSunProbe || ViewMode == 24 || ViewMode == 30 ? correctedPlaneNormal : 0.0f);
     if (ViewMode == 19 || ViewMode == 20 || (ViewMode >= 26 && ViewMode <= 38))
-        return float4(DebugSun(ViewMode, SelectSun(input.world, n, sunCosine), planeNormal, sunCosine), 1);
+        return float4(DebugSun(ViewMode, SelectSun(input.world, geometricNormal, receiverSunCosine),
+            planeNormal, receiverSunCosine), 1);
     if (ViewMode == 21)
         return float4(ToDisplay(AmbientLighting()), 1);
     if (ViewMode == 22)
         return float4(ToDisplay(SunColor.rgb * sunCosine *
-            SunVisibility(input.world, n, sunCosine, planeNormal)), 1);
+            SunVisibility(input.world, geometricNormal, receiverSunCosine, planeNormal)), 1);
     if (ViewMode == 43)
         return float4(ToDisplay(SunColor.rgb * sunCosine), 1);
     if (ViewMode == 24)
@@ -2045,7 +2151,11 @@ float4 main(PSInput input, bool frontFace : SV_IsFrontFace) : SV_Target
     float3 localLighting = 0.0f;
     [branch] if (sceneLit || diagnosticLocal || displayLocal)
         localLighting = LocalLighting(n, input.world, input.position.xy, correctedPlaneNormal,
-            diagnosticLocal, ViewMode != 14);
+            diagnosticLocal, ViewMode != 14
+#if OGSR_DX12_HUD_MATERIAL
+            , geometricNormal, material
+#endif
+        );
     if (displayLocal)
         return float4(ToDisplay(localLighting), 1);
     if (ViewMode == 13)
@@ -2054,22 +2164,38 @@ float4 main(PSInput input, bool frontFace : SV_IsFrontFace) : SV_Target
         const float direct = dot(SunColor.rgb * sunCosine, luminance);
         const float local = dot(localLighting, luminance);
         const float3 display = ToDisplay(float3(direct, 0.0f, local));
-        return float4(display.r, SunVisibility(input.world, n, sunCosine, planeNormal), display.b, 1.0f);
+        return float4(display.r, SunVisibility(input.world, geometricNormal, receiverSunCosine, planeNormal), display.b, 1.0f);
     }
     float3 light = 1.0f;
     if ((TextureMode & 4) == 0)
     {
         if (LightingFlags.x != 0)
         {
+#if OGSR_DX12_HUD_MATERIAL
+            float3 environmentSpecular;
+            const float3 environmentDiffuse = HudIndirectResponse(material, n, bakedHemi, environmentSpecular);
+            if (ViewMode == 53)
+                return float4(ToDisplay(environmentDiffuse), 1.0f);
+            if (ViewMode == 54)
+                return float4(ToDisplay(environmentSpecular), 1.0f);
+            if (ViewMode == 55)
+                return float4(gloss, material.roughness, input.hudMaterial.x, 1.0f);
+            light = environmentDiffuse + environmentSpecular + localLighting;
+#else
             light = AmbientLighting() + IndirectHemi(n, bakedHemi) + localLighting;
+#endif
             if (sunCosine > 0.0f)
             {
-                float visibility = SunVisibility(input.world, n, sunCosine, planeNormal);
+                float visibility = SunVisibility(input.world, geometricNormal, receiverSunCosine, planeNormal);
 #if OGSR_DX12_HUD_CONTACT
                 if (visibility > 0.0f)
-                    visibility = min(visibility, HudContactVisibility(input.world, n, -SunDirection.xyz, 1.0f, input.position.xy));
+                    visibility = min(visibility, HudContactVisibility(input.world, geometricNormal, -SunDirection.xyz, 1.0f, input.position.xy));
 #endif
+#if OGSR_DX12_HUD_MATERIAL
+                light += SunColor.rgb * (visibility * HudDirectResponse(material, n, -SunDirection.xyz));
+#else
                 light += SunColor.rgb * (sunCosine * visibility);
+#endif
             }
         }
         else
@@ -2084,9 +2210,13 @@ float4 main(PSInput input, bool frontFace : SV_IsFrontFace) : SV_Target
         return float4(ToDisplay(light), 1.0f);
     // Diagnostic HDR over-range: red marks a channel that would be clipped
     // by the existing LDR final composition. No production exposure change.
-    if (ViewMode == 25)
-        return float4(saturate(max(baseColor.rgb * light - 1.0f, 0.0f)), 1);
+#if OGSR_DX12_HUD_MATERIAL
+    const float3 lit = sceneLit ? light : HudGammaDecode(baseColor.rgb) * light;
+#else
     const float3 lit = baseColor.rgb * light;
+#endif
+    if (ViewMode == 25)
+        return float4(saturate(max(lit - 1.0f, 0.0f)), 1);
     float3 linearColor = hudSelflight ? ComposeHudSelflight(lit, baseColor.rgb, AlphaThreshold) : lit;
     if (worldEmissive)
     {
@@ -2116,7 +2246,14 @@ void shadowMain(ShadowInterpolants input)
 void hudCoverageMain(PSInput input)
 {
     if ((TextureMode & 2) != 0)
+    {
+#if OGSR_DX12_HUD_MATERIAL
+        const float2 uv = HudMaterialUv(input, SafeDirection(CameraPosition.xyz - input.world));
+        ApplyAlphaTest(HudBaseColor(input, uv).a);
+#else
         ApplyAlphaTest((TextureMode & 1) != 0 ? SampleBaseColor(input.uv).a : 1.0f);
+#endif
+    }
 }
 )";
 
@@ -2737,8 +2874,11 @@ bool GameDx12StaticScene12::CreatePipeline(ID3D12Device* device,
     modelShadowAlphaSampler.ShaderRegister = 4;
     auto rainSampler = modelShadowAlphaSampler;
     rainSampler.ShaderRegister = 5;
+    auto hudBaseSampler = sampler;
+    hudBaseSampler.MaxAnisotropy = 16;
+    hudBaseSampler.ShaderRegister = 6;
     const D3D12_STATIC_SAMPLER_DESC samplers[] = {
-        sampler, wallmarkSampler, shadowSampler, pointShadowSampler, modelShadowAlphaSampler, rainSampler};
+        sampler, wallmarkSampler, shadowSampler, pointShadowSampler, modelShadowAlphaSampler, rainSampler, hudBaseSampler};
 
     D3D12_ROOT_SIGNATURE_DESC rootDesc = {};
     rootDesc.NumParameters = (m_solarProbePipeline ? kSolarProbePixelRoot :
@@ -2990,7 +3130,46 @@ bool GameDx12StaticScene12::CreatePipeline(ID3D12Device* device,
     }
     m_hudSelflight.Configure(desc, *signature.Get(), *auxVertex.Get(), *pixelShader.Get(), hudShaded.Get(), coverage.Get());
     if (gamehud12::Enabled())
-        PrewarmStockDetector(*device, m_hudSelflight, gamehud12::ContactShadowsEnabled());
+    {
+        const bool contactEnabled = gamehud12::ContactShadowsEnabled();
+        auto material = desc;
+        material.InputLayout = kHudMaterialLayout;
+        material.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+        ComPtr<ID3D10Blob> vertex, color, contactColor, contactCoverage;
+        const char* profile = m_shadowPageSampling || m_solarProbePipeline ? "ps_5_1" : "ps_5_0";
+        if (!CompileShader(kAuxVertexShader, "main", "vs_5_0", vertex.GetAddressOf(), reason, false, false, false, false, true) ||
+            !CompileShader(kScenePixelShader, "main", profile, color.GetAddressOf(), reason,
+                m_shadowPageSampling, m_solarProbePipeline, false, false, true))
+            return false;
+        material.VS = {vertex->GetBufferPointer(), vertex->GetBufferSize()};
+        if (contactEnabled &&
+            (!CompileShader(kScenePixelShader, "main", profile, contactColor.GetAddressOf(), reason,
+                m_shadowPageSampling, m_solarProbePipeline, true, false, true) ||
+             !CompileShader(kScenePixelShader, "hudCoverageMain", "ps_5_0", contactCoverage.GetAddressOf(), reason,
+                false, false, false, false, true)))
+            return false;
+        for (size_t cull = 0; cull < m_hudMaterialPsos[0].size(); ++cull)
+        {
+            material.RasterizerState.CullMode = cull ? D3D12_CULL_MODE_NONE : D3D12_CULL_MODE_BACK;
+            material.PS = {color->GetBufferPointer(), color->GetBufferSize()};
+            if (!create("hud_material", material, m_hudMaterialPsos[0][cull].GetAddressOf()))
+                return false;
+            if (contactEnabled)
+            {
+                material.PS = {contactColor->GetBufferPointer(), contactColor->GetBufferSize()};
+                if (!create("hud_material_contact", material, m_hudMaterialPsos[1][cull].GetAddressOf()))
+                    return false;
+                auto depthMaterial = material;
+                depthMaterial.NumRenderTargets = 0;
+                depthMaterial.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
+                depthMaterial.PS = {contactCoverage->GetBufferPointer(), contactCoverage->GetBufferSize()};
+                if (!create("hud_material_coverage", depthMaterial,
+                    m_hudMaterialCoveragePsos[cull].GetAddressOf(), "main", "hudCoverageMain"))
+                    return false;
+            }
+        }
+        PrewarmStockDetector(*device, m_hudSelflight, contactEnabled);
+    }
     desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
     return create("level_detail", desc, m_pipelineDetail.GetAddressOf());
 }
@@ -4567,16 +4746,18 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         std::span<const gamedistortion12::Draw>();
     gameparticle12::RenderFrame particleFrame;
     gameparticle12::RenderFrame hudParticleFrame;
+    const gameaux12::Frame* hudMaterials = extras.session == LevelSession() && extras.epoch == LevelEpoch() &&
+        extras.registryGeneration == Generation() && !extras.hudMaterials.empty() ? &extras : nullptr;
     if (particles)
     {
         if (particles->inventory.frame != lighting.frame ||
             (particles->submitted && std::memcmp(particles->submitted->frame.viewProjection.data(),
                 &logicalViewProjection, sizeof(logicalViewProjection)) != 0) ||
             FAILED(PrepareParticles(recording, adapter, *particles, kMaxTextures, kStagingBytes,
-                particleFrame, &hudParticleFrame, distortionTextures)))
+                particleFrame, &hudParticleFrame, distortionTextures, hudMaterials)))
             return Fail(reason, "particle frame preparation failed");
     }
-    else if (hasDistortion)
+    else if (hasDistortion || hudMaterials)
     {
         gameparticle12::RenderInput empty;
         empty.inventory.session = LevelSession();
@@ -4586,8 +4767,8 @@ bool GameDx12StaticScene12::RecordNativeFrame(
         empty.geometry.epoch = LevelEpoch();
         empty.geometry.frame = lighting.frame;
         if (FAILED(PrepareParticles(recording, adapter, empty, kMaxTextures, kStagingBytes,
-            particleFrame, nullptr, distortionTextures)))
-            return Fail(reason, "distortion texture preparation failed");
+            particleFrame, nullptr, distortionTextures, hudMaterials)))
+            return Fail(reason, "scene auxiliary texture preparation failed");
     }
     const auto cullStart = Clock::now();
     SceneFrameConstants constants{};
@@ -7321,6 +7502,11 @@ void GameDx12StaticScene12::ReleaseGpu()
     m_pipelineSkeletal.Reset();
     m_hudContactPrepass.Reset();
     m_hudContactShaded.Reset();
+    for (auto& pair : m_hudMaterialPsos)
+        for (auto& pipeline : pair)
+            pipeline.Reset();
+    for (auto& pipeline : m_hudMaterialCoveragePsos)
+        pipeline.Reset();
     m_hudSelflight.Reset();
     m_pipelineDetail.Reset();
     m_pipelinePuddle.Reset();
@@ -7389,6 +7575,11 @@ void GameDx12StaticScene12::QuarantineGpu() noexcept
     m_pipelineSkeletal.Detach();
     m_hudContactPrepass.Detach();
     m_hudContactShaded.Detach();
+    for (auto& pair : m_hudMaterialPsos)
+        for (auto& pipeline : pair)
+            pipeline.Detach();
+    for (auto& pipeline : m_hudMaterialCoveragePsos)
+        pipeline.Detach();
     m_hudSelflight.Quarantine();
     m_pipelineClassicCutout.Detach();
     m_pipelineUv24Cutout.Detach();

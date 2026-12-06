@@ -206,11 +206,12 @@ float4 main(float4 screen : SV_Position, float3 normal : NORMAL,
 )";
 
 ComPtr<ID3DBlob> Compile(const std::string& source, const char* entry, const char* profile, bool contact = true,
-    bool pageTable = false)
+    bool pageTable = false, bool material = false)
 {
     const auto legacyLightScale = std::to_string(gamelight12::LegacyDiagnosticLightScale);
     const D3D_SHADER_MACRO macros[] = {{"OGSR_DX12_HUD_CONTACT", contact ? "1" : "0"},
         {"LEGACY_DIAGNOSTIC_LIGHT_SCALE", legacyLightScale.c_str()},
+        {"OGSR_DX12_HUD_MATERIAL", material ? "1" : "0"},
         {"OGSR_DX12_SOLAR_PROBE", "0"}, {"OGSR_DX12_CONTINUOUS_SUN", "1"}, {"OGSR_DX12_CONTINUOUS_LOCAL", "1"},
         {pageTable ? "OGSR_DX12_SHADOW_PAGE_TABLE" : nullptr, pageTable ? "1" : nullptr}, {nullptr, nullptr}};
     ComPtr<ID3DBlob> result, errors;
@@ -350,6 +351,17 @@ ContactShaders CompileShaders(bool kernelOnly)
         shaders.baseline->GetBufferSize(), shaders.contact->GetBufferSize(), shaders.coverage->GetBufferSize(),
         paged->GetBufferSize());
     return shaders;
+}
+
+void CompileHudMaterials()
+{
+    const auto source = kFrameShaderConstants + kScenePixelShader;
+    const auto vertex = Compile(std::string(kFrameShaderConstants) + kAuxVertexShader, "main", "vs_5_0", false, false, true);
+    const auto color = Compile(source, "main", "ps_5_0", false, false, true);
+    const auto paged = Compile(source, "main", "ps_5_1", true, true, true);
+    const auto coverage = Compile(source, "hudCoverageMain", "ps_5_0", false, false, true);
+    std::printf("HUD material shaders VS=%zu color=%zu page_table_contact=%zu coverage=%zu\n",
+        vertex->GetBufferSize(), color->GetBufferSize(), paged->GetBufferSize(), coverage->GetBufferSize());
 }
 
 void RunBaseline(ID3D12Device& device, IDXGIAdapter3* adapter)
@@ -767,6 +779,7 @@ int wmain(int argc, wchar_t** argv)
         {
             CompileShaders(false);
             CompileShaders(true);
+            CompileHudMaterials();
             return 0;
         }
         Check(argc >= 2 && argc <= 5, "test [warp|RTX] [normal|world-depth|baseline|normal-only|hud-ambient|hud-sun-near] [kernel] [no-gbv]");

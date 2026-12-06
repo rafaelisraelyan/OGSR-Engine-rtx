@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "GameDx12AnimatedBounds.h"
+#include "GameDx12HudMaterial.h"
 #include "GameDx12Surface.h"
 
 #include <DirectXMath.h>
@@ -28,6 +29,9 @@ struct Vertex
     float uv[2];
     uint32_t bones[4]{};
     float weights[4]{1.0f, 0.0f, 0.0f, 0.0f};
+    // OGF tangent/bitangent в XYZ UNORM8. A=0 означает отсутствующий базис.
+    uint32_t tangent = 0;
+    uint32_t bitangent = 0;
 };
 
 struct Mesh
@@ -72,6 +76,8 @@ struct ObjectDraw
     bool hud = false;
     uint32_t firstHudEmissivePart = 0;
     uint32_t hudEmissivePartCount = 0;
+    uint32_t firstHudMaterialPart = 0;
+    uint32_t hudMaterialPartCount = 0;
 };
 
 // Снимок placement на потоке владельца; исходная матрица остаётся affine.
@@ -99,6 +105,8 @@ struct Frame
     std::vector<DirectX::XMFLOAT4X4> poses;
     std::vector<DetailDraw> details;
     std::vector<ObjectDraw> hudObjects;
+    std::vector<gamehud12::MaterialPart> hudMaterials;
+    gamehud12::EnvironmentLighting hudEnvironment;
     DirectX::XMFLOAT4X4 hudViewProjection;
     DirectX::XMFLOAT4X4 previousHudViewProjection;
     DirectX::XMFLOAT4X4 itemViewProjection;

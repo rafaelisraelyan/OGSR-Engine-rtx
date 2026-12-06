@@ -271,6 +271,8 @@ bool ReadVertexRecords(Bytes bytes, uint32_t count, uint32_t boneCount, Mesh& me
             !Finite(source.u) || !Finite(source.v))
             return Fail(reason, "ogf_vertex_values");
         Vertex vertex = MakeVertex(source);
+        vertex.tangent = gamehud12::PackTangentDirection(source.T.x, source.T.y, source.T.z);
+        vertex.bitangent = gamehud12::PackTangentDirection(source.B.x, source.B.y, source.B.z);
         for (size_t influence = 0; influence < std::size(vertex.bones); ++influence)
         {
             if (vertex.bones[influence] >= boneCount)
