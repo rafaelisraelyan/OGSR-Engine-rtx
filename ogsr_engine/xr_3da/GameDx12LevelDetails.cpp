@@ -768,6 +768,8 @@ void LevelDetails::CollectShadow(std::span<const DetailShadowRegion> regions,
             ZoneValue(result.attempts);
             return result;
         };
+        // Исключения при обновлении membership тоже могут оставить истёкшие weak references.
+        const auto pruneSharedSlots = dx12scope::MakeScopeGuard([&]() noexcept { PruneSharedSlots(); });
         const auto update = updateCache(requested, decodeOrder, budget.decodeSlots);
         out.pendingSlots = update.pending;
         out.deniedSlots = update.denied;
@@ -796,7 +798,6 @@ void LevelDetails::CollectShadow(std::span<const DetailShadowRegion> regions,
                 updateCache(prefetchIds, prefetchOrder, budget.decodeSlots - update.attempts);
             }
         }
-        PruneSharedSlots();
         out.cachedBytes = m_shadowCachedBytes;
         uint32_t readyMask = 0;
         uint32_t spatialCompleteMask = 0;
@@ -907,10 +908,7 @@ void LevelDetails::CollectShadow(std::span<const DetailShadowRegion> regions,
 void LevelDetails::PrepareColorSlots(const float eye[3], const DetailSlotRect& window, DetailStats& stats)
 {
     if (m_readyColorWindow == window)
-    {
-        PruneSharedSlots();
         return;
-    }
 
     m_readyColorWindow.reset();
     const auto [xMin, xMax, zMin, zMax] = window;

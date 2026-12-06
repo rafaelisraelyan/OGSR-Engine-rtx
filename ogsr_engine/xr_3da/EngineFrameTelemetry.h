@@ -33,12 +33,18 @@ struct NativeFrameSample
     double gpuMs = 0.0, gpuShadowMs = 0.0, gpuSceneMs = 0.0;
 };
 
+enum class PresentSource : uint8_t { None, Native, R4 };
+
 double TimingPercentile(std::span<const double> sorted, double percent) noexcept;
 
 struct EngineFrameSample
 {
     uint64_t frameIndex = 0;
     uint64_t timestampUs = 0;
+    uint64_t presentQpc = 0;
+    PresentSource presentSource = PresentSource::None;
+    bool windowActive = false;
+    bool windowForeground = false;
 
     // Главный поток: inclusive/exclusive интервалы on_idle + message_loop
     double totalFrameMs = 0.0;
@@ -91,6 +97,21 @@ public:
 
     void InitializeFromEnv();
     bool Enabled() const noexcept { return m_enabled; }
+    bool CollectPresentCorrelation() const noexcept { return m_csv && !m_csvError && m_windowAllMs.size() < m_csvLimit; }
+    void SetWindowState(bool active, bool foreground) noexcept
+    {
+        m_current.windowActive = active;
+        m_current.windowForeground = foreground;
+    }
+    void SetPresentCorrelation(PresentSource source, uint64_t qpc) noexcept
+    {
+        if (qpc != 0)
+        {
+            m_current.presentQpc = qpc;
+            m_current.presentSource = source;
+        }
+    }
+    void MarkR4Present() noexcept;
 
     void BeginFrame(uint64_t frameIndex);
     void EndFrame(bool isPrecache);

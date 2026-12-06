@@ -2756,7 +2756,8 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
     {
         state.native.SetPresentationConfig(pending.presConfig);
         const uint64_t sceneFrame = sceneRecorded ? state.nativeScenePresents + 1 : state.nativeDiagnosticPresents + 1;
-        hr = state.native.Present(owner, draws != 0 ? sceneFrame : 0);
+        hr = state.native.Present(owner, draws != 0 ? sceneFrame : 0,
+            ogsr_telemetry::EngineFrameTelemetry::Instance().CollectPresentCorrelation());
     }
     const auto presentEnd = FrameClock::now();
     const auto& present = state.native.LastPresentation();
@@ -2850,7 +2851,9 @@ void RenderPreparedNativeFrame(BridgeStateData& state)
         attribution.gpuShadowMs = completedGpu.shadowMilliseconds;
         attribution.gpuSceneMs = completedGpu.sceneMilliseconds;
     }
-    ogsr_telemetry::EngineFrameTelemetry::Instance().SetNativeFrame(attribution);
+    auto& frameTelemetry = ogsr_telemetry::EngineFrameTelemetry::Instance();
+    frameTelemetry.SetNativeFrame(attribution);
+    frameTelemetry.SetPresentCorrelation(ogsr_telemetry::PresentSource::Native, present.qpc);
     if (FAILED(hr))
     {
         state.nativeFailed = true;

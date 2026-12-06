@@ -104,6 +104,7 @@ public:
 
     void process_level()
     {
+        ZoneScopedN("AI level path update");
         m_object->m_wait_for_distributed_computation_2 = false;
         process();
     }

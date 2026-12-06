@@ -245,6 +245,8 @@ void CRenderDevice::on_idle()
         frameTelemetry.InitializeFromEnv();
         const bool telemetryEnabled = frameTelemetry.Enabled();
         frameTelemetry.BeginFrame(dwFrame);
+        if (frameTelemetry.CollectPresentCorrelation())
+            frameTelemetry.SetWindowState(b_is_Active != FALSE, m_hWnd && GetForegroundWindow() == m_hWnd);
         if (telemetryEnabled)
             frameTelemetry.SetWin32MsgMs(m_lastWin32MsgMs);
 

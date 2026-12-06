@@ -205,6 +205,7 @@ void CLevelSoundManager::Unload()
 
 void CLevelSoundManager::Update()
 {
+    ZoneScopedN("Level sound and music updates");
     if (Device.Paused())
         return;
     if (Device.dwPrecacheFrame != 0)

@@ -1365,7 +1365,7 @@ HRESULT GameDx12NativeFrame12::BeginScreenOverlay(ID3D12GraphicsCommandList*& li
     return S_OK;
 }
 
-HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame)
+HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame, bool correlate)
 {
     if (!m_recording || m_unknown)
         return E_FAIL;
@@ -1574,11 +1574,14 @@ HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame)
     }
 
     const auto presenting = now();
+    LARGE_INTEGER qpc{};
     HRESULT hr;
     {
 #ifdef TRACY_ENABLE
         ZoneScopedN("DX12 Swapchain Present");
 #endif
+        if (correlate)
+            (void)QueryPerformanceCounter(&qpc);
         hr = m_swapchain->Present(pacing.syncInterval, presentFlags);
     }
     // Успешный Signal подтверждает отправку. При потере устройства до
@@ -1591,7 +1594,7 @@ HRESULT GameDx12NativeFrame12::Present(const Owner& owner, uint64_t sceneFrame)
     m_lastPresentTimestamp = hr == S_OK ? Clock::now() : Clock::time_point{};
     const auto attempt = ++m_presentAttempts;
     m_lastPresentation = {attempt, hr, fullscreenResult, pacing.syncInterval, presentFlags,
-        pacing.fpsLimit, m_refreshHz, effective.uncapped, fullscreen != FALSE};
+        pacing.fpsLimit, m_refreshHz, effective.uncapped, fullscreen != FALSE, static_cast<uint64_t>(qpc.QuadPart)};
     if (attempt == 1 || attempt % 120 == 0)
     {
         Msg("ph_dx12_present: attempt=%llu accepted=%d hr=0x%08X sync_interval=%u tearing=%d uncapped=%d "

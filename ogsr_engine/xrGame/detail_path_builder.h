@@ -58,7 +58,11 @@ public:
             m_object->m_path_state = CMovementManager::ePathStatePathVerification;
     }
 
-    void process() { process_impl(); }
+    void process()
+    {
+        ZoneScopedN("AI detail path update");
+        process_impl();
+    }
 
     IC void remove()
     {

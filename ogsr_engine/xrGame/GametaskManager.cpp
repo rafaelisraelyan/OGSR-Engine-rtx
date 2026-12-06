@@ -156,6 +156,7 @@ void CGameTaskManager::SetTaskState(const shared_str& id, ETaskState state)
 
 void CGameTaskManager::UpdateTasks()
 {
+    ZoneScopedN("Game task updates");
     if (Device.Paused())
         return;
 

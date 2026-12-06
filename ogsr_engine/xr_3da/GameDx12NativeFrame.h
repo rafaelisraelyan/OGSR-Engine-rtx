@@ -155,6 +155,7 @@ public:
         HRESULT fullscreenResult = E_UNEXPECTED;
         uint32_t syncInterval = 0, flags = 0, fpsLimit = 0, refreshHz = 0;
         bool uncapped = false, fullscreen = false;
+        uint64_t qpc = 0;
     };
 
     struct GpuTiming
@@ -186,7 +187,7 @@ public:
     // is valid only until Cancel/Present. Never use the initial Recording
     // after BeginColorList has switched the active command list.
     HRESULT BeginScreenOverlay(ID3D12GraphicsCommandList*& list) noexcept;
-    HRESULT Present(const Owner& owner, uint64_t sceneFrame);
+    HRESULT Present(const Owner& owner, uint64_t sceneFrame, bool correlate = false);
     HRESULT Cancel() noexcept;
     HRESULT Drain(const Owner& owner) noexcept;
     bool CompletionUnknown() const noexcept { return m_unknown; }

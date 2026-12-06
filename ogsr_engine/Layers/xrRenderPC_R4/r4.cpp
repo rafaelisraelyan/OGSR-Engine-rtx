@@ -7,6 +7,7 @@
 #include "../../xr_3da/xr_object.h"
 #endif
 #include "r4.h"
+#include "../../xr_3da/EngineFrameTelemetry.h"
 #include "../xrRender/fbasicvisual.h"
 #include "../../xr_3da/CustomHUD.h"
 #include "../../xr_3da/igame_persistent.h"
@@ -1272,6 +1273,7 @@ void CRender::End()
         {
             ZoneScopedN("Present");
 
+            ogsr_telemetry::EngineFrameTelemetry::Instance().MarkR4Present();
             if (psDeviceFlags.test(rsVSync))
             {
                 // 512: DXGI_PRESENT_ALLOW_TEARING - allows for true V-Sync off with flip model

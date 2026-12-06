@@ -92,6 +92,10 @@ void EngineFrameTelemetry::OpenCsv()
         return;
     }
     (void)std::setvbuf(m_csv, m_csvBuffer.data(), _IOFBF, m_csvBuffer.size());
+    LARGE_INTEGER frequency{};
+    if (QueryPerformanceFrequency(&frequency))
+        Msg("ph_frame_present_correlation: pid=%lu qpc_hz=%llu",
+            GetCurrentProcessId(), static_cast<unsigned long long>(frequency.QuadPart));
     m_csvError = std::fputs(
         "window,frame,timestamp_us,session,epoch,present_attempt,present,gpu_present,gpu_frame,"
         "width,height,slot,draws,sync_interval,present_flags,fps_limit,nominal_refresh_hz,"
@@ -100,7 +104,7 @@ void EngineFrameTelemetry::OpenCsv()
         "camera_ms,capture_ms,bridge_ms,ttapi_submit_ms,r4_begin_ms,r4_render_ms,r4_capture_rt_ms,r4_end_ms,ttapi_wait_ms,"
         "d3d11_log_ms,ttapi_exec_ms,ttapi_sound_ms,ttapi_parallel_ms,ttapi_lua_ms,ttapi_seq_mt_ms,"
         "gv_total_ms,gv_io_ms,gv_register_ms,gv_scan_inclusive_ms,gv_pose_ms,gv_hemi_ms,gv_details_ms,"
-        "record_ms,submit_ms,slot_wait_ms,limiter_ms,swapchain_present_ms,gpu_ms,gpu_shadow_ms,gpu_scene_ms\n", m_csv) == EOF;
+        "record_ms,submit_ms,slot_wait_ms,limiter_ms,swapchain_present_ms,gpu_ms,gpu_shadow_ms,gpu_scene_ms,present_qpc,present_source,window_active,window_foreground\n", m_csv) == EOF;
 }
 
 void EngineFrameTelemetry::WriteCsv(const EngineFrameSample& s) noexcept
@@ -141,6 +145,10 @@ void EngineFrameTelemetry::WriteCsv(const EngineFrameSample& s) noexcept
         append(value);
     for (const auto value : times)
         append(value, std::chars_format::fixed, 6);
+    append(s.presentQpc);
+    append(static_cast<unsigned>(s.presentSource));
+    append(static_cast<unsigned>(s.windowActive));
+    append(static_cast<unsigned>(s.windowForeground));
     if (m_csvError)
         return;
     pos[-1] = '\n';
@@ -195,6 +203,15 @@ void EngineFrameTelemetry::BeginFrame(uint64_t frameIndex)
     m_workerSeqParallelMs.store(0.0, std::memory_order_relaxed);
     m_workerSeqFrameMtMs.store(0.0, std::memory_order_relaxed);
     m_workerLuaGcMs.store(0.0, std::memory_order_relaxed);
+}
+
+void EngineFrameTelemetry::MarkR4Present() noexcept
+{
+    if (!CollectPresentCorrelation())
+        return;
+    LARGE_INTEGER counter{};
+    if (QueryPerformanceCounter(&counter))
+        SetPresentCorrelation(PresentSource::R4, static_cast<uint64_t>(counter.QuadPart));
 }
 
 void EngineFrameTelemetry::SetTtapiWorkerTimings(double totalMs, double soundMs, double seqParallelMs, double seqFrameMtMs) noexcept
