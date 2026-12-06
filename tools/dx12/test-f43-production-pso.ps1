@@ -103,7 +103,7 @@ if ($WorldOrder) {
     $native = $native.Replace('#include "stdafx.h"', $shim)
     $nativePath = Join-Path $out.FullName 'production-native-frame.cpp'
     [IO.File]::WriteAllText($nativePath, $native)
-    $extraSources = @($nativePath, "$engine/GameDx12ParticleRenderer.cpp")
+    $extraSources = @($nativePath, "$engine/GameDx12FrameComposition.cpp", "$engine/GameDx12ParticleRenderer.cpp")
 }
 Push-Location $out.FullName
 $prevErrorAction = $ErrorActionPreference

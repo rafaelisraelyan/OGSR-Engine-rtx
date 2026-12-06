@@ -180,3 +180,12 @@ Merged machine-readable matrix: [dx12-rev3-recovery-coverage.json](dx12-rev3-rec
 В приёмке GR проверить применимые Serial, Parallel, Verify, zero-worker fallback, scaling, детерминированное равенство пакетов, исключительное владение allocator и command list, ordered GPU submission, frame-slot reuse, resize, cancellation, retry и shutdown. Измерять CPU preparation, command recording, GR submit/wait и критический путь кадра. Количество workers и command lists служит контекстом этих измерений.
 
 TTAPI сохраняет планирование игровой работы, GR обслуживает допустимые рендер-задачи. Перекрытие TTAPI с Native rendering допускается после доказательства независимости задач, владения данными и времени жизни snapshot. Игровые подсистемы продолжают работать при замерах производительности.
+
+## 11. Shared HDR & Frame Composition от 7 декабря 2026 года
+
+Текущий статус **PARTIAL**. `FULL-HDR` подключает линейный FP16 SceneColor, локальные планы PassGraph для воды, distortion и финальной композиции, фиксированную экспозицию и штатные Camera PPE inputs. `FULL` является сравнительным LDR-профилем. Исторические результаты разделов 1–10 применяются к указанным там кандидатам. [ADR Shared HDR](dx12-shared-hdr-frame-composition-adr.md)
+
+- **HDR и PPE.** Адресный readback DisplayPass и цветового PPE прошёл на RTX и WARP отдельно с Debug Layer и GBV, в обоих слотах. Полная совместимость всех материалов по цвету, штатная экспозиция, bloom и actual PPE «Жарки» требуют проверки.
+- **Камера и GR.** Native capture обновляет производные матрицы при поздней публикации камеры после guard. GR готовит статические geometry/material packets в существующих cull ranges. Результат штатной `.anm` перезарядки, покадровое production равенство и выигрыш в CPU time остаются открытыми.
+- **Вода и тени.** Профиль HDR использует штатный R4 вес отражения поверхности, сохраняя прежние критерии SSR, DuDv и глубинную защиту. **SHADOW-TEMP-02**, **WATER-TEMP** и полная **WATER-OPTICS-01** остаются открытыми. GPU-проверки дисплейного прохода не заменяют эти сценарии.
+- **Ограничения релиза.** Игра агентом не запускалась. ARCH-8 **HOLD**, BODY-1 **ASSET BLOCKED**, F4.4/F4.5 **PARTIAL**, исторический Combined WARP GBV **FAIL/HOLD**.

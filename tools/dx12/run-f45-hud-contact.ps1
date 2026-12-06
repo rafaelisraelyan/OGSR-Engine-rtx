@@ -39,6 +39,7 @@ $record = [ordered]@{
         (Get-FileHash (Join-Path $PSScriptRoot 'test-f45-hud-contact.cpp')),
         (Get-FileHash (Join-Path $engine 'GameDx12StaticScene.cpp')),
         (Get-FileHash (Join-Path $engine 'GameDx12NativeFrame.cpp')),
+        (Get-FileHash (Join-Path $engine 'GameDx12FrameComposition.cpp')),
         (Get-FileHash (Join-Path $engine 'GameDx12HudContact.h')),
         (Get-FileHash (Join-Path $engine 'GameDx12HudLightingHlsl.h')),
         (Get-FileHash (Join-Path $engine 'GameDx12HudMaterial.h')),
@@ -85,7 +86,7 @@ try {
 @echo off
 call "%OGSR_TEST_VCVARS%" 10.0.26100.0 -vcvars_ver=14.44
 if errorlevel 1 exit /b 1
-cl /Bv /nologo /EHsc /std:c++20 /O2 /utf-8 /DNOMINMAX /DOGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE %OGSR_TEST_CONTACT_PRODUCTION% /D_CRT_SECURE_NO_WARNINGS /I. /I"%OGSR_TEST_ENGINE%" /I"%OGSR_TEST_RENDER%" /I"%OGSR_TEST_GR%" /I"%OGSR_TEST_MATH%" "%OGSR_TEST_TOOLS%\test-f45-hud-contact.cpp" native-frame.cpp %OGSR_TEST_CONTACT_EXTRA% /Fe:contact.exe /link d3d12.lib dxgi.lib d3dcompiler.lib dxguid.lib user32.lib
+cl /Bv /nologo /EHsc /std:c++20 /O2 /utf-8 /DNOMINMAX /DOGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE %OGSR_TEST_CONTACT_PRODUCTION% /D_CRT_SECURE_NO_WARNINGS /I. /I"%OGSR_TEST_ENGINE%" /I"%OGSR_TEST_RENDER%" /I"%OGSR_TEST_GR%" /I"%OGSR_TEST_MATH%" "%OGSR_TEST_TOOLS%\test-f45-hud-contact.cpp" native-frame.cpp "%OGSR_TEST_ENGINE%\GameDx12FrameComposition.cpp" %OGSR_TEST_CONTACT_EXTRA% /Fe:contact.exe /link d3d12.lib dxgi.lib d3dcompiler.lib dxguid.lib user32.lib
 exit /b %errorlevel%
 '@ | Set-Content -Encoding ascii compile.cmd
     $prevErrorAction = $ErrorActionPreference

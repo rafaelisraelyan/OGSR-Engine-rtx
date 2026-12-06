@@ -15,6 +15,7 @@ if ($BuildOnly) { $CsmWarpOnly = $true }
 if ($DescriptorTestsOnly -and $CsmWarpOnly) { throw 'Выберите один режим тестирования.' }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $engine = Join-Path $root 'ogsr_engine/xr_3da'
+$compositionSource = @()
 $nativeFile = 'GameDx12NativeFrame.cpp'
 $sceneFile = 'GameDx12StaticScene.cpp'
 if ($PSBoundParameters.ContainsKey('WaterSourceRef')) {
@@ -55,6 +56,9 @@ if ($PSBoundParameters.ContainsKey('WaterSourceRef')) {
     $sceneBlob = Get-WaterBlobId $sceneFile
     $native = Read-WaterBlob $nativeBlob
     $scene = Read-WaterBlob $sceneBlob
+    if ($native.Contains('m_displayPass')) {
+        $compositionBlob = Get-WaterBlobId 'GameDx12FrameComposition.cpp'
+    }
 
     # NativeFrame компилируется с общими заголовками fixture. Сверяем точные
     # байты заголовков shader/ABI и локальные транзитивные include NativeFrame.
@@ -84,8 +88,15 @@ if ($PSBoundParameters.ContainsKey('WaterSourceRef')) {
 } else {
     $native = Get-Content -LiteralPath (Join-Path $engine $nativeFile) -Raw
     $scene = Get-Content -LiteralPath (Join-Path $engine $sceneFile) -Raw
+    $compositionSource = @((Join-Path $engine 'GameDx12FrameComposition.cpp'))
 }
 $output = New-Item -ItemType Directory -Path $OutputDirectory
+if ($compositionBlob) {
+    $compositionPath = Join-Path $output.FullName 'GameDx12FrameComposition.cpp'
+    Read-WaterBlob $compositionBlob | Set-Content -LiteralPath $compositionPath -Encoding utf8
+    $compositionSource = @($compositionPath)
+    Write-Host "WaterSourceRef composition=$compositionBlob"
+}
 $math = Join-Path $root '3rd_party/Src/DirectXMath/DirectXMath/Inc'
 $gr = Join-Path $root 'ogsr_engine/Layers/JobSystem'
 $vc = 'C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/VC/Tools/MSVC/14.44.35207'
@@ -231,7 +242,9 @@ try {
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
     }
     $argsForWarp = '/DOGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE',"/I$gr/include",
-        "$PSScriptRoot/test-f43-csm-warp.cpp",$nativePath,'/Fe:csm-warp.exe','/link',
+        "$PSScriptRoot/test-f43-csm-warp.cpp",$nativePath
+    $argsForWarp += $compositionSource
+    $argsForWarp += '/Fe:csm-warp.exe','/link',
         $JobLibrary,'d3d12.lib','dxgi.lib','d3dcompiler.lib','dxguid.lib','user32.lib'
     if ($env:OGSR_BH_BUDGET_GUARD) {
         & $env:OGSR_BH_BUDGET_GUARD -Phase 'gpu/csm-compile-link' -ProjectedBytes 32MB

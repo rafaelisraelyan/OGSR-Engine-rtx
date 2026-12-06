@@ -824,5 +824,29 @@
       ],
       "ttapi": "Игровая работа остаётся в TTAPI. Перекрытие с Native rendering требует доказанной независимости задач, ownership и snapshot lifetime. GR workers получают immutable данные; live game objects, mutable camera state, VFS и незащищённая регистрация остаются у владельца. Порядок зависимых GPU-проходов и игровые подсистемы сохраняются."
     }
+  },
+  "latestSharedHdrComposition": {
+    "date": "2026-12-07",
+    "baseHead": "a34bd461c70db9209fb3a16b9908c6577b3a24a1",
+    "baseTree": "9c1c26a855a35c43baac2ccd66fe572c07a41fcd",
+    "disposition": "PARTIAL / owner runtime and independent review pending",
+    "adr": "docs/dx12-shared-hdr-frame-composition-adr.md",
+    "gates": {
+      "HDR-FOUNDATION-01": "PARTIAL — production path wired, targeted FP16 and display readbacks PASS",
+      "HDR-FOUNDATION-02": "PARTIAL — production formats migrated, authored stock blend and asset parity open",
+      "ARCH-5": "PARTIAL — production water, distortion and display/PPE graph recording, full lifecycle gate open",
+      "POST-PP-01": "PARTIAL — owner snapshot and GPU consumer wired, actual anomaly and temporal checks open",
+      "CAM-EFFECTOR-01": "PARTIAL — final Native matrix guard, controlled reload reproduction open",
+      "SHADOW-TEMP-02": "OPEN — inherited World and HUD owner FAIL",
+      "WATER-OPTICS-01": "PARTIAL — HDR R4 Fresnel weight; other components and visual parity open",
+      "WATER-TEMP": "OPEN — inherited owner FAIL",
+      "WATER-STEP": "OPEN — inherited owner PARTIAL",
+      "GR-production": "PARTIAL — static geometry/material packets added, full runtime parity open",
+      "PERFORMANCE": "OPEN — no current gameplay A/B or timings",
+      "Combined WARP GBV": "FAIL/HOLD — historical; scoped DisplayPass WARP GBV PASS",
+      "ARCH-8": "HOLD",
+      "BODY-1": "ASSET BLOCKED",
+      "F4.4/F4.5": "PARTIAL"
+    }
   }
 }
