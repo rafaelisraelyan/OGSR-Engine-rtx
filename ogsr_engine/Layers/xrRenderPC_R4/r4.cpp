@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #ifdef OGSR_ENABLE_EXPERIMENTAL_DX12_GAME_BRIDGE
 #include "../../xr_3da/GameDx12ParticleCapture.h"
+#include "../../xr_3da/GameDx12ParticleMaterials.h"
 #include "../../xr_3da/GameDx12Hud.h"
 #include "../../xr_3da/GameDx12HudEmissive.h"
 #include "../../xr_3da/GameDx12HudMaterial.h"
