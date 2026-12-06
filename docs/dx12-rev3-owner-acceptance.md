@@ -1,5 +1,9 @@
 # OGSR RTX — Gameplay Recovery rev. 3: Owner Acceptance & Open Issues
 
+**Текущий статус — PARTIAL / PUBLISHED FOR ARCHITECTURAL REVIEW.** Игровой кандидат [`8c37dbe66`](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/commit/8c37dbe66803d38801f4d27e16c63bc06f79aaf8), дерево `4b3f2d2bd2f0f4b00ed4a97e9ab19e1c64faf443`. Последняя оценка владельца и условия дальнейшего ревью приведены в разделах 8–10. [Матрица покрытия](dx12-rev3-recovery-coverage.json)
+
+## Исторический протокол от 5 декабря 2026 года
+
 **Status:** `OWNER-TEST PARTIAL / PUBLISHED FOR INDEPENDENT REVIEW`  
 **Date:** 2026-12-05  
 **Repository:** `https://github.com/rafaelisraelyan/OGSR-Engine-rtx`  
@@ -134,3 +138,45 @@ Merged machine-readable matrix: [dx12-rev3-recovery-coverage.json](dx12-rev3-rec
 - **Pacing.** Лог перехода 30 → 70 FPS пересчитан. QPC и состояние окна встроены в CSV для корреляции Native/R4 с PresentMon/ETW. Причина перехода остаётся открытой до целевой записи swapchain. Состояние opt-in режимов производительности сохранено, CPU fixtures прошли.
 
 Технические run logs, исходники стендов, заморозка исходников и парная поставка сопровождаются отдельным evidence bundle. Статус визуального и производительного паритета определяется последующей игровой приёмкой.
+
+## 8. Последний Owner Test на `8c37dbe66`
+
+Наблюдения владельца зафиксированы 7 декабря 2026 года. Разделы 1–7 сохраняют оценки предыдущих кандидатов и техническое покрытие.
+
+- **HUD-LIGHT — PARTIAL.** Пересвет оружия значительно уменьшен. По оценке владельца оружие выглядит корректнее, местами слегка недосвечено. Нужен controlled R4 comparison в одинаковых условиях.
+- **SHADOW-TEMP-01 — FAIL.** Владелец отметил временную нестабильность и мировых теней, и теней HUD/оружия.
+- **WATER-REFRACT-02.** Техническое улучшение сохранено. **WATER-STEP — PARTIAL:** реакция на шаги редкая и запаздывающая. **WATER-IMPACT — PARTIAL:** искажение возникает и резко исчезает. **WATER-TEMP — FAIL** по наблюдаемому затуханию.
+- **WATER-OPTICS-01 — OPEN.** В сравнительных видео Native и R4 отличаются блики, отражения и общий вид воды. Камера и игровое время совпадают частично. Для выводов об оптике нужен контролируемый повтор с совпадающими ракурсом, игровым временем и погодой.
+- **Освещение и камера.** Владельцу освещение DX11 кажется более реалистичным и приятным. В Native отсутствует красный постпроцесс, наблюдаемый в R4 при воздействии жарки. Движение камеры при перезарядке нужно сопоставить с R4.
+
+Оценки непроверенных направлений сохранены. Gameplay Recovery и F4.4/F4.5 остаются **PARTIAL**, ARCH-8 — **HOLD**, BODY-1 — **ASSET BLOCKED**, Combined WARP GBV — **FAIL/HOLD**. [Parity tracker](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/14)
+
+## 9. Открытые гейты архитектурного ревью
+
+- **Shared HDR & Lighting Foundation — предложение Tech Lead по очередности.** Native `ToDisplay()` ограничивает цвет через `saturate(color)` до записи в `R8G8B8A8_UNORM`. Оригинальный OGSR R4 и закреплённый IX-Ray используют FP16 для промежуточного цвета и накопления света. Предложение — приоритизировать уже предусмотренную дорожной картой общую HDR/lighting основу перед дальнейшей массовой калибровкой материалов и воды. Очередность подлежит независимому ревью и отдельному согласованию реализации. [Дорожная карта](https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/66a1b1d075fcaeb80b3679b1da01108f558fbe85/docs/08-roadmap.md) · [IX-Ray render targets](https://github.com/ixray-team/ixray-1.6-stcop/blob/411442914a0d74b815a268dc8db2d849987faf20/src/Layers/xrRenderPC_R4/r4_rendertarget.cpp)
+- **POST-PP-01 — OPEN.** Штатная цепочка `CCustomZone → CZoneEffector → CCameraManager → IRender_Target → phase_pp → postprocess.ps`. У проверенного Native dispatch отсутствует полноценный consumer общего PPE. Следующий согласованный срез должен восстановить общий контракт Camera PPE и порядок композиции, включая параметры, смешивание и жизненный цикл эффектора. Красный постпроцесс жарки служит сценарием проверки этого контракта.
+- **CAM-EFFECTOR-01 — OPEN.** В `player_hud.cpp` штатные `camera_effects\weapon\*.anm` загружаются через `CAnimatorCamEffector`. Native захватывает матрицы `Device`. Для диагностики нужно сопоставить одну и ту же перезарядку и порядок `effector update → ApplyDevice → OnCameraUpdated → immutable camera snapshot`. Причина расхождения пока не установлена.
+- **SHADOW-TEMP-01 — FAIL в World и HUD.** Для контролируемого сравнения проверить CSM fitting и snapping, состав caster set, projection, receiver и PCF при движении камеры и анимации. Подбор bias сам по себе гейт не закрывает.
+- **WATER-OPTICS-01 и WATER-TEMP.** Различать геометрические волны, оптический shading, рефракцию и временные взаимодействия. Для изменений сохранять новый DuDv displacement и foreground/submerged depth protection. Для шагов и попаданий сопоставить начало реакции и затухание; для оптики использовать согласованные кадры R4 и Native.
+
+## 10. Обязательная архитектура и интеграция GR
+
+Требования действуют для всех последующих production-изменений Native DX12. Применяются [Unified Rendering Architecture](dx12-unified-rendering-architecture.md) и [Modular Production ADR](dx12-modular-production-adr.md). OGSR R4 задаёт эталон штатного игрового поведения. IX-Ray служит дополнительным математическим и архитектурным ориентиром. Решения по реализации принимаются в рамках собственной DX12-архитектуры OGSR RTX.
+
+Переиспользовать единый `NativeFrame` owner, одно устройство D3D12, существующие очереди и fence timelines, Geometry Registry, Texture Registry, Shared Material System, дескрипторную инфраструктуру и GR Job System. Сохранять immutable frame snapshots, проверку session/epoch/generation, детерминированный порядок отправки и cancel/drain/quarantine. Feature-specific обязанности постепенно выделять из `GameDx12Bridge` и `GameDx12StaticScene` в целевые модули, сохраняя там оркестрацию и согласованные точки интеграции. Конкурирующие renderer, registries, resource managers и job systems исключены.
+
+Для каждого нового production-компонента описать:
+
+1. Операции, выполняемые только потоком владельца.
+2. Состав и время публикации immutable snapshot.
+3. Независимую подготовку, допустимую в GR.
+4. Независимые command lists и исключительное владение allocator и list.
+5. Зависимости, требующие join, barrier или фиксированного порядка отправки.
+6. Ресурсы каждого frame slot и момент безопасного повторного использования.
+7. Детерминизм результата, обработку отказов и время жизни ресурсов.
+
+Требования распространяются на Shared HDR & Lighting Foundation, Material System, World/HUD lighting, CSM и local shadows, Water/Glass/Particles, Camera PPE, frame composition и F4-PBR. Доступ к live game objects, mutable camera state, VFS и незащищённой регистрации ресурсов остаётся на потоке владельца. Зависимые GPU-проходы сохраняют порядок, установленный их барьерами и контрактами данных.
+
+В приёмке GR проверить применимые Serial, Parallel, Verify, zero-worker fallback, scaling, детерминированное равенство пакетов, исключительное владение allocator и command list, ordered GPU submission, frame-slot reuse, resize, cancellation, retry и shutdown. Измерять CPU preparation, command recording, GR submit/wait и критический путь кадра. Количество workers и command lists служит контекстом этих измерений.
+
+TTAPI сохраняет планирование игровой работы, GR обслуживает допустимые рендер-задачи. Перекрытие TTAPI с Native rendering допускается после доказательства независимости задач, владения данными и времени жизни snapshot. Игровые подсистемы продолжают работать при замерах производительности.

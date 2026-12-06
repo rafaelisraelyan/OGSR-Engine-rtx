@@ -1,6 +1,6 @@
 {
   "task": "OGSR Gameplay Recovery rev. 3 — Owner-Test Checkpoint & Recovery Coverage Matrix",
-  "status": "OWNER-TEST PARTIAL / PUBLISHED FOR INDEPENDENT REVIEW",
+  "status": "PARTIAL / PUBLISHED FOR ARCHITECTURAL REVIEW",
   "ownerAcceptance": "PARTIAL (2026-12-05 on candidate b0324a654; gameplay recovery rev. 3 NOT fully accepted)",
   "independentAcceptance": "PENDING",
   "base": {
@@ -681,5 +681,148 @@
         "oracle": "SC1+SC2 content cache, SB1 batch plan, SCU1 cull, CL1 cluster fixtures"
       }
     ]
+  },
+  "latestOwnerCheckpoint": {
+    "status": "PARTIAL / PUBLISHED FOR ARCHITECTURAL REVIEW",
+    "recordedOn": "2026-12-07",
+    "candidateCommit": "8c37dbe66803d38801f4d27e16c63bc06f79aaf8",
+    "candidateTree": "4b3f2d2bd2f0f4b00ed4a97e9ab19e1c64faf443",
+    "previousLocalCandidate": "9acf326dfcf57e15e5ab5594db8862ae56d803e3",
+    "previousPublishedHead": "60aab771e336d0b6cea91f62ca3d61ead3bf276b",
+    "historicalMatrixStatus": "OWNER-TEST PARTIAL / PUBLISHED FOR INDEPENDENT REVIEW",
+    "evidence": "Наблюдения владельца; история технических проверок и предыдущие оценки сохранены.",
+    "gates": [
+      {
+        "id": "HUD-LIGHT",
+        "state": "PARTIAL",
+        "observation": "Пересвет значительно уменьшен. Оружие выглядит корректнее, местами слегка недосвечено.",
+        "next": "Контролируемое сравнение с OGSR R4."
+      },
+      {
+        "id": "SHADOW-TEMP-01",
+        "state": "FAIL",
+        "world": "FAIL",
+        "hudWeapon": "FAIL",
+        "next": "Сравнить CSM fitting, snapping, caster membership, projection, receiver и PCF."
+      },
+      {
+        "id": "WATER-REFRACT-02",
+        "state": "TECHNICAL IMPROVEMENT RETAINED",
+        "constraint": "Сохранить DuDv displacement, foreground rejection и submerged depth protection."
+      },
+      {
+        "id": "WATER-STEP",
+        "state": "PARTIAL",
+        "observation": "Редкая и запаздывающая реакция."
+      },
+      {
+        "id": "WATER-IMPACT",
+        "state": "PARTIAL",
+        "observation": "Distortion возникает и резко исчезает."
+      },
+      {
+        "id": "WATER-TEMP",
+        "state": "FAIL",
+        "observation": "Наблюдаемое затухание не прошло приёмку.",
+        "next": "Проверить время начала реакции и затухания отдельно от геометрических волн, оптики и рефракции."
+      },
+      {
+        "id": "WATER-OPTICS-01",
+        "state": "OPEN",
+        "observation": "Блики, отражения и общий вид воды различаются. Камера и игровое время на сравниваемых R4/Native видео не полностью совпадают.",
+        "next": "Контролируемый парный прогон."
+      },
+      {
+        "id": "POST-PP-01",
+        "state": "OPEN",
+        "observation": "Красный постпроцесс жарки виден в R4, в проверенном Native пути отсутствует полноценный PPE consumer.",
+        "reference": "CCustomZone → CZoneEffector → CCameraManager → IRender_Target → phase_pp → postprocess.ps",
+        "next": "Восстановить общий контракт Camera PPE и проверить композицию."
+      },
+      {
+        "id": "CAM-EFFECTOR-01",
+        "state": "OPEN",
+        "reference": "player_hud.cpp, camera_effects\\weapon\\*.anm, CAnimatorCamEffector",
+        "next": "Сопоставить обновление эффектора, ApplyDevice, OnCameraUpdated и immutable camera snapshot на одной перезарядке R4/Native; причина пока не установлена."
+      },
+      {
+        "id": "Shared HDR & Lighting Foundation",
+        "state": "PROPOSED PRIORITY / PENDING ARCHITECTURAL REVIEW",
+        "observation": "Владелец предпочитает общий вид освещения DX11. Native ToDisplay() ограничивает цвет перед RGBA8; OGSR R4 и IX-Ray используют FP16 intermediate color и light accumulation.",
+        "next": "Рассмотреть общую HDR/lighting основу перед массовой калибровкой материалов и воды в отдельном согласованном production scope."
+      }
+    ],
+    "preservedGates": {
+      "F4.4": "PARTIAL",
+      "F4.5": "PARTIAL",
+      "ARCH-8": "HOLD",
+      "BODY-1": "ASSET BLOCKED",
+      "Combined WARP GBV": "FAIL/HOLD"
+    },
+    "references": {
+      "roadmap": "https://github.com/rafaelisraelyan/OGSR-Engine-rtx/blob/66a1b1d075fcaeb80b3679b1da01108f558fbe85/docs/08-roadmap.md",
+      "parityTracker": "https://github.com/rafaelisraelyan/OGSR-Engine-rtx/issues/14",
+      "unified": "docs/dx12-unified-rendering-architecture.md",
+      "modular": "docs/dx12-modular-production-adr.md"
+    },
+    "productionArchitecture": {
+      "scope": [
+        "Shared HDR & Lighting Foundation",
+        "Material System",
+        "World/HUD lighting",
+        "CSM/local shadows",
+        "Water/Glass/Particles",
+        "Camera PPE",
+        "Frame composition",
+        "F4-PBR"
+      ],
+      "referencePolicy": "OGSR R4 — эталон штатного поведения. IX-Ray — дополнительный математический и архитектурный ориентир.",
+      "invariants": [
+        "Single NativeFrame owner",
+        "Single D3D12 device",
+        "Existing queue/fence timelines",
+        "Geometry Registry",
+        "Texture Registry",
+        "Shared Material System",
+        "Existing descriptor infrastructure",
+        "GR Job System",
+        "Immutable frame snapshots",
+        "Session/epoch/generation",
+        "Deterministic submission ordering",
+        "Cancel/drain/quarantine"
+      ],
+      "modularity": "Сохранять существующих владельцев. Постепенно выделять feature-specific обязанности из GameDx12Bridge и GameDx12StaticScene без дублирования renderer, registry, resource manager или scheduler.",
+      "componentContract": [
+        "Owner-thread operations",
+        "Immutable snapshot publication",
+        "Independent GR preparation",
+        "Independent command-list recording",
+        "Join/barrier/ordered submission",
+        "Frame-slot resource ownership and reuse",
+        "Deterministic results, failure handling and lifetime"
+      ],
+      "acceptance": [
+        "Serial",
+        "Parallel",
+        "Verify",
+        "Zero-worker fallback",
+        "Worker scaling",
+        "Deterministic packet equality",
+        "Exclusive allocator/command-list ownership",
+        "Ordered GPU submission",
+        "Frame-slot reuse",
+        "Resize",
+        "Cancellation",
+        "Retry",
+        "Shutdown"
+      ],
+      "measurements": [
+        "CPU preparation",
+        "Command recording",
+        "GR submit/wait",
+        "Frame critical path"
+      ],
+      "ttapi": "Игровая работа остаётся в TTAPI. Перекрытие с Native rendering требует доказанной независимости задач, ownership и snapshot lifetime. GR workers получают immutable данные; live game objects, mutable camera state, VFS и незащищённая регистрация остаются у владельца. Порядок зависимых GPU-проходов и игровые подсистемы сохраняются."
+    }
   }
 }
