@@ -848,5 +848,151 @@
       "BODY-1": "ASSET BLOCKED",
       "F4.4/F4.5": "PARTIAL"
     }
+  },
+  "latestSharedHdrOwnerCheckpoint": {
+    "date": "2026-12-11",
+    "testedCandidate": "4fa7c7aa927428270b419ca7b8b8cd64b9708476",
+    "testedTree": "e769a9ed71400fa9e3d91fd00991d39dfc213ef0",
+    "disposition": "PARTIAL / PUBLISHED FOR INDEPENDENT MULTI-AGENT REVIEW",
+    "independentReview": "PENDING",
+    "notes": "docs/dx12-rev3-owner-acceptance.md#12-owner-checkpoint-от-11-декабря-2026-года",
+    "gates": {
+      "SHADOW-TEMP-01": {
+        "status": "PARTIAL",
+        "priority": "P0",
+        "evidence": "OWNER_OBSERVATION",
+        "observation": "Выборочное улучшение на крупных статических объектах. Общая устойчивость не достигнута, ViewMode 19 нестабилен."
+      },
+      "HUD-SHADOW-TEMP": {
+        "status": "FAIL",
+        "priority": "P0",
+        "evidence": "OWNER_OBSERVATION",
+        "observation": "Нестабильны тени мелких деталей, оружия и HUD."
+      },
+      "Sun shadow spatial quality": {
+        "status": "FAIL",
+        "priority": "P0",
+        "evidence": "OWNER_OBSERVATION",
+        "observation": "Пикселизация, лесенки, зубчатые границы и полосатое самозатенение."
+      },
+      "FixedSun temporal stability": {
+        "status": "FAIL",
+        "priority": "P0",
+        "evidence": "OWNER_OBSERVATION",
+        "observation": "При диагностически фиксированном солнце однонаправленное смещение прекратилось, а мерцание, зубчатость и скачки сохранились.",
+        "pendingVerification": "Effective sun direction по runtime logs."
+      },
+      "DECAL-BLEND-01": {
+        "status": "FAIL",
+        "priority": "P0",
+        "evidence": "OWNER_OBSERVATION",
+        "observation": "Прямоугольное затемнение в помещениях, под объектами и снаружи с сохранением текстуры поверхности.",
+        "unverifiedHypothesis": "Neutral blend, alpha или цветовой домен overlay/decal. Требуется контролируемый R4 / FULL / FULL-HDR с изоляцией проходов."
+      },
+      "WATER-OPTICS-01": {
+        "status": "OPEN",
+        "evidence": "OWNER_OBSERVATION",
+        "observation": "Избыток прозрачности, малая мутность, различия бликов и отражений, более слабая связь с освещением, мелкий масштаб волн и отсутствие выраженной реакции на ветер.",
+        "preserve": [
+          "Bounded DuDv",
+          "Foreground/submerged depth protection",
+          "Strict SSR oracle"
+        ]
+      },
+      "WATER-STEP": {
+        "status": "PARTIAL",
+        "evidence": "HISTORICAL_OWNER_OBSERVATION",
+        "observation": "Редкая или запаздывающая реакция."
+      },
+      "WATER-IMPACT": {
+        "status": "PARTIAL",
+        "evidence": "HISTORICAL_OWNER_OBSERVATION",
+        "observation": "Резкое исчезновение локального distortion."
+      },
+      "WATER-TEMP": {
+        "status": "FAIL",
+        "evidence": "HISTORICAL_OWNER_OBSERVATION"
+      },
+      "Environment fog parity": {
+        "status": "OPEN",
+        "evidence": "OWNER_OBSERVATION",
+        "observation": "В R4 туман плотнее и дальняя геометрия растворяется плавнее."
+      },
+      "Anomaly emissive / bloom / composition": {
+        "status": "OPEN",
+        "evidence": "OWNER_OBSERVATION",
+        "observation": "В R4 свечение аномалий сильнее взаимодействует с изображением окружения. Конкретный проход не локализован."
+      },
+      "PERFORMANCE": {
+        "status": "OPEN",
+        "evidence": "OWNER_OBSERVATION",
+        "nativeFpsApprox": [
+          70,
+          80
+        ],
+        "r4FpsApprox": "120+",
+        "controlledAB": false,
+        "pendingVerification": "Конфигурации и CPU/GPU critical path. Новые игровые логи ожидаются отдельно."
+      },
+      "POST-PP-01": {
+        "status": "OPEN",
+        "evidence": "EXISTING_TECHNICAL_COVERAGE",
+        "pendingVerification": "Игровая последовательность Camera PPE."
+      },
+      "CAM-EFFECTOR-01": {
+        "status": "OPEN",
+        "evidence": "EXISTING_TECHNICAL_COVERAGE",
+        "pendingVerification": "Паритет reload effector."
+      },
+      "HDR exposure / tonemapping": {
+        "status": "OPEN",
+        "evidence": "EXISTING_TECHNICAL_COVERAGE"
+      },
+      "HDR real-material composition": {
+        "status": "OPEN",
+        "evidence": "EXISTING_TECHNICAL_COVERAGE"
+      },
+      "Combined WARP GBV": {
+        "status": "FAIL/HOLD",
+        "evidence": "HISTORICAL_TECHNICAL_RESULT"
+      },
+      "ARCH-8": {
+        "status": "HOLD"
+      },
+      "BODY-1": {
+        "status": "ASSET BLOCKED"
+      },
+      "F4.4/F4.5": {
+        "status": "PARTIAL"
+      }
+    },
+    "confirmedSourceDefects": {
+      "status": "PENDING_LOCALIZATION",
+      "scope": "Новые наблюдения о тенях, прямоугольном затемнении и атмосфере. Конкретная причина в коде не подтверждена."
+    },
+    "technicalTests": {
+      "status": "EXISTING_SCOPE_PASS",
+      "scope": [
+        "Адресные DisplayPass и PPE readbacks",
+        "NativeFrame lifecycle",
+        "Strict SSR ViewMode 49 и адресный RTX Water/World Distortion 2×2",
+        "GR World/HUD Serial, Parallel и Verify"
+      ],
+      "source": "latestSharedHdrComposition"
+    },
+    "reviewContracts": [
+      "NativeFrame",
+      "Unified Rendering Architecture",
+      "Modular Production ADR",
+      "GameDx12PassGraph",
+      "Geometry/Texture Registry",
+      "Shared Material System",
+      "GR Job System",
+      "TTAPI ownership",
+      "Immutable snapshots",
+      "Frame-slot lifetime",
+      "Queue/fence synchronization",
+      "Cancel/drain/quarantine"
+    ]
   }
 }
