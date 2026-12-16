@@ -1,0 +1,7 @@
+# RTX 5070 Laptop GPU
+
+[Профиль и ограничения](V-DYNAMIC-WEATHER-MASTER-FIX-03/PERFORMANCE.md). Первичные CSV и jobs.txt расположены в [A](V-DYNAMIC-WEATHER-MASTER-FIX-03/runs), [B](V-DYNAMIC-WEATHER-MASTER-FIX-03/phaseB), [C](V-DYNAMIC-WEATHER-MASTER-FIX-03/phaseC). Имена run и key задают каталог и имя CSV. Сводные времена [A](V-DYNAMIC-WEATHER-MASTER-FIX-03/data/timing.csv), [B](V-DYNAMIC-WEATHER-MASTER-FIX-03/data/phaseB-timing.csv), [C](V-DYNAMIC-WEATHER-MASTER-FIX-03/data/phaseC-timing.csv). Интервал равен разности счётчиков × 1000 / frequency в мс. q0→q7 исключает первичный Noise, загрузку LUT, CPU и чтение результата. Первичный trace q4→q5 включает Prefilter и Interior. Чистая трассировка q11→q5.
+
+[Выборки](V-DYNAMIC-WEATHER-MASTER-FIX-03/data/phaseB-raw.csv) · [LOD](V-DYNAMIC-WEATHER-MASTER-FIX-03/data/phaseB-bands.csv) · [поле](V-DYNAMIC-WEATHER-MASTER-FIX-03/data/q1space.csv) · [история](V-DYNAMIC-WEATHER-MASTER-FIX-03/data/history.csv) · [FIX-02](V-DYNAMIC-WEATHER-MASTER-FIX-02/data).
+
+Q3b 1920×1080 занимает 142,8125 МиБ без readback. Буферы 32 и 16 байт на пиксель занимают 94,922 МиБ вместе. Остаток включает объёмы и служебные ресурсы. Средние 270,46 / 316,09 / 517,48 отсчёта относятся к Sparse/Mixed/Storm 160×90. Медианы восьми кадров Full HD составили 0,303 / 29,579 / 44,312 мс для Clear/Sparse/Partly. Mixed и Storm имеют одиночные 57,697 / 48,380 мс. Устойчивый профиль не подтверждён.

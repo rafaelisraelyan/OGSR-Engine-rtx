@@ -1,0 +1,26 @@
+{
+  "sha": {
+    "outer2.py": "9d9ac301aa70f961111a534bacd1834619e4c5871194654fdf363ebd1e95a933",
+    "check_outer2.py": "6146ce60ef4e351d1859ed0c831c8c8a22db8264c39f449cd55b9cfbf2873257",
+    "outer.json": "1b3b6f766bf8ea94cddc1e1bca61bb4d9d1356cbb00aabe4555d0e2e6331a72f"
+  },
+  "seeds": {
+    "71": {
+      "meanOpacity": 0.3811043807016234,
+      "mae": 0.1146593708548208,
+      "p95": 0.5544837162190315,
+      "gradientMAE": 0.11870762169756992,
+      "falseClear": 22,
+      "falseOpaque": 46
+    },
+    "277": {
+      "meanOpacity": 0.2967590046353782,
+      "mae": 0.12047268877982592,
+      "p95": 0.5796191304968084,
+      "gradientMAE": 0.12437669485982868,
+      "falseClear": 25,
+      "falseOpaque": 40
+    }
+  },
+  "newLF": "d3f9cfcdafb24ecba7f9afcaa7502fdce564d8243ce85d905bebdbc570475a93"
+}

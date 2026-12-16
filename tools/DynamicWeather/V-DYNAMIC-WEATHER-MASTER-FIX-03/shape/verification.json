@@ -1,0 +1,22 @@
+{
+  "Q1toQ2": [
+    "8ec55ae465acf9d99af9c3188d0586887bb330f4b9dee2d98aea6a9848afcc20",
+    "0035f74bc6e94f14aedbec3143401bbcc96a7178100c081e9bb56268e2b8f916"
+  ],
+  "initial": {
+    "form.py": "cd7f685144e23a57ad42ca92d0175ff17d10bcaf743ce58ca48e44ce759b2f88",
+    "check_form.py": "ab685a94c79bd5d029d97b230c926e1a1fe097a76ca51b9ea97eef68338b64ee"
+  },
+  "check-form": "d7fc9c5661757a432271a6bdac4aac0dfce5e0e7edc7d81fd92146e0418d4800",
+  "check-form-b": "0ae6eaf6bcc82e0746ef794a37a5360665dcfc40b0fef6aaa413fad38e2c925a",
+  "field-error": "3cde3b8c5c07786321f84b3a78c4b1a554953bf4701a83fe303cc1cd17a249f9",
+  "residual": "c36f06324044230e696c2d5ca119dcccb3ea1c8e6cbba754b5fec5cddc8a7a6f",
+  "hdr-base": "46d36a48f036109d4e069c398fd7fab73b379f21da0e60834bed407af3f4148d",
+  "hdr-shape": "3cf55779687f941e7346d6b8691c7ec16b1dfcc9d050f165456395d0e216ace4",
+  "trilinear": {
+    "6": 5.329070518200751e-15,
+    "12": 7.105427357601002e-15,
+    "24": 7.105427357601002e-15
+  },
+  "script": "9f49cec76fa200bc2f8566ec138b3f217567c1a40460bc7fc14e94d452d32221"
+}

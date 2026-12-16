@@ -1,0 +1,4 @@
+﻿name,T95,Y95,Tmae,Ymae,activeT,activeY,coverage,covRef,dTmax,dYmax,equalT,equalGuide
+skip 1,0.0,0.0,0.0,0.0,0.0,0.0,0.2709722222222222,0.2709722222222222,0.0,0.0,True,True
+skip 14,0.0,0.0,0.0,0.0,0.0,0.0,0.46125,0.46125,0.0,0.0,True,True
+skip 6,0.0,0.0,0.0,0.0,0.0,0.0,0.66625,0.66625,0.0,0.0,True,True

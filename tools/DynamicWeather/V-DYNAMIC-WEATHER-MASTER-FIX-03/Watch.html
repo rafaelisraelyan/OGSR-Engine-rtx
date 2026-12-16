@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>OGSR RTX · FIX-03</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:24px clamp(14px,4vw,85px) 55px;max-width:2020px;background:#0e131a;color:#ecf0f3;font:16px/1.5 system-ui,sans-serif}
+header,.row,.st{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between}header{font-weight:600;letter-spacing:1.6px;color:#b9cddd;font-size:13px;border-bottom:1px solid #354453;padding-bottom:16px}header b{color:#ffd69d}
+h1{font-size:clamp(28px,3vw,48px);letter-spacing:-.04em;margin:28px 0 6px}h2{margin:34px 0 10px;font-size:25px}p,figcaption{color:#bcc8d3;max-width:88ch}p{margin:0 0 16px}
+button,select{background:#1b2633;border:1px solid #364451;border-radius:7px;padding:10px 14px;color:inherit;font:inherit;cursor:pointer}button[aria-pressed=true]{background:#bee6dd;color:#122324;border-color:#bee6dd}a{color:#a7dfdb;text-underline-offset:3px}nav{display:flex;gap:6px;flex-wrap:wrap}.stage{aspect-ratio:16/9;position:relative;margin:16px 0 8px;isolation:isolate;background:#000;overflow:hidden;border-radius:10px}.stage img{position:absolute;width:100%;height:100%;left:0;top:0}
+#left{clip-path:inset(0 50% 0 0)}#divider{position:absolute;top:0;height:100%;border-left:2px solid white;left:50%;pointer-events:none}
+.tag{position:absolute;top:12px;left:14px;background:#0c141ccf;padding:6px 12px;border-radius:6px;font-size:14px}#tagB{right:14px;left:auto}
+input{width:100%;accent-color:#bee6dd;cursor:ew-resize}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:18px}figure{margin:0;min-width:0}
+figure img{display:block;margin:10px 0}article{background:#15202b;padding:16px;border:1px solid #2e3b46;border-radius:10px}.sc{overflow:auto}#movies{display:flex;flex-wrap:wrap;gap:26px}#movies img{width:160px;height:90px}
+footer{margin-top:32px;border-top:1px solid #354453;padding-top:20px;display:flex;gap:20px;flex-wrap:wrap}strong{color:#ebf6f7}
+</style>
+<header><span>OGSR RTX　 /　 FIX-03　 /　 15.12.2026</span><b>PARTIAL　·　HOLD</b></header>
+<h1>Свет и форма облаков</h1>
+<p>Самостоятельный стенд D3D12 на RTX 5070 Laptop GPU. Земля заменена плоскостью. Экспозиция 0,72 и положения камеры совпадают. Слева — контроль, справа — Q3b или Q2. В обоих шейдерах таблица плоского слоя переоценивает свет в объёмном теле. Это исследовательские кадры.</p>
+<div class="row"><nav id="switch"><button data-key="side" aria-pressed="true">Боковой свет</button><button data-key="sparse" aria-pressed="false">Разреженные Cu</button><button data-key="storms" aria-pressed="false">Два фронта</button></nav>
+<label>Вариант　<select id="candidate"><option value="q3b">Q3b · проверка пропуска</option><option value="q2hd">Q2 · новая форма</option></select></label><label>Контроль　<select id="variant"><option value="r18">R18 · FIX-01</option><option value="p7match">P7 · FIX-02</option></select></label></div>
+<div class="stage" id="stage"><img id="right" alt="Новый вариант Q3b" src="media/q3bside.png"><img alt="Контрольный кадр" id="left" src="media/r18side.png"><div id="divider"></div><span class="tag" id="tagA">R18</span><span class="tag" id="tagB">Q3b</span></div>
+<input type="range" min="0" max="100" step="0.1" value="50" id="mix" aria-label="Граница сравнения">
+<div class="st"><a id="openA" href="media/r18side.png">Открыть контроль</a><a id="openB" href="media/q3bside.png">Открыть Q3b</a></div>
+<h2 id="timing"></h2><p id="note"></p>
+<p>Показаны одиночные кадры 1920 × 1080. Параметр Steps управляет длиной шага. Даже при равном значении число вычислений разное. По этим парам нельзя судить об устойчивом ускорении.</p>
+<h2>Фрагменты 100%</h2><p>640 × 360 без пересчёта пикселей. При масштабе окна 100% фрагменты показаны в исходном размере CSS. На узком экране доступна прокрутка.</p>
+<div class="grid"><figure><figcaption id="capA"></figcaption><div class="sc"><img id="cropA" alt="Контроль 1 к 1"></div></figure><figure><figcaption id="capB">Q3b</figcaption><div class="sc"><img id="cropB" alt="Новый вариант 1 к 1"></div></figure></div>
+<h2>Ещё три кадра Q3b</h2>
+<div class="grid"><figure><figcaption>Ясно</figcaption><a href="media/q3bclear.png"><img style="width:100%" src="media/q3bclear.png" alt="Ясно"></a><a href="media/crop-q3bclear.png">Фрагмент 100%</a></figure><figure><figcaption>Переменная облачность</figcaption><a href="media/q3bpartly.png"><img style="width:100%" src="media/q3bpartly.png" alt="Переменная облачность"></a><a href="media/crop-q3bpartly.png">Фрагмент 100%</a></figure><figure><figcaption>Смешанная погода</figcaption><a href="media/q3bmixed.png"><img style="width:100%" src="media/q3bmixed.png" alt="Смешанная погода"></a><a href="media/crop-q3bmixed.png">Фрагмент 100%</a></figure></div><h2>Облака у горизонта</h2>
+<p>Одна камера и одни параметры. Фрагменты 640 × 360 от (530, 658). Нажмите на фрагмент для просмотра полного кадра. Изменились только строки 794–941. В Q4b края стали мягче, но цепочка на одной высоте ещё заметна. Интерполяция квадратного корня может занижать плотность на границах.</p>
+<div class="grid"><figure><figcaption>Q3b · исходная сетка</figcaption><div class="sc"><a href="media/q3bsparse.png"><img alt="Q3b · исходная сетка" src="media/crop-q3bsparse.png" width="640" height="360"></a></div></figure><figure><figcaption>Q4 · привязка высоты к основанию</figcaption><div class="sc"><a href="media/q4sparse.png"><img alt="Q4 · привязка высоты к основанию" src="media/crop-q4sparse.png" width="640" height="360"></a></div></figure><figure><figcaption>Q4b · интерполяция корня плотности</figcaption><div class="sc"><a href="media/q4bsparse.png"><img alt="Q4b · интерполяция корня плотности" src="media/crop-q4bsparse.png" width="640" height="360"></a></div></figure></div>
+<h2>Q1 и Q3b в движении</h2><p>Другая серия. Восемь последовательных кадров 160 × 90 с движением камеры и ветром, seed 601. Слева рабочая трассировка, справа плотная проверка того же поля. Без истории. APNG без потерь, AVI/MJPEG для внешнего проигрывателя. APNG Q1 показывает 8 кадров/с, Q3b — 12,5. AVI показывает 12 кадров/с, шаг физического времени 0,08 с.</p>
+<div id="movies"></div>
+<h2>Короткие серии Full HD</h2>
+<p>Q3b, восемь кадров на сцену. Время на GPU от q0 до q7 без прогрева. Указаны медиана и 95-й процентиль. В Clear облачный проход пропускается. На Mixed запас T.Limit достиг 5 °C. Эту серию исключили, последующие не запускали.</p>
+<div class="grid"><article><strong>Ясно · 0,303 / 0,409 мс</strong><p>Цель 1 мс</p></article><article><strong>Редкие Cu · 29,579 / 34,434 мс</strong><p>Цель 2 мс</p></article><article><strong>Переменная · 44,312 / 48,648 мс</strong><p>Цель 3 мс</p></article></div>
+<h2>Границы проверки</h2><div class="grid"><article><strong>24 из 24 · Q1 и отдельно Q3b</strong><p>Критерии переноса в фиксированном представлении выполнены. Пространственная ошибка самого представления остаётся большой. Результат Q1 нельзя приписать Q2.</p></article><article><strong>Тепловая остановка</strong><p>При отдельной попытке Q1 в Full HD датчик показал 75,22 °C. Этот запуск исключён. Q3b измерен отдельно после решения владельца и настройки контроля. GBV прерван при освобождении устройства.</p></article></div>
+<footer><a href="CLOSEOUT.md">Выводы</a><a href="QUALIFICATION.csv">Проверки</a><a href="data/frames.csv">Кадры A</a><a href="data/frames-b.csv">Кадры B</a><a href="data/frames-c.csv">Кадры C</a><a href="PERFORMANCE.md">Профиль</a><a href="data/phaseC-timing.csv">Серии</a><a href="data/phaseB-timing.csv">GPU</a><a href="HANDOFF-STATE.md">Передача</a></footer>
+<script>
+const el=id=>document.getElementById(id);
+const scenes={side:[320,'84,526','Крупные выступы на боковой грани читаются лучше. Сохраняются выбеленные края и глубокая синяя тень внизу справа.'],sparse:[288,'40,883','Проверьте границы небольших Cu и повторяемость светлой полосы у горизонта. Локальный контраст в светах теряется.'],storms:[224,'72,524','Под левой массой остаётся тёмный извилистый контур. Справа тень слишком густая. Обе дождевые завесы видны на фоне плоскости.']};
+let key='side';
+function draw(){
+ const b=el('candidate').value,n=b==='q3b'?'Q3b':'Q2';const a=el('variant').value, tag=a==='r18'?'R18':'P7', [steps,ms,desc]=scenes[key];
+ el('left').src=el('openA').href='media/'+a+key+'.png';el('right').src=el('openB').href='media/'+b+key+'.png';
+ el('cropA').src='media/crop-'+a+key+'.png';el('cropB').src='media/crop-'+b+key+'.png';
+ el('capA').textContent=tag;el('tagA').textContent=tag+' · '+steps;el('tagB').textContent=n+' · 320';el('capB').textContent=n;el('openB').textContent='Открыть '+n;el('right').alt=n;
+ el('timing').textContent=n+' · '+(b==='q3b'?{side:'57,212',sparse:'30,006',storms:'48,380'}[key]:ms)+' мс';el('note').textContent=desc;
+ document.querySelectorAll('button[data-key]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.key===key)));
+}
+function move(){const v=Number(el('mix').value);el('divider').style.left=v+'%';el('left').style.clipPath='inset(0 '+(100-v)+'% 0 0)'}
+el('mix').oninput=move;el('variant').onchange=draw;el('candidate').onchange=draw;
+document.querySelectorAll('button[data-key]').forEach(b=>b.onclick=()=>{key=b.dataset.key;draw()});
+el('stage').onclick=e=>{let r=el('stage').getBoundingClientRect();el('mix').value=100*(e.clientX-r.left)/r.width;move()};
+for(const stage of ['q3b','q1'])for(const [id,title] of [[1,'Разреженные'],[6,'Смешанные'],[14,'Гроза']]){
+ const box=document.createElement('article');box.innerHTML='<strong>'+(stage==='q3b'?'Q3b':'Q1')+' · '+title+'</strong><div class="row">'+[stage==='q3b'?'work':'w','r'].map(k=>'<figure><img alt="'+title+'" src="media/'+stage+k+id+'.png"><a href="media/'+stage+k+id+'.avi">'+(k!=='r'?'Рабочий · 320':'Эталон · 3072')+' AVI</a></figure>').join('')+'</div>';el('movies').appendChild(box);
+}
+draw();move();
+</script></html>

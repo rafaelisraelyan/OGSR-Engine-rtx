@@ -1,0 +1,35 @@
+from pathlib import Path
+src=Path('src')
+s=(src/'p5.hlsl').read_text(encoding="utf-8")
+def sub(a,b):
+ global s
+ assert s.count(a)==1,a
+ s=s.replace(a,b)
+sub('Texture3D<float4> Mass:', 'Texture3D<float2> Mass:')
+sub('RWTexture3D<float4> MassOut:', 'RWTexture3D<float2> MassOut:')
+sub('Texture3D<float4> FarField:', 'Texture3D<float2> FarField:')
+sub('RWTexture3D<float4> FarOut:', 'RWTexture3D<float2> FarOut:')
+sub('Texture3D<float4> NearField:', 'Texture3D<float> NearField:')
+sub('RWTexture3D<float4> InnerOut:', 'RWTexture3D<float> InnerOut:')
+sub('InnerOut[i]=float4(density,0,0,0);','InnerOut[i]=density;')
+sub('float3(96,14.4,96)','float3(96,4.,96)')
+sub('17.5/72','17.5/20')
+sub('MassOut[i]=continuousMass(origin+(i+.5)/Mix);','MassOut[i]=continuousMass(origin+(i+.5)/Mix).xy;')
+sub('return Mass.SampleLevel(Clamp,uvw(p),0);','return float4(Mass.SampleLevel(Clamp,uvw(p),0),0,0);')
+sub('float4 v=Mass.SampleLevel(Clamp,uvw(p),0);','float4 v=float4(Mass.SampleLevel(Clamp,uvw(p),0),0,0);')
+sub('FarOut[i]=m*.125;','FarOut[i]=m.xy*.125;')
+(src/'p7.hlsl').write_text(s,encoding="utf-8")
+s=(src/'Weather.cpp').read_text(encoding='utf-8')
+sub('texture(2,32*grid,8*grid,UINT16(32*grid),DXGI_FORMAT_R16G16B16A16_FLOAT);','texture(2,32*grid,8*grid,UINT16(32*grid),DXGI_FORMAT_R16G16_FLOAT);')
+sub('texture(6,96,24,96,DXGI_FORMAT_R16G16B16A16_FLOAT);','texture(6,96,24,96,DXGI_FORMAT_R16G16_FLOAT);')
+sub('texture(7,192,72,192,DXGI_FORMAT_R16G16B16A16_FLOAT);','texture(7,192,20,192,DXGI_FORMAT_R16_FLOAT);')
+sub('pass(11,48,18,48)','pass(11,48,5,48)')
+sub('Res raw=buffer((empty||direct)?32:32ull*w*h),history[]={buffer(32ull*n),buffer(empty?32:32ull*n)},result=buffer(16ull*n);','''// Специализация полноразмерного кадра без накопления. Вход истории не читается.
+        check(direct && !(j.flags&1) && !(j.flags>>21) && !(j.options&8) && grid==6 && lit==6,"raw only");
+        Res raw=buffer(32),history[]={buffer(32ull*n),buffer(32)},result=buffer(16ull*n);''')
+sub('history[empty?0:(fi&1)]','history[0]')
+sub('history[1-(fi&1)]','history[1]')
+(src/'Compact.cpp').write_text(s,encoding="utf-8")
+s=Path('scripts/build.cmd').read_text(encoding="utf-8").replace('src\\Weather.cpp','src\\Compact.cpp')
+s=s.replace('set "SHADER=%~1.hlsl"\nif not "%~2"=="" set "SHADER=%~2.hlsl"','set "SHADER=p7.hlsl"')
+Path('scripts/compact.cmd').write_text(s,encoding='utf-8')

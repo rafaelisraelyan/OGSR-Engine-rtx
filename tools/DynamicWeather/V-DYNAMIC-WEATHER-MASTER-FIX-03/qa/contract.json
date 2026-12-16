@@ -1,0 +1,50 @@
+{
+  "graph": {
+    "barriers": [
+      [
+        0,
+        "Mass",
+        "COMMON",
+        "UAV"
+      ],
+      [
+        1,
+        "Mass",
+        "UAV",
+        "UAV"
+      ],
+      [
+        3,
+        "Mass",
+        "UAV",
+        "UAV"
+      ],
+      [
+        4,
+        "Mass",
+        "UAV",
+        "UAV"
+      ],
+      [
+        5,
+        "Mass",
+        "UAV",
+        "NPS"
+      ]
+    ],
+    "rejected": 6
+  },
+  "identity": {
+    "identities": 26,
+    "fenceChecks": 5
+  },
+  "projection": {
+    "rays": 432,
+    "maxPixelDepthError": 7.351896869067787e-10,
+    "maxDistanceToAxial": 1.7883502921862415
+  },
+  "transport": {
+    "combinationError": 2.220446049250313e-16,
+    "doubleFogError": 0.30000000000000004
+  }
+}

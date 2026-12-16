@@ -1,0 +1,242 @@
+{
+  "71": {
+    "reference": {
+      "meanOpacity": 0.39861568136933534,
+      "mae": 0.0,
+      "p95": 0.0,
+      "gradientMAE": 0.0,
+      "falseClear": 0,
+      "falseOpaque": 0
+    },
+    "check192": {
+      "meanOpacity": 0.39790216187858296,
+      "mae": 0.012024389260832909,
+      "p95": 0.06404198673472085,
+      "gradientMAE": 0.021323188282030975,
+      "falseClear": 1,
+      "falseOpaque": 0
+    },
+    "direct96": {
+      "meanOpacity": 0.3874452218094071,
+      "mae": 0.036802696376837946,
+      "p95": 0.22642611148892985,
+      "gradientMAE": 0.06389536698416882,
+      "falseClear": 10,
+      "falseOpaque": 0
+    },
+    "B8": {
+      "meanOpacity": 0.4824381558128599,
+      "mae": 0.13167453562768075,
+      "p95": 0.7027775751842364,
+      "gradientMAE": 0.1310273779265498,
+      "falseClear": 2,
+      "falseOpaque": 125,
+      "bias": 0.08382247444352459,
+      "same96mae": 0.1441175245309338
+    },
+    "B9": {
+      "meanOpacity": 0.3811043807016234,
+      "mae": 0.1146593708548208,
+      "p95": 0.5544837162190315,
+      "gradientMAE": 0.11870762169756992,
+      "falseClear": 22,
+      "falseOpaque": 46,
+      "bias": -0.017511300667711897,
+      "same96mae": 0.12318124614692016
+    },
+    "B10": {
+      "meanOpacity": 0.3653561083800534,
+      "mae": 0.051625443146352284,
+      "p95": 0.3142862970989862,
+      "gradientMAE": 0.07717888973466051,
+      "falseClear": 37,
+      "falseOpaque": 0,
+      "bias": -0.03325957298928192,
+      "same96mae": 0.024903788725451848
+    },
+    "queries": 221184,
+    "refined": 15688,
+    "uniqueNodes": 128278,
+    "better": false
+  },
+  "277": {
+    "reference": {
+      "meanOpacity": 0.3290718301216456,
+      "mae": 0.0,
+      "p95": 0.0,
+      "gradientMAE": 0.0,
+      "falseClear": 0,
+      "falseOpaque": 0
+    },
+    "check192": {
+      "meanOpacity": 0.3271199990276569,
+      "mae": 0.015108009655568435,
+      "p95": 0.08813674666360825,
+      "gradientMAE": 0.02539285264149567,
+      "falseClear": 0,
+      "falseOpaque": 0
+    },
+    "direct96": {
+      "meanOpacity": 0.3142430548926643,
+      "mae": 0.04234497966610754,
+      "p95": 0.2607974023359777,
+      "gradientMAE": 0.0685833229500068,
+      "falseClear": 16,
+      "falseOpaque": 0
+    },
+    "B8": {
+      "meanOpacity": 0.40334619644491165,
+      "mae": 0.13461876202821374,
+      "p95": 0.6912104600018778,
+      "gradientMAE": 0.13201101298957635,
+      "falseClear": 12,
+      "falseOpaque": 121,
+      "bias": 0.07427436632326612,
+      "same96mae": 0.14935884018368104
+    },
+    "B9": {
+      "meanOpacity": 0.2967590046353782,
+      "mae": 0.12047268877982592,
+      "p95": 0.5796191304968084,
+      "gradientMAE": 0.12437669485982868,
+      "falseClear": 25,
+      "falseOpaque": 40,
+      "bias": -0.03231282548626745,
+      "same96mae": 0.12846187819555788
+    },
+    "B10": {
+      "meanOpacity": 0.2820498173980918,
+      "mae": 0.06528063498474096,
+      "p95": 0.45200358115495104,
+      "gradientMAE": 0.0903062175003176,
+      "falseClear": 73,
+      "falseOpaque": 0,
+      "bias": -0.04702201272355382,
+      "same96mae": 0.035177402070830546
+    },
+    "queries": 221184,
+    "refined": 12513,
+    "uniqueNodes": 128318,
+    "better": false
+  },
+  "1801": {
+    "reference": {
+      "meanOpacity": 0.3646051331783067,
+      "mae": 0.0,
+      "p95": 0.0,
+      "gradientMAE": 0.0,
+      "falseClear": 0,
+      "falseOpaque": 0
+    },
+    "check192": {
+      "meanOpacity": 0.36173928521797416,
+      "mae": 0.014663897296398908,
+      "p95": 0.08718922684875702,
+      "gradientMAE": 0.024161370924639908,
+      "falseClear": 1,
+      "falseOpaque": 0
+    },
+    "direct96": {
+      "meanOpacity": 0.3422622567994728,
+      "mae": 0.04795705357062208,
+      "p95": 0.3045320535605802,
+      "gradientMAE": 0.08206809286272061,
+      "falseClear": 29,
+      "falseOpaque": 0
+    },
+    "B8": {
+      "meanOpacity": 0.43743798899756015,
+      "mae": 0.13285335388862993,
+      "p95": 0.7074383169894785,
+      "gradientMAE": 0.12943687259169273,
+      "falseClear": 24,
+      "falseOpaque": 119,
+      "bias": 0.07283285581925357,
+      "same96mae": 0.14862449811252576
+    },
+    "B9": {
+      "meanOpacity": 0.3336275679939567,
+      "mae": 0.11793948640355754,
+      "p95": 0.5847954729006559,
+      "gradientMAE": 0.1191818407639583,
+      "falseClear": 41,
+      "falseOpaque": 47,
+      "bias": -0.03097756518434991,
+      "same96mae": 0.1224631637701273
+    },
+    "B10": {
+      "meanOpacity": 0.3094289589920668,
+      "mae": 0.0715512174015359,
+      "p95": 0.4986809008747417,
+      "gradientMAE": 0.09405913264364026,
+      "falseClear": 91,
+      "falseOpaque": 0,
+      "bias": -0.05517617418623983,
+      "same96mae": 0.03616241553581672
+    },
+    "queries": 221184,
+    "refined": 15439,
+    "uniqueNodes": 128286,
+    "better": false
+  },
+  "2377": {
+    "reference": {
+      "meanOpacity": 0.26549551472875565,
+      "mae": 0.0,
+      "p95": 0.0,
+      "gradientMAE": 0.0,
+      "falseClear": 0,
+      "falseOpaque": 0
+    },
+    "check192": {
+      "meanOpacity": 0.26351075239344873,
+      "mae": 0.014688667641681169,
+      "p95": 0.08068865072816052,
+      "gradientMAE": 0.02490361067247572,
+      "falseClear": 1,
+      "falseOpaque": 0
+    },
+    "direct96": {
+      "meanOpacity": 0.25021914443148874,
+      "mae": 0.042601706579887426,
+      "p95": 0.26812370400333996,
+      "gradientMAE": 0.06902952279789741,
+      "falseClear": 25,
+      "falseOpaque": 0
+    },
+    "B8": {
+      "meanOpacity": 0.32091005144144996,
+      "mae": 0.1399279161946158,
+      "p95": 0.7033834616903946,
+      "gradientMAE": 0.13799063028595118,
+      "falseClear": 20,
+      "falseOpaque": 131,
+      "bias": 0.05541453671269422,
+      "same96mae": 0.1505918800359926
+    },
+    "B9": {
+      "meanOpacity": 0.2200693659122868,
+      "mae": 0.13207546984063506,
+      "p95": 0.6471866649409512,
+      "gradientMAE": 0.12910407715336483,
+      "falseClear": 43,
+      "falseOpaque": 39,
+      "bias": -0.04542614881646892,
+      "same96mae": 0.13396299199738085
+    },
+    "B10": {
+      "meanOpacity": 0.22045866438188894,
+      "mae": 0.06177486889770862,
+      "p95": 0.41160217852300046,
+      "gradientMAE": 0.08781365433476462,
+      "falseClear": 70,
+      "falseOpaque": 0,
+      "bias": -0.04503685034686677,
+      "same96mae": 0.032024626405152495
+    },
+    "queries": 221184,
+    "refined": 9061,
+    "uniqueNodes": 128304,
+    "better": true
+  }
+}

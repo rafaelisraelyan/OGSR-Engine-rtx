@@ -1,0 +1,1813 @@
+{
+  "sha": {
+    "srgb.h": "70c2f2eb4465e0afcc72622c4364a935d5615eb5a284a1828b4eb0dd95101a3a",
+    "tonemap_srgb.h": "57aa48b5ae6e2e2d58da0f67ca496615f24377d6b72dba88cb4fe8b77e02f94a",
+    "ACES.h": "13c2df03c664ec29667e76a9ac94aebf0c003cecb3984ede88c659ca90f42424",
+    "ACES_LMT.h": "850d9ec20c9f6e49c5646e21808f6dbb349782a311951a7d98f8dffacb7b893a",
+    "ACES_Color_Grading.h": "cca9d4ffd24229a1ac276d8a74c4e69e44bbb618c5eca059bd6f8926d86f8e91",
+    "ACES_settings.h": "d996b7c5e3c7dbe93da60aec1f2d682e7bb96af8b341005188337a429a2e28d9",
+    "LMT_Contrast_Reduction.h": "7288134be494490ea82ee4c8d70fce713ca2646750cbd71e1e7a56377d3c3d27",
+    "LMT_Blue_Fix.h": "084f1909b8a30d42e2fb6ab4d0458d901f00132c3a1a3f4c4480273b352e61f7",
+    "GameDx12FrameComposition.cpp": "0581068d8d9149e890d7427552de1c356b497bd7d28d0c1e7be30a02926c40ae",
+    "GameDx12Exposure.h": "7bf584ed50ed038791d93c047ba79e06531e035a5a0160f6734310248a6f6842",
+    "hdr.py": "aeff2c4d9cb9c095163db0928b423c7bc0ee464630ed93bf45dfa8d4af8c23a1",
+    "highlights.py": "c3bbde4d1c6b332ede34067ce089f21dc19e3a2697c9afcf471db6f6263bee30",
+    "sun.py": "01a6d225117f23d40fad316e65d73eaf5e715396c7a8232d4001993f89ae3a36",
+    "p7.hlsl": "431e576124224803300d42bc5c9823dbedaacaf2c9537ba97aa289ae0f5ce029"
+  },
+  "normalization": {
+    "source": 19.477874452256717,
+    "diskE": 0.8151446394368825,
+    "fraction": 0.041849773774593736,
+    "filtered": {
+      "180": 0.924996803595897,
+      "1080": 0.8181960930726956,
+      "2160": 0.815907502870647
+    },
+    "hgMean": 0.999999997561536,
+    "level": [
+      0.0,
+      0.01,
+      0.18,
+      0.5,
+      1.0,
+      2.0,
+      4.0,
+      8.0,
+      11.2,
+      16.0,
+      32.0,
+      64.0
+    ],
+    "stock": [
+      0.0,
+      0.010785037936218963,
+      0.16616222760290555,
+      0.3630949907908114,
+      0.5446423901664994,
+      0.7261898933145194,
+      0.8714280309518966,
+      0.9682535600547093,
+      0.9999996614164472,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "aces": [
+      0.0,
+      0.008719910943927314,
+      0.17340833016352522,
+      0.39597959493204166,
+      0.572147333707395,
+      0.7162251600572037,
+      0.8122088618252844,
+      0.8696007452792647,
+      0.8879381700393888,
+      0.9026673760453212,
+      0.9217142505872695,
+      0.9328314609918147
+    ],
+    "png": [
+      0.0,
+      0.003770279698073864,
+      0.26689893007278437,
+      0.6163069009780883,
+      0.8037974238395691,
+      0.9148550033569336,
+      0.973417043685913,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ]
+  },
+  "shots": {
+    "side": {
+      "r18lin": {
+        "linear": {
+          "bright": {
+            "pixels": 6697,
+            "pairs": 12116,
+            "delta": 0.062479220691484295
+          },
+          "outside": {
+            "pixels": 5097,
+            "pairs": 8940,
+            "delta": 0.06633788910730773
+          },
+          "mid": {
+            "pixels": 10415,
+            "pairs": 18416,
+            "delta": 0.10098515347349811
+          }
+        },
+        "meanUnexposed": 0.7909018058950038,
+        "maxUnexposed": 10.093435374361857,
+        "meter": 0.6183628304595895,
+        "coverage": 0.5130034722222222,
+        "png": {
+          "bright": {
+            "pixels": 6697,
+            "pairs": 12116,
+            "delta": 0.010047628193530622,
+            "remaining": 0.1608155172604462,
+            "in8bit": 0.16132939329139742,
+            "clipped": 0.01224428848738241,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 5097,
+            "pairs": 8940,
+            "delta": 0.012041262418018159,
+            "remaining": 0.18151410272552226,
+            "in8bit": 0.18183541278463375,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 10415,
+            "pairs": 18416,
+            "delta": 0.05871271531845768,
+            "remaining": 0.5813994760513571,
+            "in8bit": 0.5814773747412975,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "stock": {
+          "bright": {
+            "pixels": 6697,
+            "pairs": 12116,
+            "delta": 0.02323488885602359,
+            "remaining": 0.37188186086306974,
+            "in8bit": 0.37225586144848444,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 5097,
+            "pairs": 8940,
+            "delta": 0.026906258202430363,
+            "remaining": 0.40559412674266704,
+            "in8bit": 0.4061782786512153,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 10415,
+            "pairs": 18416,
+            "delta": 0.06877848690785059,
+            "remaining": 0.6810752327657784,
+            "in8bit": 0.6814876738917952,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "aces": {
+          "bright": {
+            "pixels": 6697,
+            "pairs": 12116,
+            "delta": 0.017615604712079225,
+            "remaining": 0.2819434128198109,
+            "in8bit": 0.2821777226497555,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 5097,
+            "pairs": 8940,
+            "delta": 0.02064689108276551,
+            "remaining": 0.3112382887156273,
+            "in8bit": 0.31138391255426706,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 10415,
+            "pairs": 18416,
+            "delta": 0.0651808721094863,
+            "remaining": 0.6454500475319072,
+            "in8bit": 0.6452378478006988,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "fallback": {
+          "bright": {
+            "pixels": 6697,
+            "pairs": 12116,
+            "delta": 0.023234881074648498,
+            "remaining": 0.3718817363196614,
+            "in8bit": 0.3719803151867947,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 5097,
+            "pairs": 8940,
+            "delta": 0.02690625235069145,
+            "remaining": 0.40559403853155584,
+            "in8bit": 0.40548485837263226,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 10415,
+            "pairs": 18416,
+            "delta": 0.06877853396185049,
+            "remaining": 0.681075698715458,
+            "in8bit": 0.6813894620196528,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "frame": "54e4324f105fc4c28d53c10077126aab92665b731b4be53305df51935c4bf09f",
+        "params": "0b9b3494b826c2bcc8ce150d185fe6c760a7e607b0b8aa840b50965918e59dca",
+        "exposure": 0.7200000286102295,
+        "changed": [],
+        "steps": 320,
+        "flags": 131720,
+        "width": 320,
+        "height": 180
+      },
+      "p7lin": {
+        "linear": {
+          "bright": {
+            "pixels": 6221,
+            "pairs": 11221,
+            "delta": 0.06018332434428678
+          },
+          "outside": {
+            "pixels": 4622,
+            "pairs": 8047,
+            "delta": 0.06369246941258111
+          },
+          "mid": {
+            "pixels": 10087,
+            "pairs": 17760,
+            "delta": 0.10425281217683419
+          }
+        },
+        "meanUnexposed": 0.7564410165457921,
+        "maxUnexposed": 9.797512699464452,
+        "meter": 0.5889263631945296,
+        "coverage": 0.5137326388888889,
+        "png": {
+          "bright": {
+            "pixels": 6221,
+            "pairs": 11221,
+            "delta": 0.009576600392264616,
+            "remaining": 0.1591238187089897,
+            "in8bit": 0.15935693082094893,
+            "clipped": 0.006912072014145636,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 4622,
+            "pairs": 8047,
+            "delta": 0.01153622992735163,
+            "remaining": 0.1811239230280635,
+            "in8bit": 0.18121042677700686,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 10087,
+            "pairs": 17760,
+            "delta": 0.06136211725408561,
+            "remaining": 0.5885895638959153,
+            "in8bit": 0.5885717636559682,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "stock": {
+          "bright": {
+            "pixels": 6221,
+            "pairs": 11221,
+            "delta": 0.022257115357126385,
+            "remaining": 0.3698219664603698,
+            "in8bit": 0.36965901527447914,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 4622,
+            "pairs": 8047,
+            "delta": 0.025825432539615403,
+            "remaining": 0.4054707374010864,
+            "in8bit": 0.4052778765060138,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 10087,
+            "pairs": 17760,
+            "delta": 0.07133687325856204,
+            "remaining": 0.6842680956899277,
+            "in8bit": 0.6847937612725,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "aces": {
+          "bright": {
+            "pixels": 6221,
+            "pairs": 11221,
+            "delta": 0.016817971650569,
+            "remaining": 0.27944570749132325,
+            "in8bit": 0.28054946383758356,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 4622,
+            "pairs": 8047,
+            "delta": 0.019763191630620573,
+            "remaining": 0.31029086818098417,
+            "in8bit": 0.3115373230603581,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 10087,
+            "pairs": 17760,
+            "delta": 0.06766913427077663,
+            "remaining": 0.6490868961500614,
+            "in8bit": 0.6496924960458648,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "fallback": {
+          "bright": {
+            "pixels": 6221,
+            "pairs": 11221,
+            "delta": 0.02225710764821612,
+            "remaining": 0.36982183836990046,
+            "in8bit": 0.36956926637887255,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 4622,
+            "pairs": 8047,
+            "delta": 0.025825426867765473,
+            "remaining": 0.4054706483505286,
+            "in8bit": 0.4053132716252057,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 10087,
+            "pairs": 17760,
+            "delta": 0.07133692249624085,
+            "remaining": 0.6842685679810611,
+            "in8bit": 0.6845242926721284,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "frame": "7c26f48e16f347dcd8017aaa3b0c77dedb05114e6c892faee4dc31663ea4129f",
+        "params": "610fd6e5c526eb25b1dca296478d81b048719cfd17f5ccea32347dd84d54279a",
+        "exposure": 0.7200000286102295,
+        "changed": [],
+        "steps": 320,
+        "flags": 131720,
+        "width": 320,
+        "height": 180
+      }
+    },
+    "storms": {
+      "r18lin": {
+        "linear": {
+          "bright": {
+            "pixels": 2870,
+            "pairs": 4832,
+            "delta": 0.1293752783796413
+          },
+          "outside": {
+            "pixels": 2182,
+            "pairs": 3621,
+            "delta": 0.11391978873955919
+          },
+          "core": {
+            "pixels": 24,
+            "pairs": 23,
+            "delta": 0.6807055464174586
+          },
+          "mid": {
+            "pixels": 4375,
+            "pairs": 7175,
+            "delta": 0.12785977577314803
+          }
+        },
+        "meanUnexposed": 0.4784023086703731,
+        "maxUnexposed": 777.4161073291523,
+        "meter": 0.32102928923162233,
+        "coverage": 0.3922569444444444,
+        "png": {
+          "bright": {
+            "pixels": 2870,
+            "pairs": 4832,
+            "delta": 0.018912124935059355,
+            "remaining": 0.14618036128635992,
+            "in8bit": 0.14587597426330953,
+            "clipped": 0.0006968641114982578,
+            "clippedAll": 0.0003484320557491289
+          },
+          "outside": {
+            "pixels": 2182,
+            "pairs": 3621,
+            "delta": 0.01786036255229326,
+            "remaining": 0.15678015865290282,
+            "in8bit": 0.156760387184689,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "core": {
+            "pixels": 24,
+            "pairs": 23,
+            "delta": 0.07292282274798204,
+            "remaining": 0.10712829230167666,
+            "in8bit": 0.10605462411097215,
+            "clipped": 0.08333333333333333,
+            "clippedAll": 0.041666666666666664
+          },
+          "mid": {
+            "pixels": 4375,
+            "pairs": 7175,
+            "delta": 0.07737233843017524,
+            "remaining": 0.6051343197054495,
+            "in8bit": 0.6051945061676381,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "stock": {
+          "bright": {
+            "pixels": 2870,
+            "pairs": 4832,
+            "delta": 0.045738704198969395,
+            "remaining": 0.3535351171554805,
+            "in8bit": 0.3532186379348585,
+            "clipped": 0.0003484320557491289,
+            "clippedAll": 0.0003484320557491289
+          },
+          "outside": {
+            "pixels": 2182,
+            "pairs": 3621,
+            "delta": 0.04230082589510815,
+            "remaining": 0.37132114063005617,
+            "in8bit": 0.3707798986363545,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "core": {
+            "pixels": 24,
+            "pairs": 23,
+            "delta": 0.19566642953815164,
+            "remaining": 0.2874465039515847,
+            "in8bit": 0.2867526945673574,
+            "clipped": 0.041666666666666664,
+            "clippedAll": 0.041666666666666664
+          },
+          "mid": {
+            "pixels": 4375,
+            "pairs": 7175,
+            "delta": 0.08837714378520804,
+            "remaining": 0.6912036506462279,
+            "in8bit": 0.6915371132588072,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "aces": {
+          "bright": {
+            "pixels": 2870,
+            "pairs": 4832,
+            "delta": 0.034882919497782085,
+            "remaining": 0.2696258507395901,
+            "in8bit": 0.2699099602188268,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 2182,
+            "pairs": 3621,
+            "delta": 0.03241796780381164,
+            "remaining": 0.2845683630780325,
+            "in8bit": 0.28483185586213294,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "core": {
+            "pixels": 24,
+            "pairs": 23,
+            "delta": 0.15024657282971465,
+            "remaining": 0.2207218284329542,
+            "in8bit": 0.22046303626086258,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 4375,
+            "pairs": 7175,
+            "delta": 0.08617988011956285,
+            "remaining": 0.6740187021168043,
+            "in8bit": 0.6750364086462591,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "fallback": {
+          "bright": {
+            "pixels": 2870,
+            "pairs": 4832,
+            "delta": 0.0457684985416761,
+            "remaining": 0.3537654110963312,
+            "in8bit": 0.35343353860315546,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 2182,
+            "pairs": 3621,
+            "delta": 0.04230081009542364,
+            "remaining": 0.37132100193874823,
+            "in8bit": 0.37090325160288046,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "core": {
+            "pixels": 24,
+            "pairs": 23,
+            "delta": 0.20192999196515543,
+            "remaining": 0.29664807790667996,
+            "in8bit": 0.29720314070115406,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 4375,
+            "pairs": 7175,
+            "delta": 0.08837720616562225,
+            "remaining": 0.6912041385276889,
+            "in8bit": 0.6908960646701517,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "frame": "8ee3a8591dd7c55965a8b1b1bdf27a43aa7b4bf28a6c78d055d428832ffb4827",
+        "params": "fb47e16c87fbc5ade1199eb5a0effb1634b78995fa13e997a788497320714702",
+        "exposure": 0.7200000286102295,
+        "changed": [],
+        "steps": 224,
+        "flags": 648,
+        "width": 320,
+        "height": 180
+      },
+      "p7lin": {
+        "linear": {
+          "bright": {
+            "pixels": 2693,
+            "pairs": 4494,
+            "delta": 0.12351828266628521
+          },
+          "outside": {
+            "pixels": 2055,
+            "pairs": 3393,
+            "delta": 0.10762840519449451
+          },
+          "core": {
+            "pixels": 19,
+            "pairs": 17,
+            "delta": 0.6319557988056386
+          },
+          "mid": {
+            "pixels": 4162,
+            "pairs": 6780,
+            "delta": 0.12559002178840883
+          }
+        },
+        "meanUnexposed": 0.45843497508573783,
+        "maxUnexposed": 771.9754939640034,
+        "meter": 0.3041012042655409,
+        "coverage": 0.3942361111111111,
+        "png": {
+          "bright": {
+            "pixels": 2693,
+            "pairs": 4494,
+            "delta": 0.018270489405754212,
+            "remaining": 0.14791728812419128,
+            "in8bit": 0.14777475013210173,
+            "clipped": 0.0007426661715558856,
+            "clippedAll": 0.0003713330857779428
+          },
+          "outside": {
+            "pixels": 2055,
+            "pairs": 3393,
+            "delta": 0.017193299247935414,
+            "remaining": 0.15974685508779515,
+            "in8bit": 0.15927249942235047,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "core": {
+            "pixels": 19,
+            "pairs": 17,
+            "delta": 0.0510458314283454,
+            "remaining": 0.08077436986070734,
+            "in8bit": 0.08217374366588223,
+            "clipped": 0.10526315789473684,
+            "clippedAll": 0.05263157894736842
+          },
+          "mid": {
+            "pixels": 4162,
+            "pairs": 6780,
+            "delta": 0.07563618209115973,
+            "remaining": 0.6022467471069463,
+            "in8bit": 0.6024653906928483,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "stock": {
+          "bright": {
+            "pixels": 2693,
+            "pairs": 4494,
+            "delta": 0.04395714557026537,
+            "remaining": 0.35587562117444854,
+            "in8bit": 0.3557612931357538,
+            "clipped": 0.0003713330857779428,
+            "clippedAll": 0.0003713330857779428
+          },
+          "outside": {
+            "pixels": 2055,
+            "pairs": 3393,
+            "delta": 0.04043060016408763,
+            "remaining": 0.3756499047907082,
+            "in8bit": 0.37531566702718033,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "core": {
+            "pixels": 19,
+            "pairs": 17,
+            "delta": 0.14973618506324274,
+            "remaining": 0.23694091477004536,
+            "in8bit": 0.2374367157900826,
+            "clipped": 0.05263157894736842,
+            "clippedAll": 0.05263157894736842
+          },
+          "mid": {
+            "pixels": 4162,
+            "pairs": 6780,
+            "delta": 0.08666431161487037,
+            "remaining": 0.6900573021707123,
+            "in8bit": 0.6897808604154836,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "aces": {
+          "bright": {
+            "pixels": 2693,
+            "pairs": 4494,
+            "delta": 0.033593060860946905,
+            "remaining": 0.27196832837861545,
+            "in8bit": 0.27212789787259484,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 2055,
+            "pairs": 3393,
+            "delta": 0.03107678839832884,
+            "remaining": 0.28874151151984645,
+            "in8bit": 0.2891150595181703,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "core": {
+            "pixels": 19,
+            "pairs": 17,
+            "delta": 0.11435619505623068,
+            "remaining": 0.18095600241719048,
+            "in8bit": 0.18135938735102938,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 4162,
+            "pairs": 6780,
+            "delta": 0.08445146498500218,
+            "remaining": 0.6724376967406221,
+            "in8bit": 0.6729770750974118,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "fallback": {
+          "bright": {
+            "pixels": 2693,
+            "pairs": 4494,
+            "delta": 0.04399006336627152,
+            "remaining": 0.35614212258052047,
+            "in8bit": 0.3560885260218171,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 2055,
+            "pairs": 3393,
+            "delta": 0.040430585893064856,
+            "remaining": 0.3756497721953887,
+            "in8bit": 0.375678886870696,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "core": {
+            "pixels": 19,
+            "pairs": 17,
+            "delta": 0.158442987377619,
+            "remaining": 0.2507184642930209,
+            "in8bit": 0.2531348494104829,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 4162,
+            "pairs": 6780,
+            "delta": 0.08666437244316813,
+            "remaining": 0.6900577865109241,
+            "in8bit": 0.6904249637616162,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "frame": "80a7979c8f7033266def38f3899c5456223786910d35d224786ff8e5e0822808",
+        "params": "49d13afd8ed23910569d286d3382f1456b82326630bb546b4022151f52656101",
+        "exposure": 0.7200000286102295,
+        "changed": [],
+        "steps": 224,
+        "flags": 648,
+        "width": 320,
+        "height": 180
+      }
+    },
+    "sparse": {
+      "r18lin": {
+        "linear": {
+          "bright": {
+            "pixels": 6521,
+            "pairs": 11824,
+            "delta": 0.07472887422781758
+          },
+          "outside": {
+            "pixels": 3614,
+            "pairs": 6135,
+            "delta": 0.06290211120938095
+          },
+          "core": {
+            "pixels": 318,
+            "pairs": 594,
+            "delta": 0.13540781934271404
+          },
+          "mid": {
+            "pixels": 5897,
+            "pairs": 10088,
+            "delta": 0.07778106689663737
+          }
+        },
+        "meanUnexposed": 1.021713502906536,
+        "maxUnexposed": 824.5524204839962,
+        "meter": 0.7450544359602309,
+        "coverage": 0.22067708333333333,
+        "png": {
+          "bright": {
+            "pixels": 6521,
+            "pairs": 11824,
+            "delta": 0.008883682439664541,
+            "remaining": 0.11887884745301862,
+            "in8bit": 0.1188770887081237,
+            "clipped": 0.014261616316515872,
+            "clippedAll": 0.001686857843888974
+          },
+          "outside": {
+            "pixels": 3614,
+            "pairs": 6135,
+            "delta": 0.010155777653903705,
+            "remaining": 0.16145368507741145,
+            "in8bit": 0.16180945993565019,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "core": {
+            "pixels": 318,
+            "pairs": 594,
+            "delta": 0.004970358023525188,
+            "remaining": 0.036706580518406605,
+            "in8bit": 0.03708397824737197,
+            "clipped": 0.20125786163522014,
+            "clippedAll": 0.03459119496855346
+          },
+          "mid": {
+            "pixels": 5897,
+            "pairs": 10088,
+            "delta": 0.03610925711761127,
+            "remaining": 0.4642422450388417,
+            "in8bit": 0.4637035254492822,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "stock": {
+          "bright": {
+            "pixels": 6521,
+            "pairs": 11824,
+            "delta": 0.022426032641929255,
+            "remaining": 0.3000986281897076,
+            "in8bit": 0.3004475694384778,
+            "clipped": 0.001686857843888974,
+            "clippedAll": 0.001686857843888974
+          },
+          "outside": {
+            "pixels": 3614,
+            "pairs": 6135,
+            "delta": 0.02353082569501975,
+            "remaining": 0.37408642162570943,
+            "in8bit": 0.37507553510266195,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "core": {
+            "pixels": 318,
+            "pairs": 594,
+            "delta": 0.017180161431499683,
+            "remaining": 0.12687717382123329,
+            "in8bit": 0.1272645137733526,
+            "clipped": 0.03459119496855346,
+            "clippedAll": 0.03459119496855346
+          },
+          "mid": {
+            "pixels": 5897,
+            "pairs": 10088,
+            "delta": 0.049073636265533245,
+            "remaining": 0.6309200712140758,
+            "in8bit": 0.6316185507973876,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "aces": {
+          "bright": {
+            "pixels": 6521,
+            "pairs": 11824,
+            "delta": 0.016508730739674377,
+            "remaining": 0.22091501993387522,
+            "in8bit": 0.22106533606454398,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 3614,
+            "pairs": 6135,
+            "delta": 0.01766494523649746,
+            "remaining": 0.28083231066277764,
+            "in8bit": 0.28103500085545907,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "core": {
+            "pixels": 318,
+            "pairs": 594,
+            "delta": 0.013087233322591102,
+            "remaining": 0.09665049910794013,
+            "in8bit": 0.09669647341035198,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 5897,
+            "pairs": 10088,
+            "delta": 0.04403557750822313,
+            "remaining": 0.566147769183234,
+            "in8bit": 0.5657933322024387,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "fallback": {
+          "bright": {
+            "pixels": 6521,
+            "pairs": 11824,
+            "delta": 0.02251976898077307,
+            "remaining": 0.30135298053761067,
+            "in8bit": 0.30149659548667673,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 3614,
+            "pairs": 6135,
+            "delta": 0.023530817779078787,
+            "remaining": 0.37408629578031555,
+            "in8bit": 0.37394119613209015,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "core": {
+            "pixels": 318,
+            "pairs": 594,
+            "delta": 0.019046302642466643,
+            "remaining": 0.14065880932814445,
+            "in8bit": 0.14103196955181724,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 5897,
+            "pairs": 10088,
+            "delta": 0.04907366357635726,
+            "remaining": 0.6309204223383931,
+            "in8bit": 0.6306545841136203,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "frame": "25d42c80f6d20f5cf166aa3dc9be15fe58d4c3a7bf5bd605244e5997ad5eb2be",
+        "params": "b12af95bae8db730a4a983fd46b8aef4500510e1011cfdc15d2ad00950af05c0",
+        "exposure": 0.7200000286102295,
+        "changed": [],
+        "steps": 288,
+        "flags": 131720,
+        "width": 320,
+        "height": 180
+      },
+      "p7lin": {
+        "linear": {
+          "bright": {
+            "pixels": 5887,
+            "pairs": 10487,
+            "delta": 0.07815805578414872
+          },
+          "outside": {
+            "pixels": 3278,
+            "pairs": 5441,
+            "delta": 0.07209203048700995
+          },
+          "core": {
+            "pixels": 230,
+            "pairs": 423,
+            "delta": 0.1416194258067892
+          },
+          "mid": {
+            "pixels": 5944,
+            "pairs": 10045,
+            "delta": 0.08248057765912993
+          }
+        },
+        "meanUnexposed": 1.3737822807870483,
+        "maxUnexposed": 4771.834927300549,
+        "meter": 0.7789056409804895,
+        "coverage": 0.20921875,
+        "png": {
+          "bright": {
+            "pixels": 5887,
+            "pairs": 10487,
+            "delta": 0.008700011688368658,
+            "remaining": 0.1113130514965178,
+            "in8bit": 0.11147390808306847,
+            "clipped": 0.0901987429930355,
+            "clippedAll": 0.0047562425683709865
+          },
+          "outside": {
+            "pixels": 3278,
+            "pairs": 5441,
+            "delta": 0.011578936861899147,
+            "remaining": 0.16061327144871473,
+            "in8bit": 0.16061628558468252,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "core": {
+            "pixels": 230,
+            "pairs": 423,
+            "delta": 0.0018185491847379932,
+            "remaining": 0.012841099830605386,
+            "in8bit": 0.012747055241023418,
+            "clipped": 0.4217391304347826,
+            "clippedAll": 0.07391304347826087
+          },
+          "mid": {
+            "pixels": 5944,
+            "pairs": 10045,
+            "delta": 0.03911663283788883,
+            "remaining": 0.4742526537525885,
+            "in8bit": 0.4741746119070273,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "stock": {
+          "bright": {
+            "pixels": 5887,
+            "pairs": 10487,
+            "delta": 0.022202650664860865,
+            "remaining": 0.28407373292624555,
+            "in8bit": 0.28318463009738504,
+            "clipped": 0.001868523866145745,
+            "clippedAll": 0.001868523866145745
+          },
+          "outside": {
+            "pixels": 3278,
+            "pairs": 5441,
+            "delta": 0.02697032698592849,
+            "remaining": 0.3741096873500906,
+            "in8bit": 0.3726225959693573,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "core": {
+            "pixels": 230,
+            "pairs": 423,
+            "delta": 0.008956314934477863,
+            "remaining": 0.06324213562832069,
+            "in8bit": 0.06328146102886055,
+            "clipped": 0.04782608695652174,
+            "clippedAll": 0.04782608695652174
+          },
+          "mid": {
+            "pixels": 5944,
+            "pairs": 10045,
+            "delta": 0.05241792326708047,
+            "remaining": 0.6355183820815328,
+            "in8bit": 0.6360560216214876,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "aces": {
+          "bright": {
+            "pixels": 5887,
+            "pairs": 10487,
+            "delta": 0.016273985531973376,
+            "remaining": 0.20821891446375912,
+            "in8bit": 0.20892093861377267,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 3278,
+            "pairs": 5441,
+            "delta": 0.020184652407530233,
+            "remaining": 0.27998451799977037,
+            "in8bit": 0.28129330016247356,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "core": {
+            "pixels": 230,
+            "pairs": 423,
+            "delta": 0.008023947135984687,
+            "remaining": 0.05665852046972514,
+            "in8bit": 0.05662092777742253,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 5944,
+            "pairs": 10045,
+            "delta": 0.04681625810430829,
+            "remaining": 0.5676034217144709,
+            "in8bit": 0.567898076418762,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "fallback": {
+          "bright": {
+            "pixels": 5887,
+            "pairs": 10487,
+            "delta": 0.022314548474646107,
+            "remaining": 0.28550541912496924,
+            "in8bit": 0.2856286043520864,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 3278,
+            "pairs": 5441,
+            "delta": 0.026970317732499232,
+            "remaining": 0.3741095589943043,
+            "in8bit": 0.3740462139361734,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "core": {
+            "pixels": 230,
+            "pairs": 423,
+            "delta": 0.011730826063460955,
+            "remaining": 0.08283345308478564,
+            "in8bit": 0.08167732574186783,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 5944,
+            "pairs": 10045,
+            "delta": 0.052417952956522317,
+            "remaining": 0.635518742038297,
+            "in8bit": 0.6359761898922149,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "frame": "c5e0d5652522b810ddfb1b033ae053eade61343fc158d9270fff591aad5944b8",
+        "params": "5270001bf22551941ebf5adaace71ed0946d6e27ccb32a256de07fc35e49c9e1",
+        "exposure": 0.7200000286102295,
+        "changed": [],
+        "steps": 288,
+        "flags": 131720,
+        "width": 320,
+        "height": 180
+      }
+    },
+    "partly": {
+      "r18lin": {
+        "linear": {
+          "bright": {
+            "pixels": 11481,
+            "pairs": 20508,
+            "delta": 0.09526860118217581
+          },
+          "outside": {
+            "pixels": 10653,
+            "pairs": 18967,
+            "delta": 0.09059958421037693
+          },
+          "mid": {
+            "pixels": 13213,
+            "pairs": 23576,
+            "delta": 0.10411843089416115
+          }
+        },
+        "meanUnexposed": 1.009149058241176,
+        "maxUnexposed": 9.17071913001064,
+        "meter": 0.7672474487775686,
+        "coverage": 0.49682291666666667,
+        "png": {
+          "bright": {
+            "pixels": 11481,
+            "pairs": 20508,
+            "delta": 0.014389639267690388,
+            "remaining": 0.1510428314169748,
+            "in8bit": 0.15132678318642587,
+            "clipped": 8.710042679209128e-05,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 10653,
+            "pairs": 18967,
+            "delta": 0.013945918932499229,
+            "remaining": 0.15392917146414362,
+            "in8bit": 0.1542247986716198,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 13213,
+            "pairs": 23576,
+            "delta": 0.056627509278523565,
+            "remaining": 0.5438759381236428,
+            "in8bit": 0.5442329835364192,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "stock": {
+          "bright": {
+            "pixels": 11481,
+            "pairs": 20508,
+            "delta": 0.03438443342946833,
+            "remaining": 0.3609209435511419,
+            "in8bit": 0.361117858391434,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 10653,
+            "pairs": 18967,
+            "delta": 0.03312831986736425,
+            "remaining": 0.36565642277605354,
+            "in8bit": 0.36583263147796147,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 13213,
+            "pairs": 23576,
+            "delta": 0.06933432147980007,
+            "remaining": 0.6659178483997713,
+            "in8bit": 0.6661077505880421,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "aces": {
+          "bright": {
+            "pixels": 11481,
+            "pairs": 20508,
+            "delta": 0.026092414187486906,
+            "remaining": 0.27388262096545446,
+            "in8bit": 0.27378132109147474,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 10653,
+            "pairs": 18967,
+            "delta": 0.02517731713624046,
+            "remaining": 0.27789660797755344,
+            "in8bit": 0.27775718119491866,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 13213,
+            "pairs": 23576,
+            "delta": 0.06636742747647398,
+            "remaining": 0.6374224708009483,
+            "in8bit": 0.6375838472327461,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "fallback": {
+          "bright": {
+            "pixels": 11481,
+            "pairs": 20508,
+            "delta": 0.034384419305388936,
+            "remaining": 0.36092079529579635,
+            "in8bit": 0.36115783592505385,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 10653,
+            "pairs": 18967,
+            "delta": 0.03312830691229985,
+            "remaining": 0.36565627978351645,
+            "in8bit": 0.3659185699952924,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 13213,
+            "pairs": 23576,
+            "delta": 0.06933436643816386,
+            "remaining": 0.6659182802000146,
+            "in8bit": 0.6658402406760676,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "frame": "71a62bc619ed8d697ea218d41258e033c1d66953263fc8a1c3f79779ad3b64ec",
+        "params": "27f2805086f2332058606b22f9831679e9d787a34be4c8c59221c2c88dd470ff",
+        "exposure": 0.7200000286102295,
+        "changed": [],
+        "steps": 192,
+        "flags": 648,
+        "width": 320,
+        "height": 180
+      },
+      "p7lin": {
+        "linear": {
+          "bright": {
+            "pixels": 10776,
+            "pairs": 18909,
+            "delta": 0.09731117742974874
+          },
+          "outside": {
+            "pixels": 10220,
+            "pairs": 17924,
+            "delta": 0.09356616707805718
+          },
+          "core": {
+            "pixels": 1,
+            "pairs": 0,
+            "delta": null
+          },
+          "mid": {
+            "pixels": 13438,
+            "pairs": 23716,
+            "delta": 0.10580217046533308
+          }
+        },
+        "meanUnexposed": 0.9408057625646036,
+        "maxUnexposed": 9.487140982132185,
+        "meter": 0.7236158531563232,
+        "coverage": 0.49821180555555555,
+        "png": {
+          "bright": {
+            "pixels": 10776,
+            "pairs": 18909,
+            "delta": 0.015541438059379029,
+            "remaining": 0.15970866317591076,
+            "in8bit": 0.15997587043308045,
+            "clipped": 0.001206384558277654,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 10220,
+            "pairs": 17924,
+            "delta": 0.015315401386491618,
+            "remaining": 0.16368524932430767,
+            "in8bit": 0.1639704168728418,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "core": {
+            "pixels": 1,
+            "pairs": 0,
+            "delta": null,
+            "remaining": null,
+            "in8bit": null,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 13438,
+            "pairs": 23716,
+            "delta": 0.05684930275319335,
+            "remaining": 0.5373169803904966,
+            "in8bit": 0.5373400972545633,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "stock": {
+          "bright": {
+            "pixels": 10776,
+            "pairs": 18909,
+            "delta": 0.03641741123891712,
+            "remaining": 0.37423667250566073,
+            "in8bit": 0.37457641419730975,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 10220,
+            "pairs": 17924,
+            "delta": 0.03562668542453838,
+            "remaining": 0.38076461329036776,
+            "in8bit": 0.38116269716934514,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "core": {
+            "pixels": 1,
+            "pairs": 0,
+            "delta": null,
+            "remaining": null,
+            "in8bit": null,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 13438,
+            "pairs": 23716,
+            "delta": 0.0701235626657043,
+            "remaining": 0.6627800011785282,
+            "in8bit": 0.6628480433388984,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "aces": {
+          "bright": {
+            "pixels": 10776,
+            "pairs": 18909,
+            "delta": 0.027872348584843578,
+            "remaining": 0.2864249444003007,
+            "in8bit": 0.28653156459299706,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 10220,
+            "pairs": 17924,
+            "delta": 0.02733807836342726,
+            "remaining": 0.29217909867591974,
+            "in8bit": 0.29233384393336775,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "core": {
+            "pixels": 1,
+            "pairs": 0,
+            "delta": null,
+            "remaining": null,
+            "in8bit": null,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 13438,
+            "pairs": 23716,
+            "delta": 0.06698334272351104,
+            "remaining": 0.6330998922697778,
+            "in8bit": 0.6332404163325249,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "fallback": {
+          "bright": {
+            "pixels": 10776,
+            "pairs": 18909,
+            "delta": 0.036417398412859105,
+            "remaining": 0.3742365407010895,
+            "in8bit": 0.3739218958914895,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 10220,
+            "pairs": 17924,
+            "delta": 0.035626673766622076,
+            "remaining": 0.3807644886949433,
+            "in8bit": 0.3804145256965492,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "core": {
+            "pixels": 1,
+            "pairs": 0,
+            "delta": null,
+            "remaining": null,
+            "in8bit": null,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 13438,
+            "pairs": 23716,
+            "delta": 0.07012360754106188,
+            "remaining": 0.6627804253225451,
+            "in8bit": 0.6629254022406749,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "frame": "26f7440fe6e7ff681a804fbb614590c32a1950e0a9083c0c80b9ce7f9dde620a",
+        "params": "c8d31e8b90659a6defed1487d4e80da1d87693f4dff45dcef87707fd5e45e5f7",
+        "exposure": 0.7200000286102295,
+        "changed": [],
+        "steps": 192,
+        "flags": 648,
+        "width": 320,
+        "height": 180
+      }
+    },
+    "mixed": {
+      "r18lin": {
+        "linear": {
+          "bright": {
+            "pixels": 10881,
+            "pairs": 19227,
+            "delta": 0.09572624022900443
+          },
+          "outside": {
+            "pixels": 9957,
+            "pairs": 17490,
+            "delta": 0.09116640408283096
+          },
+          "mid": {
+            "pixels": 15665,
+            "pairs": 28139,
+            "delta": 0.10053776612915191
+          }
+        },
+        "meanUnexposed": 0.979430472264419,
+        "maxUnexposed": 10.322383903037817,
+        "meter": 0.7519990176125657,
+        "coverage": 0.5510069444444444,
+        "png": {
+          "bright": {
+            "pixels": 10881,
+            "pairs": 19227,
+            "delta": 0.014924207054054646,
+            "remaining": 0.15590507909170664,
+            "in8bit": 0.1562221833991925,
+            "clipped": 0.003124712802132157,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 9957,
+            "pairs": 17490,
+            "delta": 0.014718221761048911,
+            "remaining": 0.1614434824880928,
+            "in8bit": 0.16166513229113388,
+            "clipped": 0.0005021592849251782,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 15665,
+            "pairs": 28139,
+            "delta": 0.05502244320187367,
+            "remaining": 0.5472813383499215,
+            "in8bit": 0.5475015714223591,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "stock": {
+          "bright": {
+            "pixels": 10881,
+            "pairs": 19227,
+            "delta": 0.035145238735640606,
+            "remaining": 0.36714320599621575,
+            "in8bit": 0.36728867412189203,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 9957,
+            "pairs": 17490,
+            "delta": 0.03432891841869831,
+            "remaining": 0.37655229208676616,
+            "in8bit": 0.37673434202594436,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 15665,
+            "pairs": 28139,
+            "delta": 0.06707611553123509,
+            "remaining": 0.6671733231576717,
+            "in8bit": 0.6671941222318223,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "aces": {
+          "bright": {
+            "pixels": 10881,
+            "pairs": 19227,
+            "delta": 0.026829435574854062,
+            "remaining": 0.28027253040201316,
+            "in8bit": 0.28060996302474633,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 9957,
+            "pairs": 17490,
+            "delta": 0.026291172396499776,
+            "remaining": 0.28838663388118757,
+            "in8bit": 0.2887751072188337,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 15665,
+            "pairs": 28139,
+            "delta": 0.06453034964650294,
+            "remaining": 0.6418518346986797,
+            "in8bit": 0.642064892423412,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "fallback": {
+          "bright": {
+            "pixels": 10881,
+            "pairs": 19227,
+            "delta": 0.035145225573800204,
+            "remaining": 0.3671430685016231,
+            "in8bit": 0.3673253371274888,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 9957,
+            "pairs": 17490,
+            "delta": 0.034328906751171805,
+            "remaining": 0.37655216410621645,
+            "in8bit": 0.376740720096373,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 15665,
+            "pairs": 28139,
+            "delta": 0.06707615920451238,
+            "remaining": 0.6671737575544061,
+            "in8bit": 0.6673636252041034,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "frame": "4271bef1a669ba66ae7a847794598c9813e0a3aaabe42c6be9736c7e6560fb9f",
+        "params": "43fedbc3e2371a2335ebb34df169cfaef36463880926285dc5f8137f84500277",
+        "exposure": 0.7200000286102295,
+        "changed": [],
+        "steps": 192,
+        "flags": 648,
+        "width": 320,
+        "height": 180
+      },
+      "p7lin": {
+        "linear": {
+          "bright": {
+            "pixels": 10102,
+            "pairs": 17708,
+            "delta": 0.09684564348392433
+          },
+          "outside": {
+            "pixels": 9432,
+            "pairs": 16471,
+            "delta": 0.09192955642794151
+          },
+          "core": {
+            "pixels": 1,
+            "pairs": 0,
+            "delta": null
+          },
+          "mid": {
+            "pixels": 15982,
+            "pairs": 28649,
+            "delta": 0.09937146862074532
+          }
+        },
+        "meanUnexposed": 0.9248223059584603,
+        "maxUnexposed": 11.36913357208304,
+        "meter": 0.7138202944810672,
+        "coverage": 0.5519618055555555,
+        "png": {
+          "bright": {
+            "pixels": 10102,
+            "pairs": 17708,
+            "delta": 0.015727672924511545,
+            "remaining": 0.16239938482232527,
+            "in8bit": 0.1631123283671337,
+            "clipped": 0.004454563452781627,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 9432,
+            "pairs": 16471,
+            "delta": 0.015517329279347175,
+            "remaining": 0.16879586807873212,
+            "in8bit": 0.16957237833351307,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "core": {
+            "pixels": 1,
+            "pairs": 0,
+            "delta": null,
+            "remaining": null,
+            "in8bit": null,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 15982,
+            "pairs": 28649,
+            "delta": 0.05332347963947911,
+            "remaining": 0.5366075431871701,
+            "in8bit": 0.5366670009643979,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "stock": {
+          "bright": {
+            "pixels": 10102,
+            "pairs": 17708,
+            "delta": 0.036508347582740436,
+            "remaining": 0.3769745986436711,
+            "in8bit": 0.3769252687313596,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 9432,
+            "pairs": 16471,
+            "delta": 0.03562742044354576,
+            "remaining": 0.3875513145924089,
+            "in8bit": 0.38754887098829044,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "core": {
+            "pixels": 1,
+            "pairs": 0,
+            "delta": null,
+            "remaining": null,
+            "in8bit": null,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 15982,
+            "pairs": 28649,
+            "delta": 0.065831311292831,
+            "remaining": 0.6624769886825211,
+            "in8bit": 0.6625578930795207,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "aces": {
+          "bright": {
+            "pixels": 10102,
+            "pairs": 17708,
+            "delta": 0.02807576770495149,
+            "remaining": 0.2899022268318333,
+            "in8bit": 0.28983189770239104,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 9432,
+            "pairs": 16471,
+            "delta": 0.027508743602373792,
+            "remaining": 0.29923720587008784,
+            "in8bit": 0.2991901000147882,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "core": {
+            "pixels": 1,
+            "pairs": 0,
+            "delta": null,
+            "remaining": null,
+            "in8bit": null,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 15982,
+            "pairs": 28649,
+            "delta": 0.06312186426176246,
+            "remaining": 0.6352111439820746,
+            "in8bit": 0.6358169230023927,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "fallback": {
+          "bright": {
+            "pixels": 10102,
+            "pairs": 17708,
+            "delta": 0.03650833542478899,
+            "remaining": 0.376974473104194,
+            "in8bit": 0.3772988749344326,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "outside": {
+            "pixels": 9432,
+            "pairs": 16471,
+            "delta": 0.03562740992586952,
+            "remaining": 0.38755120018223815,
+            "in8bit": 0.38793638840599165,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "core": {
+            "pixels": 1,
+            "pairs": 0,
+            "delta": null,
+            "remaining": null,
+            "in8bit": null,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          },
+          "mid": {
+            "pixels": 15982,
+            "pairs": 28649,
+            "delta": 0.06583135340764885,
+            "remaining": 0.6624774124944909,
+            "in8bit": 0.6625561068130362,
+            "clipped": 0.0,
+            "clippedAll": 0.0
+          }
+        },
+        "frame": "9b801f8ed6cf0eb7bb9f1b5297bf0e4a674a06db6af2f8f17a55fedce7f09097",
+        "params": "d6246498b2782c470d3ee4c1ec3f9962270fdc56651e25ca4b6e33b739b1b368",
+        "exposure": 0.7200000286102295,
+        "changed": [],
+        "steps": 192,
+        "flags": 648,
+        "width": 320,
+        "height": 180
+      }
+    }
+  }
+}
